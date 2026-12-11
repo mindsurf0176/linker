@@ -1,0 +1,457 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { openStore } from "../src/store.js";
+import { hashPassword } from "../src/team-auth.js";
+import { readConnectionSecret, createTeamMcp } from "../src/team-mcp.js";
+import { startWeb } from "../src/web.js";
+import { tempDbPath, postJson } from "./helpers.js";
+
+const password = "synthetic-ai-test-only";
+const passwordHash = hashPassword(password);
+let seq = 0;
+const requestKey = () => `qa-${++seq}`;
+const resource = (path = "src/a", kind = "file", repo_id = "app") => ({ repo_id, kind, path });
+const task = (extra = {}) => ({ request_key: requestKey(), title: "합성 작업", resources: [resource()], ...extra });
+const denied = (fn, status) => assert.throws(fn, (error) => error.status === status);
+
+async function fixture(t) {
+  const { dbPath, cleanup } = tempDbPath();
+  let time = "2026-12-01T00:00:00.000Z";
+  const store = openStore(dbPath, () => time, { mode: "team" });
+  const db = new DatabaseSync(dbPath);
+  let server;
+  t.after(async () => {
+    if (server) { server.closeAllConnections(); await new Promise((r) => server.close(r)); }
+    db.close(); store.close(); cleanup();
+  });
+  const hash = await passwordHash;
+  const alice = store.createAccount({ username: "alice", passwordHash: hash });
+  const bob = store.createAccount({ username: "bob", passwordHash: hash });
+  store.initializeOwner(alice.username);
+  const other = store.createChannel("other");
+  store.setChannelMembership(other.id, bob.id, true);
+  const human = (action, args = {}, accountId = alice.id, projectId = 1) => store.projectRequest({ accountId }, projectId, action, args);
+  const doc = human("save_document", { request_key: requestKey(), title: "共有 <img src=x>", body: "共有の本文\n二行" });
+  const hidden = human("save_document", { request_key: requestKey(), title: "HIDDEN_DOCUMENT", body: "HIDDEN_BODY" });
+  const foreign = human("save_document", { request_key: requestKey(), title: "FOREIGN_DOCUMENT", body: "FOREIGN_BODY" }, bob.id, other.id);
+  const proposal = human("propose_change", { request_key: requestKey(), kind: "decision", title: "明示決定", body: "決定本文" });
+  human("resolve_proposal", { request_key: requestKey(), id: proposal.id, expected_revision: 1, status: "approved", reason: "합성 검토" });
+  const decision = human("get_project_context").decisions[0];
+  const issue = (accountId) => human("issue_connection", { request_key: requestKey(), label: "qa", document_ids: [doc.id], decision_ids: [decision.id], expires_at: "2026-12-02T00:00:00.000Z" }, accountId);
+  const a = issue(alice.id); const b = issue(bob.id);
+  const ai = (action, args = {}, connection = a, projectId = 1) => store.projectRequest({ bearer: connection.token }, projectId, action, args);
+  return { store, db, dbPath, alice, bob, other, human, ai, a, b, doc, hidden, foreign, decision,
+    setNow: (value) => { time = value; },
+    expire: () => { time = "2026-12-03T00:00:00.000Z"; },
+    async web() {
+      server ??= await startWeb({ store, port: 0 });
+      return `http://127.0.0.1:${server.address().port}`;
+    },
+  };
+}
+
+test("context・ID・新文書は明示許可のみ、会話・全体ボードを除外する", async (t) => {
+  const f = await fixture(t);
+  f.store.sendTeamMessage({ accountId: f.alice.id, text: "PRIVATE_CHAT", requestKey: "chat" });
+  f.store.proposeDecision({ title: "GLOBAL_BOARD", decision: "GLOBAL_BODY" }, { createdBy: "alice", source: "web" });
+  const context = f.ai("get_project_context");
+  assert.deepEqual(context.documents.map((r) => r.id), [f.doc.id]);
+  assert.deepEqual(context.decisions.map((r) => r.id), [f.decision.id]);
+  assert.equal(/HIDDEN_|PRIVATE_CHAT|GLOBAL_|FOREIGN_/.test(JSON.stringify(context)), false);
+  for (const n of [f.hidden.id, f.foreign.id, 99999]) denied(() => f.ai("get_context_document", { id: n }), 404);
+  const added = f.human("save_document", { request_key: requestKey(), title: "NEW_PRIVATE", body: "NEW_BODY" });
+  denied(() => f.ai("get_context_document", { id: added.id }), 404);
+  denied(() => f.ai("get_project_context", {}, f.a, f.other.id), 403);
+  denied(() => f.ai("get_project_context", { search: "HIDDEN" }), 400);
+  denied(() => f.ai("list_audit"), 403);
+  const dump = JSON.stringify(f.human("list_audit"));
+  assert.equal(/HIDDEN_|共有|token|token_hash|PRIVATE_CHAT|GLOBAL_/.test(dump), false);
+  assert.ok(!dump.includes(f.a.token));
+  assert.ok(f.db.prepare("SELECT outcome FROM project_audit WHERE outcome='denied:404'").all().length >= 4);
+});
+
+test("발급 응답 유실은 같은 연결과 비밀 없는 영수증만 재전송한다", async (t) => {
+  const f = await fixture(t);
+  const args = { request_key: requestKey(), label: "lost-response", document_ids: [f.doc.id], decision_ids: [], expires_at: "2026-12-02T00:00:00.000Z" };
+  const first = f.human("issue_connection", args);
+  const receipt = f.human("issue_connection", args);
+  assert.equal(receipt.id, first.id);
+  assert.equal(receipt.token, null);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM ai_connections").get().n, 3);
+  assert.ok(!f.db.prepare("SELECT result FROM project_requests WHERE request_key=?").get(args.request_key).result.includes(first.token));
+  denied(() => f.human("issue_connection", { ...args, label: "changed" }), 409);
+  f.human("revoke_connection", { request_key: requestKey(), id: first.id, expected_revision: first.revision });
+  denied(() => f.human("issue_connection", args), 403);
+  denied(() => f.ai("get_project_context", {}, first), 403);
+  const replacement = f.human("issue_connection", { ...args, request_key: requestKey() });
+  assert.notEqual(replacement.id, first.id);
+  assert.notEqual(replacement.token, first.token);
+  assert.ok(f.ai("get_project_context", {}, replacement).documents.length);
+});
+
+test("발급 재시도도 만료와 소속 철회·재가입을 다시 검사한다", async (t) => {
+  const f = await fixture(t);
+  const args = { request_key: requestKey(), label: "expiry", document_ids: [], decision_ids: [], expires_at: "2026-12-02T00:00:00.000Z" };
+  f.human("issue_connection", args);
+  f.store.setChannelMembership(1, f.alice.id, false);
+  denied(() => f.human("issue_connection", args), 403);
+  f.store.setChannelMembership(1, f.alice.id, true);
+  denied(() => f.human("issue_connection", args), 403);
+  const next = { ...args, request_key: requestKey() };
+  f.human("issue_connection", next);
+  f.expire();
+  denied(() => f.human("issue_connection", next), 403);
+});
+
+test("AIは自分の接続作業だけ変更し、本人・revision・担当はサーバーが決める", async (t) => {
+  const f = await fixture(t);
+  const created = f.ai("create_task", task());
+  assert.equal(created.task.owner_account_id, f.alice.id);
+  assert.equal(created.task.creator_connection_id, f.a.id);
+  assert.equal(created.task.updated_by, f.alice.id);
+  assert.equal(created.task.revision, 1);
+  denied(() => f.ai("create_task", task({ owner_account_id: f.bob.id })), 403);
+  denied(() => f.ai("create_task", task({ updated_by: f.bob.id })), 400);
+  denied(() => f.ai("update_task", task({ id: created.task.id, expected_revision: 1 }), f.b), 403);
+  denied(() => f.ai("append_task_entry", { request_key: requestKey(), id: created.task.id, expected_revision: 1, kind: "handoff", body: "no" }, f.b), 403);
+  const humanTask = f.human("create_task", task());
+  denied(() => f.ai("update_task", task({ id: humanTask.task.id, expected_revision: 1 })), 403);
+  const updated = f.ai("update_task", task({ id: created.task.id, expected_revision: 1, status: "active" }));
+  assert.equal(updated.task.revision, 2);
+  const entry = f.ai("append_task_entry", { request_key: requestKey(), id: created.task.id, expected_revision: 2, kind: "handoff", body: "<script>literal</script>\nline" });
+  assert.equal(entry.task_revision, 3);
+  assert.equal(f.ai("list_tasks").tasks[0].entries[0].body, "<script>literal</script>\nline");
+  f.human("update_task", task({ id: created.task.id, expected_revision: 3, owner_account_id: f.bob.id }));
+  denied(() => f.ai("update_task", task({ id: created.task.id, expected_revision: 4 })), 403);
+});
+
+test("人だけが目標・文書・決定を変更し、提案承認は同じtransaction", async (t) => {
+  const f = await fixture(t);
+  const goal = f.human("save_goal", { request_key: requestKey(), expected_revision: 0, body: "目標" });
+  for (const [action, args] of [["save_goal", { expected_revision: 1, body: "bad" }],
+    ["save_document", { id: f.doc.id, expected_revision: 1, title: "bad", body: "bad" }],
+    ["resolve_proposal", { id: 1, expected_revision: 1, status: "approved", reason: "합성 검토" }]]) {
+    denied(() => f.ai(action, { request_key: requestKey(), ...args }), 403);
+  }
+  denied(() => f.ai("propose_change", { request_key: requestKey(), kind: "document", target_id: f.hidden.id, expected_revision: 1, title: "bad", body: "bad" }), 404);
+  const proposal = f.ai("propose_change", { request_key: requestKey(), kind: "goal", expected_revision: goal.revision, title: "目標更新", body: "新目標" });
+  assert.equal(f.ai("get_project_context").goal.body, "目標");
+  f.human("resolve_proposal", { request_key: requestKey(), id: proposal.id, expected_revision: 1, status: "approved", reason: "합성 검토" });
+  assert.equal(f.ai("get_project_context").goal.body, "新目標");
+  const replacement = f.ai("propose_change", { request_key: requestKey(), kind: "decision", target_id: f.decision.id, expected_revision: 1, title: "新決定", body: "変更" });
+  f.db.exec("CREATE TRIGGER fail_project_audit BEFORE INSERT ON project_audit BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END");
+  const approve = { request_key: requestKey(), id: replacement.id, expected_revision: 1, status: "approved", reason: "합성 검토" };
+  assert.throws(() => f.human("resolve_proposal", approve), /synthetic audit failure/);
+  assert.equal(f.db.prepare("SELECT status FROM project_decisions WHERE id=?").get(f.decision.id).status, "approved");
+  assert.equal(f.db.prepare("SELECT status FROM project_proposals WHERE id=?").get(replacement.id).status, "pending");
+  f.db.exec("DROP TRIGGER fail_project_audit");
+  f.human("resolve_proposal", approve);
+  const decisions = f.human("get_project_context").decisions;
+  assert.equal(decisions[0].status, "superseded");
+  assert.equal(decisions[1].replaces_id, decisions[0].id);
+  denied(() => f.ai("get_decision", { id: decisions[1].id }), 404);
+});
+
+test("同じキーは元の結果、本文違い・revision違いは409、再送も現在権限を確認", async (t) => {
+  const f = await fixture(t); const args = task();
+  const first = f.ai("create_task", args);
+  assert.deepEqual(f.ai("create_task", args), JSON.parse(JSON.stringify(first)));
+  denied(() => f.ai("create_task", { ...args, title: "different" }), 409);
+  const edit = task({ id: first.task.id, expected_revision: 1 });
+  f.ai("update_task", edit);
+  assert.equal(f.ai("update_task", edit).task.revision, 2);
+  denied(() => f.ai("update_task", { ...edit, request_key: requestKey() }), 409);
+  f.human("update_task", task({ id: first.task.id, expected_revision: 2, owner_account_id: f.bob.id }));
+  denied(() => f.ai("update_task", edit), 403);
+  f.human("revoke_connection", { request_key: requestKey(), id: f.a.id, expected_revision: 1 });
+  denied(() => f.ai("create_task", args), 403);
+});
+
+test("チャネル撤回・再加入とチーム撤回・再加入は旧接続を復活させない", async (t) => {
+  const f = await fixture(t);
+  f.store.setChannelMembership(1, f.alice.id, false);
+  f.store.setChannelMembership(1, f.alice.id, true);
+  denied(() => f.ai("get_project_context"), 403);
+  f.store.setMembership("bob", false); f.store.setMembership("bob", true);
+  denied(() => f.ai("get_project_context", {}, f.b), 403);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM ai_connections WHERE revoked_at IS NOT NULL").get().n, 2);
+});
+
+test("期限切れは照会と再送を拒否する", async (t) => {
+  const f = await fixture(t); const args = task(); f.ai("create_task", args);
+  f.expire();
+  denied(() => f.ai("get_project_context"), 403);
+  denied(() => f.ai("create_task", args), 403);
+});
+
+test("만료 초·소수 표기는 정규화하고 정확한 경계와 HTTP 재전송을 거부한다", async (t) => {
+  const f = await fixture(t); const base = await f.web();
+  for (const expires_at of ["2026-12-01T01:00:01Z", "2026-12-01T01:00:01.0Z", "2026-12-01T01:00:01.1Z", "2026-12-01T01:00:01.100Z"]) {
+    f.setNow("2026-12-01T01:00:00.999Z");
+    const args = { request_key: requestKey(), label: "expiry-boundary", document_ids: [], decision_ids: [], expires_at };
+    const c = f.human("issue_connection", args), canonical = new Date(expires_at).toISOString();
+    assert.equal(c.expires_at, canonical);
+    assert.equal(f.db.prepare("SELECT expires_at FROM ai_connections WHERE id=?").get(c.id).expires_at, canonical);
+    // Simulate a pre-fix row and receipt without migrating any real database.
+    f.db.prepare("UPDATE ai_connections SET expires_at=? WHERE id=?").run(expires_at, c.id);
+    const write = task(); f.ai("create_task", write, c);
+    assert.equal(f.human("issue_connection", args).token, null);
+    if (expires_at !== canonical) denied(() => f.human("issue_connection", { ...args, expires_at: canonical }), 409);
+    f.setNow(new Date(Date.parse(expires_at) - 1).toISOString());
+    assert.equal((await fetch(`${base}/api/projects/1/context`, { headers: { Authorization: `Bearer ${c.token}` } })).status, 200);
+    for (const now of [canonical, "2026-12-01T01:00:01.500Z"]) {
+      f.setNow(now);
+      denied(() => f.ai("get_project_context", {}, c), 403);
+      denied(() => f.ai("create_task", write, c), 403);
+      denied(() => f.human("issue_connection", args), 403);
+      denied(() => f.human("issue_connection", { ...args, request_key: requestKey() }), 400);
+      assert.equal((await fetch(`${base}/api/projects/1/context`, { headers: { Authorization: `Bearer ${c.token}` } })).status, 403);
+      assert.equal((await postJson(`${base}/api/projects/1/tasks`, write, { Authorization: `Bearer ${c.token}` })).status, 403);
+    }
+  }
+});
+
+test("발급은 UTC만 받고 30일 이내만 허용하며 잘못된 시각은 닫힌다", async (t) => {
+  const f = await fixture(t);
+  const issue = (expires_at) => f.human("issue_connection", { request_key: requestKey(), label: "time-contract", document_ids: [], decision_ids: [], expires_at });
+  for (const value of ["2026-12-01T00:00:00Z", "2026-11-30T23:59:59.9Z", "2026-12-31T00:00:00.001Z",
+    "2026-02-30T00:00:00Z", "2026-12-01T25:00:00Z", "2026-12-02T00:00:00.Z", "2026-12-02", "garbage",
+    "2026-12-02T00:00:00", "2026-12-02T09:00:00+09:00", "2026-12-01T19:00:00-05:00"]) denied(() => issue(value), 400);
+  assert.equal(issue("2026-12-31T00:00:00Z").expires_at, "2026-12-31T00:00:00.000Z");
+  assert.equal(issue("2026-12-02T00:00:00.123456Z").expires_at, "2026-12-02T00:00:00.123Z");
+  f.setNow("invalid-clock");
+  denied(() => issue("2026-12-02T00:00:00Z"), 400);
+  denied(() => f.ai("get_project_context"), 403);
+});
+
+test("기존 DB 오프셋은 같은 시간값으로 검사하고 잘못된 값은 인증·발급 재시도에서 거부한다", async (t) => {
+  const f = await fixture(t); const base = await f.web();
+  const args = { request_key: requestKey(), label: "legacy-offset", document_ids: [], decision_ids: [], expires_at: "2026-12-01T01:00:01Z" };
+  const c = f.human("issue_connection", args);
+  for (const value of ["2026-12-01T10:00:01+09:00", "2026-11-30T20:00:01.0-05:00"]) {
+    f.db.prepare("UPDATE ai_connections SET expires_at=? WHERE id=?").run(value, c.id);
+    f.setNow("2026-12-01T01:00:00.999Z");
+    assert.equal(f.human("issue_connection", args).id, c.id);
+    assert.equal((await fetch(`${base}/api/projects/1/context`, { headers: { Authorization: `Bearer ${c.token}` } })).status, 200);
+    for (const now of ["2026-12-01T01:00:01Z", "2026-12-01T01:00:01.500Z"]) {
+      f.setNow(now);
+      denied(() => f.ai("get_project_context", {}, c), 403);
+      denied(() => f.human("issue_connection", args), 403);
+    }
+  }
+  f.setNow("2026-12-01T00:00:00.000Z");
+  for (const value of ["garbage", "2026-02-30T01:00:01Z", "2026-12-02", "2026-12-02T00:00:00", "2026-12-02T00:00:00+25:00"]) {
+    f.db.prepare("UPDATE ai_connections SET expires_at=? WHERE id=?").run(value, c.id);
+    denied(() => f.ai("get_project_context", {}, c), 403);
+    denied(() => f.human("issue_connection", args), 403);
+    assert.equal((await fetch(`${base}/api/projects/1/context`, { headers: { Authorization: `Bearer ${c.token}` } })).status, 403);
+  }
+});
+
+test("資源境界・終了状態・別repo・他プロジェクトの情報を区別", async (t) => {
+  const f = await fixture(t);
+  const a = f.ai("create_task", task({ resources: [resource("src/a", "dir")] }));
+  assert.equal(f.ai("check_scope_overlap", { resources: [resource("src/ab")] }).tasks.length, 0);
+  assert.equal(f.ai("check_scope_overlap", { resources: [resource("src/a/file.js")] }).tasks.length, 1);
+  assert.equal(f.ai("check_scope_overlap", { resources: [resource("src/a", "file", "other")] }).tasks.length, 0);
+  const b = f.ai("create_task", task({ resources: [resource("src/a/file.js")] }), f.b);
+  assert.equal(b.overlaps.tasks[0].id, a.task.id);
+  f.ai("update_task", task({ id: a.task.id, expected_revision: 1, status: "done", resources: [resource("src/a", "dir")] }));
+  assert.equal(f.ai("check_scope_overlap", { resources: [resource("src/a/other.js")] }).tasks.length, 0);
+  f.human("create_task", task({ title: "FOREIGN_TASK_OWNER", resources: [resource("hidden", "dir")] }), f.bob.id, f.other.id);
+  const result = f.ai("check_scope_overlap", { resources: [resource("hidden/file.js")] });
+  assert.deepEqual(result, { tasks: [], hidden_overlap: true, warning_only: true });
+  assert.equal(/FOREIGN|owner|hidden\/file/.test(JSON.stringify(result)), false);
+  for (const path of ["", "/a", "../a", "a/../b", "a//b", "a/", "a/*", "a\\b", ".", "a/./b", "a\u0000b"]) {
+    denied(() => f.ai("create_task", task({ resources: [resource(path)] })), 400);
+  }
+  denied(() => f.ai("create_task", task({ resources: [] })), 400);
+  denied(() => f.ai("create_task", task({ links: ["javascript:alert(1)"] })), 400);
+});
+
+test("同時HTTP登録の後発は警告を返し、同時revision変更は一件だけ成功", async (t) => {
+  const f = await fixture(t); const base = await f.web();
+  const headers = { Authorization: `Bearer ${f.a.token}` };
+  const [r1, r2] = await Promise.all([postJson(`${base}/api/projects/1/tasks`, task(), headers), postJson(`${base}/api/projects/1/tasks`, task(), headers)]);
+  assert.equal(r1.status, 200); assert.equal(r2.status, 200);
+  const rows = await Promise.all([r1.json(), r2.json()]);
+  assert.deepEqual(rows.map((r) => r.overlaps.tasks.length).sort(), [0, 1]);
+  const args = { id: rows[0].task.id, expected_revision: 1 };
+  const responses = await Promise.all(["first", "second"].map((title) => {
+    const body = task({ ...args, title }); delete body.id;
+    return postJson(`${base}/api/projects/1/tasks/${args.id}`, body, headers);
+  }));
+  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409]);
+});
+
+test("本文受信中の撤回後は照会・書込・再送の応答を出さない", async (t) => {
+  const f = await fixture(t); const base = await f.web();
+  const body = JSON.stringify(task());
+  let req;
+  const result = new Promise((resolve, reject) => {
+    req = httpRequest(`${base}/api/projects/1/tasks`, { method: "POST", headers: {
+      Authorization: `Bearer ${f.a.token}`, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body),
+    } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on("error", reject); req.flushHeaders(); req.write(body.slice(0, 5));
+  });
+  await new Promise((r) => setImmediate(r));
+  f.human("revoke_connection", { request_key: requestKey(), id: f.a.id, expected_revision: 1 });
+  req.end(body.slice(5));
+  assert.equal(await result, 403);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM project_tasks").get().n, 0);
+});
+
+test("Cookie/Bearer分離・Host/Origin・サイズ制限・未知フィルター・監査を維持", async (t) => {
+  const f = await fixture(t); const base = await f.web();
+  const response = await postJson(`${base}/api/login`, { username: "alice", password });
+  const Cookie = response.headers.get("set-cookie").split(";")[0];
+  const Authorization = `Bearer ${f.a.token}`;
+  for (const path of ["/api/messages", "/api/decisions", "/api/session", "/api/events?after_id=0"]) {
+    assert.equal((await fetch(base + path, { headers: { Cookie, Authorization } })).status, 403);
+  }
+  assert.equal((await fetch(`${base}/api/projects/1/context`, { headers: { Cookie, Authorization: "Bearer invalid" } })).status, 403);
+  assert.equal((await fetch(`${base}/api/projects/1/context?search=HIDDEN`, { headers: { Authorization } })).status, 400);
+  assert.equal((await postJson(`${base}/api/projects/1/tasks`, task(), { Authorization, Origin: "https://evil.example" })).status, 403);
+  const hostStatus = await new Promise((resolve, reject) => {
+    const req = httpRequest(`${base}/api/projects/1/context`, { headers: { Authorization, Host: "evil.example" } }, (res) => {
+      res.resume(); resolve(res.statusCode);
+    }); req.on("error", reject); req.end();
+  });
+  assert.equal(hostStatus, 403);
+  assert.equal((await postJson(`${base}/api/projects/1/tasks`, { data: "x".repeat(17000) }, { Authorization })).status, 413);
+  const list = await (await fetch(`${base}/api/projects/1/connections`, { headers: { Cookie } })).json();
+  assert.equal(list.connections.length, 1);
+  assert.equal(/token|hash/.test(JSON.stringify(list)), false);
+  const other = await fetch(`${base}/api/projects/1/connections/${f.b.id}/revoke`, { method: "POST", headers: { Cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ request_key: requestKey(), expected_revision: 1 }) });
+  assert.equal(other.status, 404);
+});
+
+test("監査保存失敗で作業・request_keyをrollbackし、同じキーを再使用できる", async (t) => {
+  const f = await fixture(t); const args = task();
+  f.db.exec("CREATE TRIGGER fail_project_audit BEFORE INSERT ON project_audit BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END");
+  assert.throws(() => f.ai("create_task", args), /synthetic audit failure/);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM project_tasks").get().n, 0);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM project_requests WHERE request_key=?").get(args.request_key).n, 0);
+  f.db.exec("DROP TRIGGER fail_project_audit");
+  assert.equal(f.ai("create_task", args).task.revision, 1);
+});
+
+test("旧DBの追加移行失敗は以前のメッセージと識別子を保全", (t) => {
+  const { dbPath, cleanup } = tempDbPath(); t.after(cleanup);
+  const old = openStore(dbPath); old.postMessage({ author: "old", kind: "human", text: "preserved" }); old.close();
+  const db = new DatabaseSync(dbPath); t.after(() => db.close());
+  db.exec("CREATE TABLE project_tasks(fixture TEXT)");
+  assert.throws(() => openStore(dbPath, undefined, { mode: "team" }), /no such column/);
+  assert.equal(db.prepare("PRAGMA application_id").get().application_id, 0);
+  assert.equal(db.prepare("SELECT text FROM messages").get().text, "preserved");
+  assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name='team_accounts'").get(), undefined);
+});
+
+test("接続ファイルは0600本人のみ、URL・DB直結を許可しない", async (t) => {
+  const f = await fixture(t); const path = `${f.dbPath}.secret`;
+  writeFileSync(path, f.a.token, { mode: 0o600 });
+  assert.ok((await readConnectionSecret(path)) === f.a.token);
+  chmodSync(path, 0o644); await assert.rejects(readConnectionSecret(path), /0600/);
+  assert.throws(() => createTeamMcp({ baseUrl: "http://evil.example", projectId: 1, tokenFile: path }));
+  const source = readFileSync(new URL("../src/team-mcp.js", import.meta.url), "utf8");
+  assert.equal(/openStore|node:sqlite|BOARD_DB|AGENT_NAME/.test(source), false);
+  const local = spawnSync(process.execPath, [fileURLToPath(new URL("../src/server.js", import.meta.url))], {
+    env: { ...process.env, BOARD_DB: f.dbPath }, encoding: "utf8", timeout: 5000,
+  });
+  assert.notEqual(local.status, 0); assert.match(local.stderr, /팀 DB/);
+});
+
+test("SDKクライアント2個が実stdio→HTTPで照会→作業→重複→引継ぎ→撤回", { timeout: 20000 }, async (t) => {
+  const f = await fixture(t); const base = await f.web();
+  const clients = [];
+  t.after(async () => { for (const c of clients) await c.close(); });
+  for (const connection of [f.a, f.b]) {
+    const path = `${f.dbPath}.${connection.id}.secret`;
+    writeFileSync(path, connection.token, { mode: 0o600 });
+    const client = new Client({ name: "synthetic-sdk", version: "1" }); clients.push(client);
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL("../src/team-mcp.js", import.meta.url))],
+      env: { ...process.env, LINKER_TEAM_URL: base, LINKER_PROJECT_ID: "1", LINKER_TOKEN_FILE: path, AGENT_NAME: "forged" }, stderr: "pipe" }));
+  }
+  const call = async (client, name, args = {}) => {
+    const r = await client.callTool({ name, arguments: args });
+    return { error: r.isError === true, data: JSON.parse(r.content[0].text) };
+  };
+  assert.equal((await clients[0].listTools()).tools.length, 9);
+  for (const client of clients) {
+    const context = await call(client, "get_project_context");
+    assert.equal(context.error, false); assert.equal(context.data.documents.length, 1);
+    assert.equal((await call(client, "get_context_document", { id: f.hidden.id })).error, true);
+  }
+  const first = await call(clients[0], "create_task", task({ status: "active" }));
+  assert.equal(first.error, false);
+  assert.equal(first.data.task.owner_account_id, f.alice.id);
+  const second = await call(clients[1], "create_task", task());
+  assert.equal(second.error, false); assert.equal(second.data.overlaps.tasks[0].id, first.data.task.id);
+  assert.equal((await call(clients[1], "check_scope_overlap", { resources: [resource()] })).data.tasks.length, 2);
+  const handed = await call(clients[0], "append_task_entry", { request_key: requestKey(), expected_revision: 1, id: first.data.task.id, kind: "handoff", body: "合成引継ぎ" });
+  assert.equal(handed.error, false);
+  assert.equal((await call(clients[1], "list_tasks")).data.tasks[0].entries[0].body, "合成引継ぎ");
+  const update = await call(clients[0], "update_task", task({ id: first.data.task.id, expected_revision: 2, status: "done" }));
+  assert.equal(update.error, false);
+  const proposal = await call(clients[1], "propose_change", { request_key: requestKey(), kind: "document", target_id: f.doc.id, expected_revision: 1, title: "合成提案", body: "提案内容" });
+  assert.equal(proposal.error, false);
+  assert.equal((await call(clients[0], "get_decision", { id: f.decision.id })).error, false);
+  for (const [connection, account] of [[f.a, f.alice], [f.b, f.bob]]) {
+    f.human("revoke_connection", { request_key: requestKey(), expected_revision: 1, id: connection.id }, account.id);
+  }
+  for (const client of clients) assert.equal((await call(client, "get_project_context")).error, true);
+});
+
+test("지정된 다음 연결만 폐기 이후에도 공유 인계에서 자기 후속 작업을 등록한다", async (t) => {
+  const f = await fixture(t);
+  const { task: original } = f.ai("create_task", task());
+  const handoff = { result: "합성 결과", remaining_work: "검토", blocked_points: "", next_account_id: f.bob.id,
+    evidence: [{ kind: "document", id: f.doc.id }] };
+  const { entry } = f.ai("append_task_entry", { request_key: requestKey(), id: original.id, expected_revision: 1,
+    kind: "handoff", body: "공유 인계", handoff, task_status: "done" });
+  assert.equal(entry.structured_handoff, true);
+  assert.deepEqual(entry.handoff, handoff);
+  denied(() => f.ai("create_task", task({ source_handoff_id: entry.id })), 403);
+  f.human("revoke_connection", { request_key: requestKey(), id: f.a.id, expected_revision: f.a.revision });
+  denied(() => f.ai("list_tasks"), 403);
+  const preserved = f.ai("list_tasks", {}, f.b).tasks.find((row) => row.id === original.id);
+  assert.equal(preserved.status, "done");
+  assert.equal(preserved.owner_account_id, f.alice.id);
+  assert.equal(preserved.entries[0].id, entry.id);
+  const args = task({ source_handoff_id: entry.id });
+  const { task: followup } = f.ai("create_task", args, f.b);
+  assert.equal(followup.source_handoff_id, entry.id);
+  assert.equal(followup.owner_account_id, f.bob.id);
+  assert.equal(followup.creator_connection_id, f.b.id);
+  assert.equal(f.ai("create_task", args, f.b).task.id, followup.id);
+});
+
+
+test("결정 담당자는 프로젝트 소속 사람만 지정하고 승인·교체 이력에 남는다", async (t) => {
+  const { human, ai, bob, store } = await fixture(t);
+  const create = (extra) => ({ kind: "decision", title: "담당 결정", body: "합성", request_key: requestKey(), ...extra });
+  const approve = (row) => human("resolve_proposal", { request_key: requestKey(), id: row.id, expected_revision: row.revision, status: "approved", reason: "검토" });
+  denied(() => ai("propose_change", create({ assignee_account_id: bob.id })), 403);
+  denied(() => human("propose_change", create({ assignee_account_id: 9999 })), 400);
+  const proposal = human("propose_change", create({ assignee_account_id: bob.id }));
+  approve(proposal);
+  const old = human("get_project_context").decisions.find((r) => r.source_proposal_id === proposal.id);
+  assert.equal(old.assignee_account_id, bob.id);
+  const replacement = human("propose_change", create({ target_id: old.id, expected_revision: old.revision }));
+  assert.equal(replacement.assignee_account_id, bob.id);
+  approve(replacement);
+  const records = human("get_project_context").decisions;
+  assert.equal(records.find((r) => r.id === old.id).status, "superseded");
+  assert.equal(records.find((r) => r.replaces_id === old.id).assignee_account_id, bob.id);
+  const stale = human("propose_change", create({ assignee_account_id: bob.id }));
+  store.setChannelMembership(1, bob.id, false);
+  denied(() => approve(stale), 409);
+});

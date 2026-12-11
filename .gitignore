@@ -1,0 +1,8 @@
+node_modules
+board.db*
+team.db*
+dist/
+desktop/dist/
+*.token
+WORKLOG.md
+.omd/

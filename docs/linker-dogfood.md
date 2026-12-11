@@ -1,0 +1,181 @@
+# 링커 v1 설치·운영 런북
+
+2~3명이 프로젝트 하나를 공유하는 기준이다. 한 사람이 macOS 또는 Linux에서 HTTPS 서버와 팀 DB를 관리하고, 팀원들은 브라우저 또는 데스크톱 앱으로 접속한다. 처음에는 합성 작업과 결정으로 로그인부터 인계·복원까지 확인한다.
+
+## 0. 1분 체험
+
+저장소 루트에서 지원 Node로 처음 한 번 `npm ci`를 실행한 뒤 `npm run demo`를 실행한다. 터미널에 표시된 주소를 브라우저 시크릿 창에서 열고 `demo-receiver`와 화면에 나온 비밀번호로 로그인한다. **팀원별 현황**에서 담당 작업을 보고 **내가 볼 다음 일**에서 받은 인계를 연다. 보낸 사람 화면은 `demo-sender`로 다시 로그인해 확인한다.
+
+체험 서버는 현재 컴퓨터에서만 접속할 수 있다. 기존 팀 DB를 사용하지 않으며 `Ctrl+C`로 종료하면 체험 중 기록도 사라진다.
+
+## 1. 공유 HTTPS 서버와 계정 설정
+
+서버에 Node **24.22.3 이상인 24 계열** 또는 **26 계열**을 설치하고 저장소 루트에서 `npm ci`를 실행한다. 팀원 기기에서 접속할 수 있는 사설망 IP와 DNS 이름을 준비한다. TLS 인증서의 호스트 이름은 접속 이름과 일치해야 하며, 브라우저·데스크톱 앱·MCP를 실행하는 Node 모두에서 인증서 체인을 신뢰해야 한다.
+
+아래 DB 경로는 운영자가 쓰기 권한을 가진 비공개 디렉터리로 바꾼다. 같은 `TEAM_DB`를 계정 명령과 웹 서버에 사용한다. 계정마다 서로 다른 12~256자 비밀번호를 한 줄로 입력한다. 2인 팀은 아래 예시에서 `carol`을 빼면 된다.
+
+```bash
+umask 077
+export TEAM_DB="$HOME/.local/share/linker-team/team.db"
+mkdir -p "$(dirname "$TEAM_DB")"
+
+for person in alice bob carol; do
+  read -r -s -p "$person 비밀번호: " linker_account_password
+  printf '\n'
+  printf '%s\n' "$linker_account_password" | node src/team-account.js "$person" || break
+done
+unset linker_account_password
+node src/team-account.js owner-init alice
+```
+
+`owner-init`은 활성 계정에 한 번만 실행한다. 신규 계정은 `member`로 등록되고 기본 채널 `general`(번호 1)에 참여한다. 소유자로 로그인한 Alice는 **팀 · 채널 · 소속 관리**에서 Bob을 `approver`로 지정하고 Carol은 `member`로 둔다. `owner`는 역할과 소속을 관리하고, `owner`와 `approver`는 소속 프로젝트의 제안을 승인·반려할 수 있다. `member`는 작업과 제안을 등록할 수 있다. 역할 변경은 웹 관리 화면에서 한다.
+
+채널 하나가 프로젝트 하나다. `general`만으로 시작할 수 있고, 별도 프로젝트가 필요하면 소유자가 웹에서 채널과 소속을 관리하거나 서버에서 아래 명령을 실행한다. 생성 결과의 채널 번호를 확인한 뒤 예시의 `2`를 바꾼다. 생성자는 자동 참여한다.
+
+```bash
+node src/team-account.js channel-create release --owner alice
+node src/team-account.js channel-add 2 bob --owner alice
+node src/team-account.js channel-add 2 carol --owner alice
+# 프로젝트에서 한 사람의 소속을 철회할 때만 실행
+node src/team-account.js channel-remove 2 carol --owner alice
+```
+
+아래는 서버 기동 예시다. IP, 이름, 인증서·개인키 경로를 실제 값으로 바꾼다. 서버를 재시작할 때는 같은 DB와 HTTPS 설정으로 웹 명령만 실행한다.
+
+```bash
+TEAM_DB="$TEAM_DB" \
+LINKER_SHARED_ORIGIN=https://linker.example.test:8443 \
+LINKER_BIND=192.0.2.10 \
+LINKER_TLS_CERT=/absolute/path/fullchain.pem \
+LINKER_TLS_KEY=/absolute/path/privkey.pem \
+PORT=8443 npm run web
+```
+
+- `LINKER_SHARED_ORIGIN`은 경로나 끝 슬래시가 없는 정확한 HTTPS origin이다. `PORT`의 기본값은 4177이므로 예시처럼 origin의 포트와 함께 지정한다. `LINKER_BIND`에는 실제 바인드 IP를 넣는다. 생략하면 `127.0.0.1`이라 다른 기기에서 접속할 수 없다.
+- 서버는 인증서와 키를 직접 읽고 TLS 1.2 이상을 사용한다. 공유 모드에서는 `Host`가 설정된 호스트·포트여야 하며, 브라우저 쓰기 요청의 `Origin`도 공유 origin과 일치해야 한다. 팀원에게 설정된 주소를 그대로 전달한다.
+- 팀원 각자가 자신의 계정으로 로그인해서 같은 프로젝트를 연다. 기본 프로젝트에 바로 접속하려면 공유 주소에 `/?project=1`을 붙인다. 다른 채널에 추가된 뒤에는 **목록 갱신**에서 프로젝트를 확인한다.
+
+## 2. Electron 데스크톱 앱 패키징과 연결
+
+패키징은 대상 OS에서 실행한다. 기본 빌드 루트는 `./dist/desktop`이며 출력은 `<build-root>/artifacts` 아래에 생긴다. 다른 위치에 저장하려면 `LINKER_BUILD_ROOT`에 절대 경로를 지정한다.
+
+macOS에서 지원 Node로 실행한다. DMG와 ZIP이 생성된다.
+
+```bash
+npm ci --ignore-scripts
+node node_modules/electron/install.js
+npm run desktop:mac
+```
+
+Windows PowerShell에서는 아래 순서로 실행한다. 출력은 x64 NSIS 설치 파일이다.
+
+```powershell
+npm ci --ignore-scripts
+node node_modules/electron/install.js
+npm run desktop:win
+```
+
+1. 설치한 앱의 **링커 연결 설정**에서 **팀 서버 HTTPS 주소**에 관리자가 준 origin을 입력하고 **팀 서버 주소 저장**을 누른다. 이미 로컬 팀이 열렸다면 **링커 → 연결 · 로컬 계정 설정**에서 같은 화면을 연다.
+2. 앱을 종료하고 다시 열어 서버에서 발급된 팀 계정으로 로그인한다. 서버 접속에 실패하면 설정 화면에서 주소와 인증서 신뢰를 확인한다. 로컬 모드로 돌아가려면 **다시 열 때 로컬 팀 사용**을 선택하고 재시작한다. 두 모드는 DB가 분리되어 있고 계정·대화는 자동 이전되지 않는다.
+3. 팀 화면은 Electron에 포함된 Node로 실행된다. 프로젝트 MCP는 별도 Node **24.22.3 이상인 24 계열** 또는 **26 계열**을 사용한다. 공유 모드는 아래 CLI 등록에서 팀원 PC의 Node 절대 경로를 지정한다. 데스크톱 로컬 모드에서 MCP를 쓸 때는 **AI 연결용 Node → Node 실행 파일 직접 선택**에서 `node` 또는 `node.exe`를 선택하고 앱이 제공하는 로컬 연결 설정을 쓴다.
+
+v1은 미서명 개발 빌드를 제공한다. Apple 공증, Windows 코드 서명, 사내 SSO, 클라우드 LLM 전송용 DLP, 로컬 파일 샌드박스는 지원 범위에서 제외한다.
+
+## 3. Codex / Claude MCP 연결
+
+각 팀원은 자기 PC에 지원 Node와 이 저장소의 소스를 준비하고 저장소 루트에서 `npm ci`를 실행한다. 공유 보드의 **프로젝트 설정 → 내 AI 연결**에서 연결 이름, 만료 시각(최대 30일), AI에 허가할 문서·결정을 지정한다. 발급 전에 프로젝트 번호와 함께 공유되는 목표·작업·인계 범위를 확인하고 **확인한 범위로 연결 발급**을 누른다.
+
+토큰 원문은 발급 때 한 번 표시된다. 각 연결마다 본인 소유의 개별 파일에 저장한다. macOS/Linux에서는 다음처럼 새 파일을 만든 뒤 편집기로 원문 한 줄을 넣는다. 저장 후에도 파일이 본인 소유의 `0600` 일반 파일인지 확인한다. 토큰을 명령 인수, 환경변수, 설정 원문, 채팅 또는 저장소에 넣지 않는다.
+
+```bash
+umask 077
+mkdir -p "$HOME/.local/share/linker"
+token_file="$HOME/.local/share/linker/release.token"
+(set -o noclobber; : > "$token_file") && ls -l "$token_file"
+```
+
+Windows에서는 로컬 일반 파일의 소유자를 현재 사용자로 설정하고 ACL 상속을 끈 뒤 현재 사용자에게만 허용 권한을 준다. 두 OS 모두 심볼릭 링크는 받지 않는다.
+
+팀원 PC의 Node·어댑터·토큰 파일은 절대 경로를 쓴다. 아래 예시는 Bash용이다. `LINKER_TEAM_URL`은 공유 HTTPS 주소, `LINKER_PROJECT_ID`는 발급 화면의 실제 프로젝트 번호다. Claude Code 명령은 링커를 사용할 작업 저장소에서 실행한다. [Codex MCP 설정](https://learn.chatgpt.com/docs/extend/mcp?surface=cli), [Claude Code MCP 설정](https://code.claude.com/docs/en/mcp).
+
+```bash
+linker_node=/absolute/path/to/node
+linker_mcp=/absolute/path/to/decision-mcp/src/team-mcp.js
+linker_url=https://linker.example.test:8443
+linker_project=2
+linker_token="$HOME/.local/share/linker/release.token"
+
+codex mcp add linker-team \
+  --env "LINKER_TEAM_URL=$linker_url" \
+  --env "LINKER_PROJECT_ID=$linker_project" \
+  --env "LINKER_TOKEN_FILE=$linker_token" \
+  -- "$linker_node" "$linker_mcp"
+
+claude mcp add --transport stdio --scope local linker-team \
+  --env "LINKER_TEAM_URL=$linker_url" \
+  --env "LINKER_PROJECT_ID=$linker_project" \
+  --env "LINKER_TOKEN_FILE=$linker_token" \
+  -- "$linker_node" "$linker_mcp"
+```
+
+Windows PowerShell에서는 실제 경로로 바꾼 뒤 같은 인자를 넘긴다.
+
+```powershell
+$linkerNode = 'C:\Program Files\nodejs\node.exe'
+$linkerMcp = 'E:\decision-mcp\src\team-mcp.js'
+$linkerToken = 'E:\LinkerSecrets\release.token'
+$linkerOptions = @(
+  '--env', 'LINKER_TEAM_URL=https://linker.example.test:8443',
+  '--env', 'LINKER_PROJECT_ID=2',
+  '--env', "LINKER_TOKEN_FILE=$linkerToken",
+  '--', $linkerNode, $linkerMcp
+)
+codex mcp add linker-team @linkerOptions
+claude mcp add --transport stdio --scope local linker-team @linkerOptions
+```
+
+새 클라이언트 세션에서 연결을 열고 `get_project_context`로 허가된 프로젝트가 반환되는지 확인한다. 팀 MCP의 v1 도구는 9개다.
+
+| 도구 | 쓰임 |
+|---|---|
+| `get_project_context` | 허가된 목표·문서·결정·작업 맥락 확인 |
+| `get_context_document` | 허가된 공유 문서 한 건 조회 |
+| `get_decision` | 허가된 프로젝트 결정 한 건 조회 |
+| `list_tasks` | 공유 작업·기록·구조화 인계 조회 |
+| `create_task` | 자기 작업 또는 받은 인계의 후속 작업 등록 |
+| `update_task` | 자기 연결의 작업 갱신 |
+| `append_task_entry` | 자기 연결의 작업에 기록 또는 인계 추가 |
+| `check_scope_overlap` | 저장소와 파일·디렉터리 범위의 겹침 확인 |
+| `propose_change` | 목표·문서·결정 변경 제안 등록 |
+
+연결을 바로 끊으려면 같은 화면에서 **연결 폐기**를 누른다. 다음 요청부터 거부된다. 원문을 잃었거나 만료된 연결을 교체할 때는 새 연결을 발급하고 해당 로컬 파일과 등록 경로를 갱신한다.
+
+## 4. 작업·인계·결정
+
+1. 보내는 사람이 **작업 등록 · 전체 작업**에서 담당 작업을 등록한다. 저장소와 파일·디렉터리 범위를 입력하고 진행 중 작업과 겹치는지 확인한다.
+2. 작업의 **공유 인계 준비**에서 결과, 남은 일, 막힌 점, 다음 담당, 근거를 적고 **인계 공유**를 누른다. AI는 자기 연결의 작업에 `append_task_entry`로 `kind=handoff`와 `handoff` 객체를 제출한다.
+3. 지정된 다음 담당이 **내가 볼 다음 일**에서 받은 인계를 열고 **내 후속 작업 준비**로 자기 작업을 등록한다. AI는 `create_task`에 원작업 번호 대신 인계 기록 번호를 `source_handoff_id`로 넣는다. 원작업의 담당과 기록은 그대로 남는다.
+4. AI가 `propose_change`로 결정 제안을 올리면 **결정 · 제안**에서 소유자 또는 승인자가 내용을 확인하고 확정 이유를 남긴다. 담당자를 지정하려면 사람이 **결정 제안 추가** 또는 기존 결정의 **교체 제안**에서 **결정 담당자**를 선택해 제출하고 승인한다. AI 제안 승인 양식은 확정 이유만 받는다.
+5. **결정 다운로드 (Markdown)** 또는 **결정 다운로드 (JSON)**로 프로젝트의 승인·교체 결정을 저장한다. 화면 검색 조건과 관계없이 해당 프로젝트의 승인·교체 결정 전체가 내려온다.
+
+## 5. 백업·복원과 장애·탈퇴 대응
+
+macOS 또는 Linux의 서버 저장소에서 실행한다. 서버가 DB를 연 상태에서도 SQLite 백업을 만들 수 있다. 대상은 기존 파일과 SQLite 보조 파일이 없는 새 경로여야 한다. 생성·복원 파일은 `0600`이며, 검사는 팀 스키마와 SQLite 무결성·참조 관계를 확인한다.
+
+```bash
+umask 077
+backup_dir="$HOME/.local/share/linker-backups"
+mkdir -p "$backup_dir"
+backup_stamp=$(date +%Y%m%d-%H%M%S)
+snapshot="$backup_dir/team-$backup_stamp.db"
+restored="$backup_dir/team-restore-$backup_stamp.db"
+npm run team:backup -- create "$TEAM_DB" "$snapshot"
+npm run team:backup -- verify "$snapshot"
+npm run team:backup -- restore "$snapshot" "$restored"
+```
+
+복원은 원본이나 백업을 덮어쓰지 않는다. 복원본에서 기존 AI 연결을 폐기하므로 필요한 연결만 새로 발급한다. 먼저 공유 HTTPS 환경 변수가 없는 별도 셸에서 `TEAM_DB=/absolute/path/team-restore.db PORT=4179 npm run web`으로 복원본을 열어 결정·작업·인계를 확인한다. 예시 DB 경로는 실제 복원 파일 경로로 바꾼다. 운영 전환 시 기존 서버를 멈추고 1절의 공유 HTTPS 명령에서 `TEAM_DB`를 복원본으로 바꿔 재기동한다.
+
+- **접속 장애**가 나면 서버의 실행 상태, 바인드 IP·포트, 접속 URL과 인증서 호스트명·체인 신뢰를 확인한다. MCP만 실패하면 프로젝트 번호, 소속, 연결 만료·폐기 상태, 토큰 파일의 소유자·권한을 확인한다.
+- **팀원이 이탈**하면 소유자가 **팀 · 채널 · 소속 관리**에서 해당 계정의 **팀 소속**을 **해제**로 저장한다. 계정의 모든 프로젝트 AI 연결이 일괄 폐기된다. 프로젝트 하나만 떠나는 경우 그 채널 소속을 철회하면 해당 프로젝트의 연결이 일괄 폐기된다. 마지막 소유자가 떠날 때는 먼저 남는 팀원에게 소유자 역할을 부여한다.
+- **토큰 유출이 의심**되면 해당 연결을 즉시 폐기한다. 노출된 연결을 특정할 수 없으면 소유자가 해당 계정의 프로젝트 또는 팀 소속을 철회해 관련 연결을 일괄 폐기한다. 재가입으로 기존 연결이 되살아나지 않으므로 소속을 다시 부여한 뒤 필요한 연결만 새로 발급한다.

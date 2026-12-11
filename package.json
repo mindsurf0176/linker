@@ -1,0 +1,33 @@
+{
+  "name": "decision-mcp",
+  "version": "0.1.0",
+  "description": "링커 로컬 팀 채팅·프로젝트 공유·AI 연결",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "start": "node src/server.js",
+    "web": "node src/web.js",
+    "demo": "node src/team-demo.js",
+    "test:board": "node --test --test-concurrency=1 test/store.test.js test/web.test.js test/e2e.test.js test/team-chat.test.js",
+    "team:mcp": "node src/team-mcp.js",
+    "team:backup": "node src/team-backup.js",
+    "test:ai": "node --test --test-concurrency=1 test/team-ai.test.js test/project-ui.test.js",
+    "desktop": "electron .",
+    "desktop:pack": "node desktop/package.cjs --dir",
+    "desktop:mac": "node desktop/package.cjs --mac",
+    "desktop:win": "node desktop/package.cjs --win"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "engines": { "node": "^24.22.3 || ^26.0.0" },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}

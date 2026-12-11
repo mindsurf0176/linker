@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'; frame-src 'none'">
+<title>링커 연결 설정</title><link rel="stylesheet" href="setup.css"></head>
+<body><main><h1>링커 연결 설정</h1>
+<p id="status" role="status" tabindex="-1"></p>
+<section aria-labelledby="connection-heading"><h2 id="connection-heading">팀 서버 연결</h2>
+<p id="connection-state"></p>
+<p id="connection-help">관리자에게 받은 HTTPS 주소를 입력하세요. 앱을 다시 열면 서버 로그인 화면이 표시됩니다. 로컬 계정과 대화는 서버로 옮기지 않습니다.</p>
+<form id="shared-form"><label>팀 서버 HTTPS 주소 <input id="shared-origin" type="url" maxlength="512" placeholder="https://team.example.com" spellcheck="false" autocomplete="off" aria-describedby="connection-help" required></label>
+<button type="submit">팀 서버 주소 저장</button></form>
+<p><button id="use-local" type="button" hidden>다시 열 때 로컬 팀 사용</button></p>
+</section>
+<div id="local-settings" hidden><p>이 앱의 로컬 팀 DB를 사용합니다. 기존 DB는 자동으로 가져오지 않습니다.</p>
+<p id="data-path"></p>
+<section><h2>계정 만들기</h2><form id="register">
+<label>계정 이름<input name="username" maxlength="40" autocomplete="username" required></label>
+<label>비밀번호<input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></label>
+<label class="check"><input id="make-owner" name="makeOwner" type="checkbox">이 계정을 최초 소유자로 직접 지정합니다.</label>
+<button type="submit">계정 만들기</button></form></section>
+<section id="owner-section"><h2>기존 계정에서 최초 소유자 지정</h2><form id="owner">
+<label>활성 계정<select id="owner-name" required></select></label><button type="submit">선택한 계정을 최초 소유자로 지정</button></form></section>
+<section><h2>AI 연결용 Node</h2><p id="node-path"></p>
+<p>팀 앱은 Electron의 Node를 사용합니다. MCP는 별도 Node 24.22.3 이상(24 계열) 또는 26 계열을 직접 선택합니다. Electron 실행 파일은 받지 않습니다.</p>
+<button id="choose-node" type="button">Node 실행 파일 직접 선택</button></section>
+<p>연결 비밀과 Codex/Claude 설정은 자동 저장하지 않습니다.</p>
+<button id="finish" type="button">로컬 팀 열기</button></div></main><script src="setup.js"></script></body></html>

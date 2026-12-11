@@ -1,0 +1,31 @@
+$ErrorActionPreference = 'Stop'
+try {
+    $path = $env:LINKER_ACL_FILE
+    $policy = $env:LINKER_ACL_POLICY
+    if ([string]::IsNullOrWhiteSpace($path) -or $policy -notin @('token','runtime')) { throw 'invalid' }
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid' }
+    $acl = Get-Acl -LiteralPath $path
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $me) { throw 'owner' }
+    $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+    if ($null -eq $descriptor.DiscretionaryAcl) { throw 'null-dacl' }
+    if ($policy -eq 'token' -and -not $acl.AreAccessRulesProtected) { throw 'inheritance' }
+    $allowed = @($me)
+    if ($policy -eq 'runtime') { $allowed += @('S-1-5-18','S-1-5-32-544') }
+    $readable = $false
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow) {
+            if ($rule.IdentityReference.Value -notin $allowed) { throw 'extra-allow' }
+            if ($policy -eq 'token' -and $rule.IsInherited) { throw 'inherited' }
+            if ($rule.IdentityReference.Value -eq $me -and ($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData)) { $readable = $true }
+        }
+    }
+    if (-not $readable) { throw 'read' }
+    Write-Output '{"ok":true}'
+    exit 0
+} catch {
+    # No paths, identities, descriptors or file contents are printed.
+    Write-Output '{"ok":false}'
+    exit 1
+}

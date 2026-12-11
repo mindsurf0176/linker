@@ -1,0 +1,1542 @@
+// 사용자 문자열은 전부 textContent로만 넣는다.
+import { drafts } from "./drafts.js";
+const COLUMNS = [
+  ["pending", "대기"],
+  ["approved", "승인"],
+  ["rejected", "반려"],
+];
+
+const $ = (id) => document.getElementById(id);
+let name;
+let team;
+let events;
+let lastMessageId = 0;
+let pendingMessage;
+let channelId;
+let threadId = null;
+let viewVersion = 0; // Project bindings
+let chatVersion = 0;
+let accountId;
+let role;
+let administrationVersion = 0;
+let sessionEpoch = 0;
+let projectLoadVersion = 0;
+let projectMembers = [];
+let oldestMessageId;
+let olderBusy = false;
+let searchVersion = 0;
+let navigationVersion = 0;
+let channelLoadVersion = 0;
+
+function el(tag, { className, text } = {}, children = []) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  for (const child of children) node.append(child);
+  return node;
+}
+
+function readName() {
+  const saved = (localStorage.getItem("board-name") || "").trim();
+  if (saved) return saved;
+  const localName = (prompt("이름을 입력하세요 (최대 40자)") || "").trim().slice(0, 40) || "사용자";
+  localStorage.setItem("board-name", localName);
+  return localName;
+}
+
+async function request(path, options) {
+  const epoch = sessionEpoch;
+  const response = await fetch(path, { ...options, headers: { ...(team && accountId ? { "X-Linker-Account": String(accountId) } : {}), ...options?.headers } });
+  const body = await response.json();
+  if (response.ok) return body;
+  const error = new Error(body.error || response.statusText);
+  error.status = response.status;
+  if (epoch === sessionEpoch && response.headers.get("X-Linker-Account-Mismatch") === "1") showLogin(error.message);
+  throw error;
+}
+
+function postJson(path, body) {
+  return request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+const accessLost = (error) => error.status === 401 || error.status === 403;
+
+function showLogin(message = "") {
+  viewVersion++;
+  chatVersion++;
+  sessionEpoch++;
+  searchVersion++;
+  navigationVersion++;
+  drafts.reset();
+  administrationVersion++;
+  events?.close();
+  clearProject();
+  activeView = "overview";
+  $("app-sidebar").hidden = true;
+  channelId = undefined;
+  $("project-status").textContent = "";
+  $("team-panel").hidden = true;
+  $("team-management").replaceChildren();
+  $("team-error").textContent = "";
+  $("workspace").hidden = true;
+  $("board").replaceChildren();
+  $("log").replaceChildren();
+  $("search-results").replaceChildren();
+  $("message-search-query").value = "";
+  $("thread-parent").textContent = "";
+  $("thread-actions").replaceChildren();
+  $("password").value = "";
+  $("input").value = "";
+  $("chat-status").textContent = "";
+  $("chat-draft").replaceChildren();
+  $("form").privateDraft?.cleanup(); $("form").privateDraft = null;
+  pendingMessage = undefined;
+  $("who").textContent = "";
+  $("logout").hidden = true;
+  $("page-error").textContent = "";
+  $("login-error").textContent = message;
+  $("login").hidden = false;
+  $("username").focus();
+}
+
+function reportBoardError(error) {
+  if (team && accessLost(error)) return showLogin(error.message);
+  $("page-error").textContent = error.message;
+}
+
+function renderCard(decision) {
+  const children = [
+    el("h3", { text: `#${decision.id} ${decision.title}` }),
+    el("p", { text: decision.decision }),
+  ];
+  if (decision.reason) children.push(el("p", { className: "meta", text: `이유: ${decision.reason}` }));
+  const owner = decision.owner ? ` · 담당 ${decision.owner}` : "";
+  children.push(el("div", { className: "meta", text: `${decision.created_by} (${decision.source})${owner}` }));
+  if (decision.status === "pending" && (!team || ["owner", "approver"].includes(role))) {
+    const approve = el("button", { className: "approve", text: "승인" });
+    const reject = el("button", { className: "reject", text: "반려" });
+    const act = (status) => async () => {
+      try {
+        await postJson(`/api/decisions/${decision.id}/status`, team ? { status } : { status, name });
+      } catch (error) {
+        return reportBoardError(error);
+      }
+      loadBoard().catch(reportBoardError);
+    };
+    approve.addEventListener("click", act("approved"));
+    reject.addEventListener("click", act("rejected"));
+    children.push(el("div", { className: "actions" }, [approve, reject]));
+  }
+  return el("div", { className: "card" }, children);
+}
+
+async function loadBoard() {
+  const epoch = sessionEpoch;
+  const { decisions } = await request("/api/decisions");
+  if (epoch !== sessionEpoch || $("workspace").hidden) return;
+  const columns = COLUMNS.map(([status, label]) => {
+    const items = decisions.filter((d) => d.status === status);
+    const body = items.length ? items.map(renderCard) : [el("div", { className: "empty", text: "비어 있음" })];
+    return el("div", { className: "col" }, [el("h2", { text: `${label} (${items.length})` }), ...body]);
+  });
+  $("board").replaceChildren(...columns);
+  $("page-error").textContent = "";
+}
+
+function messageNode(message) {
+  const head = el("div", { className: "head" });
+  if (message.kind === "ai") head.append(el("span", { className: "badge", text: "AI" }));
+  head.append(document.createTextNode(`${message.author} · ${message.created_at ? new Date(message.created_at).toLocaleTimeString() : ""}`));
+  const children = [head, el("div", { className: "text", text: message.text })];
+  if (team && threadId === null) {
+    const reply = el("button", { text: "스레드 열기" });
+    reply.type = "button";
+    reply.addEventListener("click", () => openConversation(message.channel_id, message));
+    children.push(reply);
+  }
+  if (team) for (const [kind, label] of [["task", "작업으로 남기기"], ["decision", "결정 제안으로 남기기"]]) {
+    const action = el("button", { text: label }); action.type = "button";
+    action.addEventListener("click", () => composeFromMessage(message, kind).catch(projectError)); children.push(action);
+  }
+  const row = el("div", { className: "msg" }, children); row.dataset.messageId = message.id;
+  return row;
+}
+
+function appendMessage(message) {
+  if (team && (message.channel_id !== channelId || message.thread_id !== threadId)) return;
+  if (message.id <= lastMessageId) return;
+  lastMessageId = message.id;
+  oldestMessageId ??= message.id;
+  const log = $("log");
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  if (!log.querySelector(`[data-message-id="${message.id}"]`)) log.append(messageNode(message));
+  if (nearBottom) log.scrollTop = log.scrollHeight;
+}
+
+async function start() {
+  const epoch = ++sessionEpoch;
+  administrationVersion++;
+  const session = await request("/api/session");
+  if (epoch !== sessionEpoch) return;
+  team = session.team;
+  accountId = session.account_id;
+  drafts.reset(team ? accountId : undefined);
+  role = session.role;
+  name = team ? session.username : readName();
+  $("who").textContent = `${name}으로 참여 중`;
+  $("logout").hidden = !team;
+  $("workspace").hidden = false;
+  $("workspace").classList.toggle("team-workspace", team);
+  $("app-sidebar").hidden = !team;
+  $("channel-picker").hidden = !team;
+  $("chat").hidden = team;
+  $("shared-column").hidden = false;
+  if (team) {
+    $("nav-chat").disabled = true;
+    setDashboardView("overview");
+  } else {
+    $("legacy-board").hidden = false;
+    $("legacy-board").open = true;
+  }
+  if (team && role === "owner") loadAdministration().catch(administrationError);
+  if (team) await loadChannels();
+  else await openConversation();
+}
+
+function boardUrl(project) {
+  const url = new URL(location.href);
+  if (project === undefined) url.searchParams.delete("project");
+  else url.searchParams.set("project", String(project));
+  return url;
+}
+
+async function loadChannels() {
+  const load = ++channelLoadVersion;
+  const intent = navigationVersion;
+  const version = viewVersion;
+  const epoch = sessionEpoch;
+  const { channels } = await request("/api/channels");
+  if (load !== channelLoadVersion || intent !== navigationVersion || epoch !== sessionEpoch || $("workspace").hidden) return;
+  const requested = boardUrlFromLocation();
+  const selected = requested === null ? channels[0] : channels.find((c) => String(c.id) === requested);
+  const options = channels.map(({ id, name }) => {
+    const option = el("option", { text: name }); option.value = id; return option;
+  });
+  if (!selected) {
+    const option = el("option", { text: "프로젝트 선택" }); option.disabled = true; option.value = "";
+    options.unshift(option);
+  }
+  $("channel").replaceChildren(...options);
+  $("channel").value = selected?.id ?? "";
+  $("channel").disabled = channels.length === 0;
+  if (!selected) {
+    await openConversation(undefined, null, null, { board: true, preserveUrl: true });
+    if (load !== channelLoadVersion || epoch !== sessionEpoch || channelId !== undefined) return;
+    $("project-status").textContent = requested !== null
+      ? "이 프로젝트에 접근할 수 없습니다. 다른 프로젝트를 선택하거나 팀 관리자에게 소속을 요청하세요."
+      : "참여 중인 프로젝트가 없습니다. 팀 관리자에게 소속을 요청하세요.";
+    return;
+  }
+  if (selected.id === channelId && projectReady) return loadProject().catch((error) => currentProjectError(error, selected.id, version, epoch));
+  await openConversation(selected.id, null, null, { board: true });
+}
+
+function boardUrlFromLocation() { return new URL(location.href).searchParams.get("project"); }
+
+async function openConversation(nextChannelId, parent = null, focusMessage = null, { board = false, preserveUrl = false } = {}) {
+  const intent = ++navigationVersion;
+  if (!(await drafts.flush())) {
+    if (intent !== navigationVersion) return;
+    $("channel").value = channelId ?? "";
+    $(board ? "project-status" : "chat-status").textContent = "내 초안 보관이 막혔습니다. 입력을 남기고 다시 시도하세요.";
+    return;
+  }
+  if (intent !== navigationVersion || $("workspace").hidden) return;
+  const projectChanged = nextChannelId !== channelId;
+  const chatWasHidden = $("chat").hidden;
+  if (team) {
+    $("chat").hidden = board;
+    $("shared-column").hidden = !board;
+    $("nav-chat").disabled = nextChannelId === undefined;
+    $("open-chat").hidden = !board || nextChannelId === undefined;
+    $("return-board").hidden = board;
+    if (!preserveUrl) history.replaceState(null, "", boardUrl(nextChannelId));
+  }
+  if (nextChannelId !== channelId) {
+    searchVersion++; searchBefore = null; $("search-results").replaceChildren();
+    $("search-more").hidden = true; $("search-status").textContent = "";
+  }
+  const version = ++chatVersion;
+  if (projectChanged) viewVersion++;
+  events?.close();
+  $("form").privateDraft?.cleanup(); $("form").privateDraft = null;
+  $("chat-draft").replaceChildren();
+  channelId = nextChannelId;
+  if (team) {
+    // Chat and project bindings have independent lifetimes.
+    if (projectChanged) clearProject();
+    if (board) setDashboardView(activeView, { restore: true });
+    else {
+      updateDashboardNavigation("chat");
+      $("work-connections").ontoggle?.();
+    }
+    $("project-status").textContent = nextChannelId !== undefined && !projectReady ? "프로젝트를 불러오는 중…" : "";
+    $("channel").value = channelId ?? "";
+  }
+  threadId = parent?.id ?? null;
+  lastMessageId = 0;
+  oldestMessageId = undefined;
+  olderBusy = false;
+  pendingMessage = undefined;
+  $("log").replaceChildren();
+  $("input").value = "";
+  $("input").readOnly = true;
+  $("form").querySelector("button").disabled = true;
+  $("thread-back").hidden = parent === null;
+  $("thread-parent").textContent = parent ? `${parent.author}\n${parent.text}` : "";
+  $("thread-actions").replaceChildren();
+  if (parent) for (const [kind, label] of [["task", "이 스레드에서 작업 준비"], ["decision", "이 스레드에서 결정 제안 준비"]]) {
+    const action = el("button", { text: label }); action.type = "button";
+    action.addEventListener("click", () => composeFromMessage(parent, kind).catch(projectError)); $("thread-actions").append(action);
+  }
+  $("chat-status").textContent = "";
+  $("older-messages").hidden = !team;
+  $("older-messages").disabled = false;
+  $("message-search").hidden = !team;
+  if (team && nextChannelId !== undefined) $("channel").value = nextChannelId;
+  if (team && channelId === undefined) {
+    $("chat-status").textContent = "";
+    return;
+  }
+  if (team) {
+    const epoch = sessionEpoch;
+    const current = viewVersion;
+    const loading = !projectReady
+      ? loadProject().catch((error) => currentProjectError(error, nextChannelId, current, epoch)) : undefined;
+    if (board) return loading;
+    if (chatWasHidden || projectChanged) $("chat-title").focus();
+  }
+  const query = team ? `channel_id=${channelId}${threadId === null ? "" : `&thread_id=${threadId}`}` : "";
+  const path = (endpoint, after = "") => `/api/${endpoint}?${query}${query && after ? "&" : ""}${after}`;
+  try {
+    const { messages: newest } = await request(path("messages"));
+    if (version !== chatVersion) return;
+    const liveCursor = newest.at(-1)?.id ?? 0;
+    let messages = newest;
+    const historical = focusMessage && !newest.some((r) => r.id === focusMessage.id);
+    if (historical) {
+      const previous = await request(path("messages", `before_id=${focusMessage.id}`));
+      if (version !== chatVersion) return;
+      messages = [...previous.messages, focusMessage];
+    }
+    if (team) {
+      await drafts.load(channelId);
+      if (version !== chatVersion) return;
+      $("chat-draft").replaceChildren();
+      drafts.bind($("form"), channelId, `chat:${threadId ?? "root"}`);
+      // The draft helpers live outside the compact chat composer.
+      for (const child of [...$("form").children]) if (child.tagName !== "TEXTAREA" && child.tagName !== "BUTTON") $("chat-draft").append(child);
+    }
+    messages.forEach(appendMessage);
+    $("input").readOnly = false;
+    lastMessageId = liveCursor;
+    $("log").scrollTop = $("log").scrollHeight;
+    $("form").querySelector("button.send").disabled = false;
+    $("older-messages").disabled = messages.length < 100;
+    $("history-notice").hidden = !historical;
+    if (focusMessage) $("log").querySelector(`[data-message-id="${focusMessage.id}"]`)?.scrollIntoView({ block: "center" });
+  } catch (error) {
+    if (version !== chatVersion) return;
+    if (team && error.status === 401) return showLogin(error.message);
+    $("chat-status").textContent = error.message;
+    return;
+  }
+
+  // 첫 연결은 조회한 마지막 ID부터, 재접속은 EventSource의 Last-Event-ID부터 받는다.
+  events = new EventSource(path("events", `after_id=${lastMessageId}`));
+  events.addEventListener("message", (event) => {
+    if (version === chatVersion) appendMessage(JSON.parse(event.data));
+  });
+  const refreshBoard = () => { if ($("legacy-board").open) loadBoard().catch(reportBoardError); };
+  events.addEventListener("board", refreshBoard);
+  events.addEventListener("open", refreshBoard);
+  events.addEventListener("error", async () => {
+    if (!team || $("workspace").hidden || version !== chatVersion) return;
+    try {
+      const current = await request("/api/session");
+      if (version !== chatVersion) return;
+      if (current.account_id !== accountId) return showLogin("계정이 바뀌었습니다. 다시 로그인해 주세요.");
+      const { channels } = await request("/api/channels");
+      if (version === chatVersion && !channels.some((channel) => channel.id === channelId)) await loadChannels();
+    } catch (error) {
+      if (version === chatVersion && accessLost(error)) showLogin(error.message);
+    }
+  });
+  refreshBoard();
+}
+
+$("channel").addEventListener("change", () => openConversation(Number($("channel").value), null, null, { board: true }));
+$("open-chat").addEventListener("click", () => openConversation(channelId));
+$("return-board").addEventListener("click", async () => {
+  const project = channelId; const epoch = sessionEpoch;
+  await openConversation(project, null, null, { board: true });
+  if (epoch === sessionEpoch && project === channelId && $("chat").hidden) $(`nav-${activeView}`).focus();
+});
+$("legacy-board").addEventListener("toggle", () => {
+  if (team && $("legacy-board").open && !$("legacy-board").hidden && !$("workspace").hidden) loadBoard().catch(reportBoardError);
+});
+$("thread-back").addEventListener("click", () => openConversation(channelId));
+$("latest-messages").addEventListener("click", async () => {
+  const version = chatVersion; const project = channelId;
+  const parent = threadId === null ? null : (await request(`/api/messages/${threadId}`)).parent;
+  if (version === chatVersion) await openConversation(project, parent);
+});
+
+async function openSourceMessage(id) {
+  const epoch = sessionEpoch; const version = chatVersion;
+  const { message, parent } = await request(`/api/messages/${id}`);
+  if (epoch !== sessionEpoch || version !== chatVersion) return;
+  await openConversation(message.channel_id, parent, message.thread_id === null ? null : message);
+}
+
+$("older-messages").addEventListener("click", async () => {
+  if (olderBusy || !oldestMessageId) return;
+  const version = chatVersion; const first = oldestMessageId;
+  olderBusy = true; $("older-messages").disabled = true;
+  try {
+    const { messages } = await request(`/api/messages?channel_id=${channelId}${threadId === null ? "" : `&thread_id=${threadId}`}&before_id=${first}`);
+    if (version !== chatVersion) return;
+    const log = $("log"); const height = log.scrollHeight; const top = log.scrollTop;
+    const nodes = messages.filter((r) => !log.querySelector(`[data-message-id="${r.id}"]`)).map(messageNode);
+    log.prepend(...nodes); oldestMessageId = messages[0]?.id ?? first;
+    log.scrollTop = top + log.scrollHeight - height;
+    $("older-messages").disabled = messages.length < 100;
+  } catch (error) { if (version === chatVersion) { $("chat-status").textContent = error.message; $("older-messages").disabled = false; } }
+  finally { if (version === chatVersion) olderBusy = false; }
+});
+
+let searchBefore;
+async function searchMessages(more = false) {
+  const version = ++searchVersion; const view = chatVersion; const project = channelId;
+  const query = $("message-search-query").value.trim();
+  if (!query || query.length > 200 || !project) return;
+  const button = $("search-more"); button.disabled = true;
+  try {
+    const result = await request(`/api/messages/search?channel_id=${project}&query=${encodeURIComponent(query)}${more && searchBefore ? `&before_id=${searchBefore}` : ""}&limit=30`);
+    if (version !== searchVersion || view !== chatVersion || project !== channelId) return;
+    const nodes = result.messages.map((message) => {
+      const open = el("button", { text: `원스레드 열기 · #${message.id}` }); open.type = "button";
+      open.addEventListener("click", () => openSourceMessage(message.id).catch(projectError));
+      return el("div", { className: "search-result" }, [el("p", { text: `${message.author} · ${message.created_at}\n${message.text}` }), open]);
+    });
+    if (!more) $("search-results").replaceChildren(...nodes);
+    else $("search-results").append(...nodes);
+    $("search-status").textContent = result.messages.length ? "현재 소속 채널의 검색 결과입니다." : "검색 결과가 없습니다.";
+    searchBefore = result.next_before_id; button.hidden = !searchBefore;
+  } catch (error) { if (version === searchVersion && view === chatVersion) $("search-status").textContent = error.message; }
+  finally { if (version === searchVersion) button.disabled = false; }
+}
+$("message-search").addEventListener("submit", (event) => { event.preventDefault(); searchBefore = null; searchMessages(); });
+$("message-search-query").addEventListener("input", () => { searchVersion++; searchBefore = null; $("search-more").hidden = true; });
+$("search-more").addEventListener("click", () => searchMessages(true));
+
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector("button");
+  const { username, password } = Object.fromEntries(new FormData(form));
+  button.disabled = true;
+  $("login-error").textContent = "";
+  try {
+    await postJson("/api/login", { username, password });
+    form.reset();
+    location.reload();
+  } catch (error) {
+    $("login-error").textContent = error.message;
+    $("password").focus();
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("logout").addEventListener("click", async () => {
+  const button = $("logout");
+  button.disabled = true;
+  try {
+    if (!(await drafts.flush())) throw new Error("초안을 저장하지 못했습니다. 입력을 보관하고 다시 로그아웃해 주세요.");
+    await postJson("/api/logout", {});
+    showLogin();
+  } catch (error) {
+    reportBoardError(error);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function send() {
+  const version = chatVersion;
+  const input = $("input");
+  const button = $("form").querySelector("button.send");
+  const text = input.value.trim();
+  if (!text || button.disabled) return;
+
+  button.disabled = true;
+  input.readOnly = true;
+  $("chat-status").textContent = "";
+  try {
+    const key = team ? await drafts.prepare($("form")) : null;
+    if (version !== chatVersion) return;
+    if (team && pendingMessage?.text !== text) pendingMessage = { text, channelId, threadId, requestKey: key ?? crypto.randomUUID() };
+    await postJson("/api/messages", team ? pendingMessage : { author: name, text });
+    if (version !== chatVersion) return;
+    if (team) await drafts.clear($("form"), key);
+    if (version !== chatVersion) return;
+    pendingMessage = undefined;
+    input.value = "";
+  } catch (error) {
+    if (version !== chatVersion) return;
+    if (team && error.status === 401) return showLogin(error.message);
+    $("chat-status").textContent = error.message;
+  } finally {
+    if (version === chatVersion) {
+      input.readOnly = false;
+      button.disabled = false;
+    }
+  }
+}
+
+$("form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  send();
+});
+$("input").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    send();
+  }
+});
+
+let connectionTimer;
+let activeView = "overview";
+let projectReady = false;
+let taskStatus = "all";
+let applyTaskStatus;
+const VIEW_LABELS = {
+  overview: "개요", handoffs: "인계 현황", tasks: "작업", decisions: "결정 · 제안",
+  context: "목표 · 문서", settings: "AI 연결 · 설정", team: "팀 · 소속 관리", legacy: "기존 전체 보드",
+};
+const VIEW_DETAILS = {
+  overview: "work-handoffs", handoffs: "work-handoffs", tasks: "work-tasks",
+  decisions: "work-decisions", context: "work-context", settings: "work-settings",
+};
+
+function updateDashboardNavigation(view) {
+  $("nav-team").hidden = role !== "owner";
+  for (const key of [...Object.keys(VIEW_LABELS), "chat"]) {
+    const button = $(`nav-${key}`);
+    if (key === view) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+}
+
+function renderDashboardView() {
+  const view = activeView;
+  $("team-panel").hidden = view !== "team";
+  $("legacy-board").hidden = view !== "legacy";
+  $("legacy-board").open = view === "legacy";
+  $("project-panel").hidden = !projectReady || !VIEW_DETAILS[view];
+  if (VIEW_DETAILS[view]) {
+    $("project-panel").dataset.activeView = view;
+    $("dashboard-view-title").textContent = VIEW_LABELS[view];
+    $(VIEW_DETAILS[view]).open = true;
+  }
+  updateDashboardNavigation($("shared-column").hidden ? "chat" : view);
+}
+
+function setDashboardView(view, { restore = false } = {}) {
+  if (view === "team" && role !== "owner") return;
+  if (!Object.hasOwn(VIEW_LABELS, view)) return;
+  if (activeView === "settings" && view !== "settings") $("work-connections").open = false;
+  activeView = view;
+  renderDashboardView();
+  if (view === "team") $("team-panel").open = true;
+  if (view === "settings" && !restore) $("work-connections").open = true;
+  $("work-connections").ontoggle?.();
+}
+
+function clearProject() {
+  projectMembers = [];
+  projectReady = false;
+  taskStatus = "all";
+  applyTaskStatus = undefined;
+  clearTimeout(connectionTimer);
+  $("work-connections").ontoggle = null;
+  $("project-panel").hidden = true;
+  for (const part of ["context", "decisions", "tasks", "connections", "compose", "goal", "current-decisions", "team-status", "next-count", "incoming", "handoffs", "handoff-count"]) $(`project-${part}`).replaceChildren();
+  $("project-title").textContent = "";
+  renderDashboardCounts(0, 0, 0, 0);
+  $("project-audit").textContent = "";
+  $("project-error").textContent = "";
+  delete $("project-connections").dataset.protect;
+  delete $("project-connections").dataset.project;
+}
+
+function projectError(error) {
+  const status = $("shared-column").hidden ? "chat-status" : $("project-panel").hidden ? "project-status" : "project-error";
+  $(status).textContent = error.message;
+}
+
+function currentProjectError(error, project, version, epoch) {
+  if (project !== channelId || version !== viewVersion || epoch !== sessionEpoch || $("workspace").hidden) return;
+  if (error.status === 401) return showLogin(error.message);
+  if (error.status === 403 || error.status === 404) {
+    clearProject();
+    // Invalidate any successful project response still in flight.
+    projectLoadVersion++;
+    viewVersion++;
+    $("open-chat").hidden = true;
+    $("nav-chat").disabled = true;
+    $("chat").hidden = true;
+    $("shared-column").hidden = false;
+    renderDashboardView();
+    $("return-board").hidden = true;
+    chatVersion++;
+    events?.close();
+    $("log").replaceChildren();
+    $("project-status").textContent = "이 프로젝트에 접근할 수 없습니다. 프로젝트 목록을 갱신하거나 팀 관리자에게 소속을 확인하세요.";
+  } else projectError(error);
+}
+
+function administrationError(error) {
+  $("team-error").textContent = error.message;
+}
+
+function adminForm(label, fields, endpoint, build, expectedRevision) {
+  const error = el("p", { className: "form-error" }); error.setAttribute("role", "status");
+  const button = el("button", { text: label }); button.type = "submit";
+  const form = el("form", {}, [...fields, button, error]); form.setAttribute("aria-label", label);
+  const user = accountId; const version = administrationVersion; let pending;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (button.disabled || user !== accountId || version !== administrationVersion || $("workspace").hidden) return;
+    let controls;
+    try {
+      button.disabled = true;
+      const data = build(Object.fromEntries(new FormData(form)));
+      if (expectedRevision !== undefined) data.expected_revision = expectedRevision;
+      const signature = JSON.stringify(data);
+      if (pending?.signature !== signature) pending = { signature, body: { ...data, request_key: crypto.randomUUID() } };
+      controls = [...form.elements]; controls.forEach((node) => { node.disabled = true; });
+      await postJson(`/api/team/${endpoint}`, pending.body);
+      if (user !== accountId || version !== administrationVersion || $("workspace").hidden) return;
+      const session = await request("/api/session"); role = session.role;
+      if (role !== "owner") { setDashboardView("overview"); $("team-management").replaceChildren(); }
+      else await loadAdministration().catch(administrationError);
+      loadBoard().catch(reportBoardError);
+    } catch (e) {
+      if (e.status === 401 || (e.status === 403 && role === "owner")) return showLogin(e.message);
+      if (user === accountId && version === administrationVersion) error.textContent = `${e.message} 입력은 남아 있습니다.`;
+    } finally { controls?.forEach((node) => { node.disabled = false; }); button.disabled = false; }
+  });
+  return form;
+}
+
+async function loadAdministration() {
+  const user = accountId; const version = ++administrationVersion;
+  const data = await request("/api/team");
+  if (user !== accountId || version !== administrationVersion || $("workspace").hidden) return;
+  const roles = [["owner", "소유자"], ["approver", "승인자"], ["member", "멤버"]];
+  const nodes = [el("h2", { text: "팀 계정" })];
+  for (const account of data.accounts) nodes.push(adminForm(`#${account.id} ${account.username} 역할·소속 저장`, [
+    field("역할", account.role, { name: "role", options: roles }),
+    field("팀 소속", String(Boolean(account.is_member)), { name: "is_member", options: [["true", "참여"], ["false", "해제"]] }),
+  ], `accounts/${account.id}`, (d) => ({ role: d.role, is_member: d.is_member === "true" }), account.revision));
+  nodes.push(el("h2", { text: "채널" }), el("p", { text: "소속 변경 후 채널 목록의 목록 갱신을 누르세요. 철회한 AI 연결은 다시 살아나지 않습니다." }),
+    adminForm("채널 만들기", [field("채널 이름", "", { name: "name" })], "channels", (d) => d));
+  for (const channel of data.channels) {
+    const members = data.memberships.filter((m) => m.channel_id === channel.id).map((m) => m.account_id);
+    const box = el("details", {}, [el("summary", { text: `#${channel.id} ${channel.name} · r${channel.revision}` }),
+      el("p", { text: `현재 소속: ${members.map((id) => data.accounts.find((a) => a.id === id)?.username ?? id).join(", ") || "없음"}` })]);
+    const accounts = data.accounts.map((a) => [String(a.id), `${a.username}${a.is_member ? "" : " · 팀 해제됨"}`]);
+    if (accounts.length) box.append(adminForm("채널 소속 저장", [
+      field("계정", accounts[0][0], { name: "account_id", options: accounts }),
+      field("채널 소속", "true", { name: "member", options: [["true", "참여"], ["false", "해제"]] }),
+    ], `channels/${channel.id}/members`, (d) => ({ account_id: Number(d.account_id), member: d.member === "true" }), channel.revision));
+    nodes.push(box);
+  }
+  nodes.push(el("details", {}, [el("summary", { text: "관리 기록" }), el("pre", { text: data.audit.map((r) => `${r.created_at} · ${r.action} · 계정 ${r.actor_id} · 대상 ${r.target_id}`).join("\n") })]));
+  $("team-management").replaceChildren(...nodes);
+  $("team-error").textContent = "";
+}
+
+$("team-refresh").addEventListener("click", () => loadAdministration().catch(administrationError));
+$("channels-refresh").addEventListener("click", () => loadChannels().catch(reportBoardError));
+
+function field(label, value = "", { name: fieldName, multiline = false, type = "text", options } = {}) {
+  const input = el(options ? "select" : multiline ? "textarea" : "input");
+  input.name = fieldName;
+  if (!options && !multiline) input.type = type;
+  if (options) input.append(...options.map(([value, label]) => {
+    const option = el("option", { text: label }); option.value = value; return option;
+  }));
+  input.value = value;
+  input.required = true;
+  if (!options) input.maxLength = multiline ? 4000 : 200;
+  return el("label", {}, [document.createTextNode(label), input]);
+}
+
+function projectForm(label, fields, endpoint, build, revisionValue, draftTarget) {
+  const error = el("p", { className: "form-error" }); error.setAttribute("role", "status");
+  const button = el("button", { text: label }); button.type = "submit";
+  const form = el("form", {}, [...fields, button, error]);
+  form.setAttribute("aria-label", label);
+  const project = channelId; const version = viewVersion;
+  if (draftTarget === undefined) {
+    draftTarget = endpoint === "goal" ? "goal" : endpoint === "documents" ? "document:new" : /^documents\/\d+$/.test(endpoint) ? `document:${endpoint.split("/")[1]}`
+      : endpoint === "tasks" ? "task:new" : /^tasks\/\d+$/.test(endpoint) ? `task:${endpoint.split("/")[1]}`
+        : /^tasks\/\d+\/entries$/.test(endpoint) ? `task-entry:${endpoint.split("/")[1]}` : endpoint === "proposals" ? "decision:new" : null;
+  }
+  if (draftTarget) { form.dataset.draftTarget = draftTarget; drafts.bind(form, project, draftTarget, revisionValue); }
+  let pending;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (button.disabled || project !== channelId || version !== viewVersion) return;
+    let controls;
+    try {
+      button.disabled = true;
+      const data = Object.fromEntries(new FormData(form));
+      controls = [...form.elements]; controls.forEach((n) => { n.disabled = true; });
+      const submissionKey = await drafts.prepare(form);
+      if (project !== channelId || version !== viewVersion) return;
+      const expected = form.privateDraft?.state.payload.base_revision ?? revisionValue;
+      const body = { ...build(data), ...(revisionValue !== undefined ? { expected_revision: expected } : {}) };
+      const signature = JSON.stringify(body);
+      if (pending?.signature !== signature) pending = { signature, body: { ...body, request_key: submissionKey ?? crypto.randomUUID() } };
+      error.textContent = "";
+      const result = await postJson(`/api/projects/${project}/${endpoint}`, pending.body);
+      if (project === channelId && version === viewVersion) {
+        await drafts.clear(form, submissionKey);
+        if (project !== channelId || version !== viewVersion) return;
+        await loadProject();
+        if (project !== channelId || version !== viewVersion) return;
+        if (result.overlaps && (result.overlaps.tasks.length || result.overlaps.hidden_overlap)) {
+          $("project-error").textContent = `저장했습니다. 겹치는 작업 ${result.overlaps.tasks.map((r) => `#${r.id} ${r.title}`).join(", ")}${result.overlaps.hidden_overlap ? " · 볼 수 없는 다른 프로젝트에도 겹치는 범위가 있습니다." : ""}`;
+        }
+      }
+    } catch (e) {
+      if (project === channelId && version === viewVersion) {
+        error.textContent = e.status === 409 ? `${e.message} 입력한 초안은 그대로 남아 있습니다.` : e.message;
+        if (e.status === 409 && !form.querySelector("[data-read-latest]")) {
+          const latest = el("button", { text: "초안 남기고 최신본 읽기" }); latest.type = "button"; latest.dataset.readLatest = "true";
+          latest.addEventListener("click", () => { if (project === channelId && version === viewVersion) loadProject().catch(projectError); }); form.append(latest);
+        }
+      }
+    } finally { controls?.forEach((n) => { n.disabled = false; }); button.disabled = false; }
+  });
+  return form;
+}
+
+function taskFields(task = {}, members = projectMembers) {
+  return [field("작업 제목", task.title, { name: "title" }), field("설명", task.description, { name: "description", multiline: true }),
+    field("담당", task.owner_account_id ?? accountId, { name: "owner_account_id", options: [
+      ...members.map((member) => [String(member.id), member.username]),
+      ...(task.owner_account_id && !members.some((m) => m.id === task.owner_account_id) ? [[String(task.owner_account_id), `계정 ${task.owner_account_id} · 소속 없음`]] : []),
+    ] }),
+    field("자원 · 한 줄마다 repo_id file 또는 dir 상대경로", task.resources?.map((r) => `${r.repo_id} ${r.kind} ${r.path}`).join("\n") ?? "app file src/example.js", { name: "resources", multiline: true }),
+    field("상태", task.status ?? "planned", { name: "status", options: [["planned", "계획"], ["active", "진행"], ["blocked", "막힘"], ["done", "완료"], ["cancelled", "취소"]] }),
+    field("근거 링크 · 없으면 빈칸", task.links?.join("\n"), { name: "links", multiline: true })].map((label) => {
+      if (["description", "links"].includes(label.lastChild.name)) label.lastChild.required = false;
+      return label;
+    }).concat(provenanceFields(task));
+}
+const taskBody = (d) => ({ ...projectBody(d), owner_account_id: Number(d.owner_account_id), links: d.links.split("\n").map((s) => s.trim()).filter(Boolean),
+  resources: d.resources.split("\n").filter((s) => s.trim()).map((s) => {
+    const match = s.trim().match(/^(\S+)\s+(file|dir)\s+(.+)$/);
+    if (!match) throw new Error("자원은 repo_id file 또는 dir 상대경로로 입력하세요.");
+    return { repo_id: match[1], kind: match[2], path: match[3] };
+  }) });
+
+function provenanceFields(row = {}) {
+  return [field("원채널 번호 · 없으면 빈칸", row.origin_channel_id ?? "", { name: "origin_channel_id", type: "number" }),
+    field("원메시지 번호 · 없으면 빈칸", row.origin_message_id ?? "", { name: "origin_message_id", type: "number" }),
+    field("원스레드 부모 번호 · 없으면 빈칸", row.origin_thread_id ?? "", { name: "origin_thread_id", type: "number" }),
+    field("종류별 근거 · 한 줄마다 document/decision/thread 번호 또는 pr URL", row.evidence?.map((r) => `${r.kind} ${r.id ?? r.url}`).join("\n") ?? "", { name: "evidence", multiline: true }),
+    field("막힌 이유 · 없으면 빈칸", row.blocked_reason ?? "", { name: "blocked_reason", multiline: true })]
+    .map((label) => { label.lastChild.required = false; return label; });
+}
+
+function projectBody(d) {
+  const { origin_channel_id, origin_message_id, origin_thread_id, evidence, blocked_reason, ...rest } = d;
+  return { ...rest, origin_channel_id: origin_channel_id ? Number(origin_channel_id) : null,
+    origin_message_id: origin_message_id ? Number(origin_message_id) : null, origin_thread_id: origin_thread_id ? Number(origin_thread_id) : null,
+    blocked_reason: blocked_reason ?? "", evidence: (evidence ?? "").split("\n").filter((line) => line.trim()).map((line) => {
+      const match = line.trim().match(/^(document|decision|thread|pr)\s+(.+)$/);
+      if (!match) throw new Error("근거 종류와 번호 또는 PR URL을 입력하세요.");
+      return match[1] === "pr" ? { kind: "pr", url: match[2] } : { kind: match[1], id: Number(match[2]) };
+    }) };
+}
+
+function shortDate(value) {
+  const match = typeof value === "string" && value.match(/^\d{4}-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/);
+  const date = el(match ? "time" : "span", { text: match ? `${match[1]}/${match[2]} ${match[3]}` : value || "기록 없음" });
+  if (value) date.setAttribute("title", value);
+  if (match) date.setAttribute("datetime", value.replace(" ", "T"));
+  return date;
+}
+
+function disclosure(label, children, create = false) {
+  return el("details", { className: create ? "create-disclosure" : "inline-disclosure" }, [
+    el("summary", { className: create ? "primary-toggle" : undefined, text: label }), ...children,
+  ]);
+}
+
+function provenanceNode(row) {
+  const source = [["원채널", row.origin_channel_id], ["메시지", row.origin_message_id], ["스레드", row.origin_thread_id]]
+    .filter(([, id]) => id != null).map(([label, id]) => `${label} ${id}`).join(" · ");
+  const meta = [];
+  if (row.updated_at) meta.push(document.createTextNode("갱신 "), shortDate(row.updated_at));
+  if (source) meta.push(document.createTextNode(`${meta.length ? " · " : ""}${source}`));
+  const box = el("div", { className: "meta shared-text" }, [
+    ...(meta.length ? [el("p", {}, meta)] : []),
+    ...(row.blocked_reason ? [el("p", { text: `막힌 이유: ${row.blocked_reason}` })] : []),
+  ]);
+  for (const ref of row.evidence ?? []) box.append(el("p", { text: `${ref.kind} ${ref.id ?? ""}` }), ...(ref.url ? [linkNode(ref.url)] : []));
+  if (row.origin_message_id || row.origin_thread_id) {
+    const back = el("button", { text: "원스레드로 돌아가기" }); back.type = "button";
+    back.addEventListener("click", () => openSourceMessage(row.origin_message_id ?? row.origin_thread_id).catch(projectError)); box.append(back);
+  }
+  for (const ref of row.evidence ?? []) if (["document", "decision", "thread"].includes(ref.kind)) {
+    const open = el("button", { text: `${ref.kind} #${ref.id} 열기` }); open.type = "button";
+    open.addEventListener("click", () => {
+      if (ref.kind === "thread") openSourceMessage(ref.id).catch(projectError);
+      else {
+        if (!focusProjectTarget(document.getElementById(`project-${ref.kind}-${ref.id}`))) {
+          projectError(new Error("이 근거를 열 수 없습니다. 보드를 새로 읽어 주세요."));
+        }
+      }
+    }); box.append(open);
+  }
+  return box;
+}
+
+function documentHistory(doc) {
+  const button = el("button", { text: `문서 #${doc.id} 이력 읽기` }); button.type = "button";
+  const body = el("div"); const error = el("p"); error.setAttribute("role", "status");
+  const details = el("details", {}, [el("summary", { text: "버전 이력 · 복원" }), button, error, body]);
+  const project = channelId; const version = viewVersion;
+  button.addEventListener("click", async () => {
+    if (button.disabled || project !== channelId || version !== viewVersion) return;
+    button.disabled = true;
+    try {
+      const result = await request(`/api/projects/${project}/documents/${doc.id}/history`);
+      if (project !== channelId || version !== viewVersion) return;
+      body.replaceChildren(...result.versions.map((r) => el("details", {}, [
+        el("summary", {}, [document.createTextNode(`r${r.revision} · `), shortDate(r.updated_at), document.createTextNode(` · 계정 ${r.updated_by}`)]),
+        el("h3", { text: r.title }), el("pre", { text: `선택한 r${r.revision}\n${r.body}\n\n현재 r${doc.revision}\n${doc.body}` }), provenanceNode(r),
+        el("p", { text: `복원 원본 ${r.restored_from_revision ?? "-"} · ${r.change_reason}` }),
+        projectForm(`r${r.revision}을 새 버전으로 복원`, [field("복원 이유", "", { name: "reason", multiline: true })],
+          `documents/${doc.id}/restore`, (d) => ({ ...d, source_revision: r.revision }), doc.revision, `restore:${doc.id}:${r.revision}`),
+      ])));
+      error.textContent = "";
+    } catch (e) { error.textContent = e.message; }
+    finally { button.disabled = false; }
+  });
+  return details;
+}
+
+function messageComposer(message, kind) {
+  const target = `${kind}-from:${message.id}`;
+  const origin = { origin_channel_id: channelId, origin_message_id: message.id, origin_thread_id: message.thread_id ?? message.id,
+    evidence: [{ kind: "thread", id: message.thread_id ?? message.id }] };
+  const source = el("p", { text: `메시지 #${message.id}에서 ${kind === "task" ? "작업" : "결정 제안"}을 준비합니다. 저장 전에는 나만 보는 초안입니다.` });
+  const title = message.text?.slice(0, 60) ?? "";
+  const form = kind === "task" ? projectForm("메시지에서 작업 등록", taskFields({ ...origin, title, description: message.text ?? "" }), "tasks", taskBody, undefined, target)
+    : projectForm("메시지에서 결정 제안 등록", [field("결정 제목", title, { name: "title" }), field("제안 본문", message.text ?? "", { name: "body", multiline: true }),
+      ...provenanceFields(origin)], "proposals", (d) => ({ ...projectBody(d), kind: "decision" }), undefined, target);
+  return el("div", { className: "message-composer" }, [source, form]);
+}
+
+async function composeFromMessage(message, kind) {
+  const version = viewVersion;
+  if (message.channel_id !== channelId) return;
+  if (!projectMembers.some((member) => member.id === accountId)) await loadProject();
+  if (version !== viewVersion) return;
+  if (!(await drafts.flush()) || version !== viewVersion) return;
+  if (!$("chat").hidden) await openConversation(channelId, null, null, { board: true });
+  if (version !== viewVersion || !$("chat").hidden) return;
+  setDashboardView(kind === "task" ? "tasks" : "decisions");
+  const target = `${kind}-from:${message.id}`;
+  let form = $("project-compose").querySelector(`[data-draft-target="${target}"]`);
+  if (!form) { $("project-compose").append(messageComposer(message, kind)); form = $("project-compose").querySelector(`[data-draft-target="${target}"]`); }
+  await drafts.prepare(form);
+  if (version !== viewVersion) return;
+  form.scrollIntoView({ block: "center" });
+  form.querySelector("input")?.focus();
+}
+
+function handoffFields(task) {
+  const optional = (label) => { label.lastChild.required = false; return label; };
+  return [field("이룬 결과", "", { name: "result", multiline: true }),
+    optional(field("남은 일 · 없으면 빈칸", "", { name: "remaining_work", multiline: true })),
+    optional(field("막힌 점 · 없으면 빈칸", "", { name: "blocked_points", multiline: true })),
+    field("다음 담당", accountId, { name: "next_account_id", options: projectMembers.map((member) => [String(member.id), member.username]) }),
+    optional(field("인계 근거 · document/decision/thread 번호 또는 pr URL", "", { name: "evidence", multiline: true })),
+    field("원작업 상태", task.status, { name: "task_status", options: [["planned", "계획"], ["active", "진행"], ["blocked", "막힘"], ["done", "완료"], ["cancelled", "취소"]] })];
+}
+
+function handoffBody(data) {
+  return { kind: "handoff", body: "구조화 인계", links: [], task_status: data.task_status,
+    handoff: { result: data.result, remaining_work: data.remaining_work, blocked_points: data.blocked_points,
+      next_account_id: Number(data.next_account_id), evidence: projectBody({ evidence: data.evidence }).evidence } };
+}
+
+function followupForm(entry, task) {
+  const prepared = { title: `${task.title} · 후속`, description: `인계 #${entry.id}\n남은 일: ${entry.handoff.remaining_work}\n막힌 점: ${entry.handoff.blocked_points}`,
+    owner_account_id: accountId, resources: task.resources, evidence: entry.handoff.evidence };
+  return projectForm(`인계 #${entry.id}에서 내 후속 작업 등록`, taskFields(prepared, projectMembers.filter((member) => member.id === accountId)), "tasks",
+    (data) => ({ ...taskBody(data), source_handoff_id: entry.id }), undefined, `task-handoff:${entry.id}`);
+}
+
+function connectionInstructions(context, project) {
+  const guide = context.connection_guide;
+  if (guide.shared_origin) return el("p", { text: `내 컴퓨터의 링커 MCP 어댑터에 LINKER_TEAM_URL=${guide.shared_origin} 및 LINKER_PROJECT_ID=${project}를 설정하세요. LINKER_TOKEN_FILE에는 내 비밀 파일의 경로를 지정하세요.` });
+  if (!guide.node_path) return el("p", { text: "AI 연결을 쓰려면 앱 메뉴의 ‘초기 계정 · AI용 Node 설정’에서 지원 Node 실행 파일을 직접 선택하세요. Electron 실행 파일은 Node로 쓰지 않습니다." });
+  const address = new URL(location.href); address.hostname = "127.0.0.1";
+  const env = { ...(guide.runtime_file ? { LINKER_RUNTIME_FILE: guide.runtime_file } : { LINKER_TEAM_URL: address.origin }), LINKER_PROJECT_ID: String(project), LINKER_TOKEN_FILE: guide.token_file_example };
+  const codex = `[mcp_servers.linker_project_${project}]\ncommand = ${JSON.stringify(guide.node_path)}\nargs = [${JSON.stringify(guide.adapter_path)}]\n\n[mcp_servers.linker_project_${project}.env]\n${Object.entries(env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join("\n")}`;
+  const claude = JSON.stringify({ mcpServers: { [`linker-project-${project}`]: { command: guide.node_path, args: [guide.adapter_path], env } } }, null, 2);
+  const quote = (value) => `'${value.replaceAll("'", `'"'"'`)}'`;
+  const windows = guide.platform === "win32";
+  const fileExample = windows ? `비밀 파일 예시: ${guide.token_file_example}\n먼저 빈 파일을 만들고 보안 속성에서 현재 사용자를 소유자로 지정하세요.\n상속을 끄고 현재 사용자만 허용하세요. 관리자/시스템/다른 사용자 허용 항목도 토큰 파일에는 두지 않습니다.\n권한 설정을 마친 뒤 사용자가 원문을 직접 넣으세요.\nACL 확인이 막히거나 불명확하면 연결을 거부합니다.`
+    : `umask 077\nmkdir -p ${quote(guide.token_directory_example)}\n# 파일 편집기로 아래 파일에 원문을 직접 넣습니다.\n# 기존 비밀 파일을 덮어쓰지 마세요.\nchmod 600 ${quote(guide.token_file_example)}`;
+  return el("details", {}, [el("summary", { text: "Codex · Claude 연결 안내" }),
+    el("p", { text: `프로젝트 #${project} · Node ${guide.node_path}\n팀 어댑터 ${guide.adapter_path}\n비밀 파일 예시 ${guide.token_file_example}` }),
+    el("p", { text: `사용자가 비밀 파일을 직접 만들고 원문을 넣으세요. ${windows ? "현재 사용자 소유·현재 사용자만 허용한 제한 ACL" : "현재 사용자 소유·권한 0600"}의 일반 파일만 받습니다. 원문을 채팅·명령 인수·인증 설정에 넣지 마세요. 앱은 원문이나 설정을 자동 저장하지 않습니다.` }),
+    el("pre", { text: fileExample }),
+    el("h3", { text: "Codex · TOML 설정에 직접 추가" }), el("p", { text: `설정 경로 예시: ${guide.codex_config_example}` }), el("pre", { text: codex }),
+    el("h3", { text: "Claude · MCP JSON에 직접 추가" }), el("p", { text: `프로젝트 설정 경로 예시: ${guide.claude_config_example}` }), el("pre", { text: claude }),
+    el("p", { text: "기존 설정에 해당 항목만 병합하세요. 자동 실행·모델 호출·로그인·승인 설정 변경은 하지 않습니다. 클라이언트의 도구 승인도 직접 확인하세요." }),
+    el("p", { text: "인계는 list_tasks에서 읽고 append_task_entry의 handoff로 남깁니다. 다음 담당 AI는 create_task의 source_handoff_id로 자기 새 작업을 등록합니다. 원작업을 수정해 인수하지 않습니다." })]);
+}
+
+function linkNode(url) {
+  try {
+    const parsed = new URL(url);
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error();
+    const link = el("a", { text: url }); link.href = parsed.href; link.rel = "noreferrer noopener"; return link;
+  } catch { return el("span", { text: url }); }
+}
+
+function connectionExpiry(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)) return NaN;
+  const day = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== value.slice(0, 10)) return NaN;
+  return Date.parse(value);
+}
+
+function decisionAssigneeField(members, value) {
+  const label = field("결정 담당자", members.some((m) => m.id === value) ? String(value) : "", { name: "assignee_account_id",
+    options: [["", "미지정"], ...members.map((m) => [String(m.id), m.username])] });
+  label.lastChild.required = false;
+  return label;
+}
+
+function decisionProposalBody({ assignee_account_id, ...data }) {
+  return { ...projectBody(data), kind: "decision", assignee_account_id: assignee_account_id ? Number(assignee_account_id) : null };
+}
+
+function decisionFilters(cards, assignees) {
+  const keyword = field("결정 검색", "", { name: "decision-keyword", type: "search" });
+  const status = field("상태", "all", { name: "decision-status", options: [["all", "전체"], ["approved", "승인"], ["superseded", "교체됨"]] });
+  const owner = field("담당자", "all", { name: "decision-owner", options: [["all", "전체"], ["none", "미지정"], ...assignees] });
+  keyword.lastChild.id = "decision-keyword";
+  status.lastChild.id = "decision-status";
+  owner.lastChild.id = "decision-owner";
+  const count = el("p", { className: "meta" }); count.setAttribute("role", "status");
+  const apply = () => {
+    const words = keyword.lastChild.value.trim().normalize("NFC").toLocaleLowerCase("ko").split(/\s+/).filter(Boolean);
+    let visible = 0;
+    for (const { node, row, search } of cards) {
+      node.hidden = (status.lastChild.value !== "all" && status.lastChild.value !== row.status) ||
+        (owner.lastChild.value !== "all" && owner.lastChild.value !== String(row.assignee_account_id ?? "none")) ||
+        !words.every((word) => search.includes(word));
+      if (!node.hidden) visible++;
+    }
+    count.textContent = visible ? `결정 ${visible}건 / 전체 ${cards.length}건` : cards.length ? "조건에 맞는 결정이 없습니다." : "아직 확정된 결정이 없습니다.";
+  };
+  keyword.lastChild.addEventListener("input", apply);
+  status.lastChild.addEventListener("change", apply); owner.lastChild.addEventListener("change", apply);
+  apply();
+  return el("div", { className: "decision-filters" }, [keyword, status, owner, count]);
+}
+
+function focusProjectTarget(target) {
+  if (!target) return false;
+  const id = target.id;
+  if (id.startsWith("project-task-") || id.startsWith("handoff-")) setDashboardView("tasks");
+  else if (id.startsWith("project-decision-") || id === "work-decisions") setDashboardView("decisions");
+  else if (id.startsWith("project-document-") || id === "work-context") setDashboardView("context");
+  else if (id === "work-connections" || id === "work-settings") setDashboardView("settings");
+  else if (id === "work-handoffs") setDashboardView("handoffs");
+  if (target.hidden && target.id.startsWith("project-decision-")) {
+    $("decision-keyword").value = "";
+    $("decision-status").value = "all";
+    $("decision-owner").value = "all";
+    $("decision-keyword").dispatchEvent(new Event("input"));
+  }
+  for (let node = target; node; node = node.parentElement) {
+    if (node.hidden && node.id?.startsWith("project-task-")) applyTaskStatus?.("all");
+    if (node.tagName === "DETAILS") node.open = true;
+  }
+  const focus = Object.values(VIEW_DETAILS).includes(id) ? $("dashboard-view-title")
+    : target.tagName === "DETAILS" ? target.firstElementChild : target;
+  if (!focus) return false;
+  if (focus === target || focus === $("dashboard-view-title")) focus.setAttribute("tabindex", "-1");
+  focus.focus();
+  focus.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
+function boardLink(id, text) {
+  const link = el("a", { className: "overview-link", text });
+  link.href = `#${id}`;
+  link.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (focusProjectTarget(document.getElementById(id))) event.preventDefault();
+  });
+  return link;
+}
+
+const STATUS_LABELS = { blocked: "막힘", active: "진행", planned: "예정", done: "완료" };
+const OPEN_STATUSES = ["blocked", "active", "planned"];
+const newestFirst = (a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")) || b.id - a.id;
+
+function taskState(status) {
+  return el("span", { className: `status-tag status-${status}`, text: STATUS_LABELS[status] ?? (status === "cancelled" ? "취소" : status) });
+}
+
+function renderTasks(rows) {
+  const create = disclosure("+ 새 작업 등록", [
+    projectForm("작업 등록", taskFields(), "tasks", taskBody),
+    el("p", { className: "meta", text: "자원 경로가 겹치면 알려드립니다. 실제 파일 충돌이나 심볼릭링크는 확인하지 않습니다." }),
+  ], true);
+  create.id = "task-create-disclosure";
+  const empty = el("p", { className: "empty view-empty" });
+  empty.setAttribute("role", "status");
+  const filters = Object.entries({ all: "전체", active: "진행", blocked: "막힘", planned: "예정", done: "완료" }).map(([status, label]) => {
+    const count = status === "all" ? rows.length : rows.filter(({ task }) => task.status === status).length;
+    const button = el("button", { text: `${label} ${count}` });
+    button.type = "button";
+    button.dataset.status = status;
+    button.addEventListener("click", () => applyTaskStatus(status));
+    return button;
+  });
+  applyTaskStatus = (status) => {
+    taskStatus = status;
+    for (const button of filters) {
+      button.dataset.active = String(button.dataset.status === status);
+      button.setAttribute("aria-pressed", button.dataset.active);
+    }
+    let visible = 0;
+    for (const { task, node } of rows) {
+      node.hidden = status !== "all" && task.status !== status;
+      if (!node.hidden) visible++;
+    }
+    empty.hidden = visible > 0;
+    empty.textContent = rows.length ? "이 상태의 작업이 없습니다." : "아직 등록한 작업이 없습니다.";
+  };
+  applyTaskStatus(taskStatus);
+  const chips = el("div", { className: "filter-chips" }, filters);
+  chips.setAttribute("role", "group");
+  chips.setAttribute("aria-label", "작업 상태");
+  $("project-tasks").replaceChildren(el("div", { className: "view-toolbar task-toolbar" }, [create, chips]),
+    empty, ...rows.map(({ node }) => node));
+}
+
+function renderTeamStatus(context, tasks, assigneeName) {
+  const groups = new Map(context.members.map(({ id }) => [id, []]));
+  for (const task of tasks) {
+    if (!Object.hasOwn(STATUS_LABELS, task.status)) continue;
+    if (!groups.has(task.owner_account_id)) groups.set(task.owner_account_id, []);
+    groups.get(task.owner_account_id).push(task);
+  }
+  const members = [...groups].map(([id, assigned]) => {
+    const counts = Object.entries(STATUS_LABELS).flatMap(([status, label]) => {
+      const count = assigned.filter((task) => task.status === status).length;
+      return count ? [`${label} ${count}건`] : [];
+    });
+    const work = OPEN_STATUSES.flatMap((status) => assigned.filter((task) => task.status === status).sort(newestFirst));
+    const shared = assigned.flatMap((task) => task.entries.filter((entry) => entry.handoff || (entry.kind === "result" && entry.body))
+      .map((entry) => ({ task, entry }))).sort((a, b) => newestFirst(a.entry, b.entry))[0];
+    const completed = assigned.filter((task) => task.status === "done").sort(newestFirst)[0];
+    const recent = shared ? [boardLink(`handoff-${shared.entry.id}`, shared.task.title), el("p", { className: "shared-text",
+        text: shared.entry.handoff ? shared.entry.handoff.result : shared.entry.body }),
+      ...(shared.entry.handoff ? [el("p", { className: "meta", text: `인계받은 사람: ${assigneeName(shared.entry.handoff.next_account_id)}` })] : [])]
+      : completed ? [boardLink(`project-task-${completed.id}`, completed.title), el("p", { className: "meta", text: "완료 · 별도 결과 기록 없음" })] : [];
+    const name = assigneeName(id);
+    const initial = el("span", { className: "member-initial", text: Array.from(name)[0] });
+    initial.setAttribute("aria-hidden", "true");
+    return el("li", { className: "member-row" }, [
+      el("div", { className: counts.length ? "member-profile" : "member-profile member-idle" }, [initial, el("div", {}, [
+        el("h4", { className: "member-name", text: id === accountId ? `${name} (나)` : name }),
+        el("p", { className: "member-summary", text: counts.join(" · ") || "등록된 담당 작업 없음" }),
+      ])]),
+      ...(work.length ? [el("div", { className: "member-work" }, [el("h5", { text: "맡은 작업" }),
+        el("ul", {}, work.map((task) => el("li", {}, [
+          el("div", { className: "work-line" }, [taskState(task.status), boardLink(`project-task-${task.id}`, task.title)]),
+          ...(task.blocked_reason ? [el("p", { className: "shared-text", text: `막힌 점: ${task.blocked_reason}` })] : []),
+        ]))),
+      ])] : []),
+      ...(recent.length ? [el("div", { className: "member-recent" }, [el("h5", { text: "최근 결과" }), ...recent])] : []),
+    ]);
+  });
+  $("project-team-status").replaceChildren(members.length ? el("ul", { className: "team-list" }, members)
+    : el("p", { className: "empty", text: "아직 표시할 팀원이 없어요." }));
+}
+
+function indexFollowups(tasks) {
+  const byHandoff = new Map();
+  for (const task of tasks) {
+    if (task.source_handoff_id == null) continue;
+    if (!byHandoff.has(task.source_handoff_id)) byHandoff.set(task.source_handoff_id, []);
+    byHandoff.get(task.source_handoff_id).push(task);
+  }
+  for (const followups of byHandoff.values()) followups.sort(newestFirst);
+  return byHandoff;
+}
+
+const hasLiveFollowup = (followups) => Boolean(followups?.some((task) => task.status !== "cancelled"));
+
+function handoffFollowups(followups, assigneeName) {
+  return followups.length ? el("ul", { className: "handoff-followups" }, followups.map((task) => {
+    const link = boardLink(`project-task-${task.id}`, task.title);
+    return el("li", {}, [
+      link,
+      el("p", { className: "meta", text: `${assigneeName(task.owner_account_id)} · ${task.status === "cancelled" ? "취소" : STATUS_LABELS[task.status]}` }),
+    ]);
+  })) : el("p", { className: "meta", text: "연결된 후속 작업 없음" });
+}
+
+function renderTeamHandoffs(handoffs, followupsByHandoff, assigneeName, waiting) {
+  $("project-handoff-count").textContent = handoffs.length ? ` · ${handoffs.length}건${waiting ? ` (후속 등록 대기 ${waiting}건)` : ""}` : "";
+  const rows = handoffs.map(({ task, entry }) => {
+    const followups = followupsByHandoff.get(entry.id) ?? [];
+    const sender = assigneeName(entry.updated_by ?? task.owner_account_id);
+    const receiver = assigneeName(entry.handoff.next_account_id);
+    return el("li", {}, [
+      boardLink(`handoff-${entry.id}`, task.title),
+      el("p", { className: "meta" }, [
+        document.createTextNode(`보낸 사람: ${sender} · 다음 담당: ${receiver}`),
+        ...(entry.updated_at ? [document.createTextNode(" · "), shortDate(entry.updated_at)] : []),
+      ]),
+      ...(entry.handoff.remaining_work ? [el("p", { className: "shared-text", text: `남은 일: ${entry.handoff.remaining_work}` })] : []),
+      hasLiveFollowup(followups) ? el("p", { text: "후속 작업" })
+        : el("span", { className: "status-tag status-pending", text: "후속 등록 대기" }),
+      ...(followups.length ? [handoffFollowups(followups, assigneeName)] : []),
+    ]);
+  });
+  $("project-handoffs").replaceChildren(rows.length ? el("ul", { className: "overview-list" }, rows)
+    : el("p", { className: "empty", text: "아직 공유한 인계가 없어요." }));
+}
+
+function renderMyNext(tasks, handoffs, followupsByHandoff, assigneeName) {
+  const workRows = (statuses) => statuses.flatMap((status) => tasks.filter((task) => task.owner_account_id === accountId && task.status === status).sort(newestFirst)
+    .map((task) => el("li", {}, [taskState(task.status), boardLink(`project-task-${task.id}`, task.title),
+      ...(task.blocked_reason ? [el("p", { className: "shared-text", text: task.blocked_reason })] : []),
+    ])));
+  const incoming = handoffs.filter(({ entry }) => entry.handoff.next_account_id === accountId
+    && !hasLiveFollowup(followupsByHandoff.get(entry.id))).map(({ task, entry }) => el("li", {}, [
+      el("span", { className: "status-tag status-handoff", text: "받은 인계" }),
+      boardLink(`handoff-${entry.id}`, entry.handoff.remaining_work?.trim() || task.title),
+      el("p", { className: "meta", text: `보낸 사람: ${assigneeName(entry.updated_by ?? task.owner_account_id)}` }),
+      ...(entry.handoff.remaining_work?.trim()
+        ? [el("p", { className: "meta shared-text", text: `원본 작업: ${task.title}` })]
+        : [el("p", { className: "shared-text", text: `공유 결과: ${entry.handoff.result}` })]),
+      ...(entry.handoff.blocked_points ? [el("p", { className: "shared-text", text: `막힌 점: ${entry.handoff.blocked_points}` })] : []),
+    ]));
+  const next = [...workRows(["blocked"]), ...incoming, ...workRows(["active", "planned"])];
+  $("project-next-count").textContent = `${next.length}건`;
+  $("project-incoming").replaceChildren(next.length ? el("ul", { className: "next-list" }, next)
+    : el("p", { className: "empty", text: "내 담당 작업과 확인할 인계가 없어요." }));
+}
+
+function renderOverview(context, sortedDecisions, tasks, handoffs, followupsByHandoff, assigneeName) {
+  const activeCount = tasks.filter((task) => task.status === "active").length;
+  const blockedCount = tasks.filter((task) => task.status === "blocked").length;
+  const waitingHandoffs = handoffs.filter(({ entry }) => !hasLiveFollowup(followupsByHandoff.get(entry.id))).length;
+  const pendingProposals = (context.proposals ?? []).filter((proposal) => proposal.status === "pending").length;
+  renderDashboardCounts(activeCount, blockedCount, waitingHandoffs, pendingProposals);
+  const goal = context.goal?.body;
+  $("project-goal").replaceChildren(el("p", { className: "shared-text", text: goal ? goal : "아직 공유한 목표가 없어요." }),
+    boardLink("work-context", "목표와 문서 보기"));
+  const approved = sortedDecisions.filter((row) => row.status === "approved");
+  $("project-current-decisions").replaceChildren(approved.length ? el("ul", { className: "overview-list" }, approved.map((row) => el("li", {}, [
+    boardLink(`project-decision-${row.id}`, row.title), el("p", { className: "meta", text: `담당: ${assigneeName(row.assignee_account_id)}` }),
+  ]))) : el("p", { className: "empty", text: "아직 승인된 결정이 없어요." }), boardLink("work-decisions", "결정 이력 보기"));
+  renderTeamStatus(context, tasks, assigneeName);
+  renderMyNext(tasks, handoffs, followupsByHandoff, assigneeName);
+  renderTeamHandoffs(handoffs, followupsByHandoff, assigneeName, waitingHandoffs);
+}
+
+function renderDashboardCounts(active, blocked, handoffs, proposals) {
+  for (const [key, count] of Object.entries({ active, blocked, handoffs, proposals })) {
+    $(`kpi-${key}`).textContent = String(count);
+    if (key !== "active") $(`kpi-btn-${key}`).dataset.alert = String(count > 0);
+  }
+  for (const [key, count] of Object.entries({ handoffs, tasks: active + blocked, decisions: proposals })) {
+    const badge = $(`nav-badge-${key}`);
+    badge.textContent = String(count);
+    badge.dataset.zero = String(count === 0);
+  }
+}
+
+async function loadProject() {
+  const project = channelId; const version = viewVersion;
+  const epoch = sessionEpoch; const load = ++projectLoadVersion;
+  if (!(await drafts.flush())) throw new Error("초안 보관을 마친 뒤 다시 읽어 주세요.");
+  if (project === undefined || version !== viewVersion || epoch !== sessionEpoch) return;
+  const base = `/api/projects/${project}`;
+  const [context, { tasks }, { connections }, { audit }] = await Promise.all([
+    request(`${base}/context`), request(`${base}/tasks`), request(`${base}/connections`), request(`${base}/audit`),
+  ]);
+  await drafts.load(project);
+  if (project !== channelId || version !== viewVersion || epoch !== sessionEpoch || load !== projectLoadVersion || $("workspace").hidden) return;
+  projectMembers = context.members;
+  role = context.role;
+  projectReady = true;
+  if (activeView === "team" && role !== "owner") activeView = "overview";
+  renderDashboardView();
+  $("project-status").textContent = "";
+  $("project-title").textContent = context.project.name;
+  $("project-error").textContent = "";
+  const goal = el("section", { className: "card goal-editor" }, [el("h3", { text: "공유 목표" }),
+    projectForm("목표 저장", [field("목표 내용", context.goal?.body, { name: "body", multiline: true })], "goal", (d) => d, context.goal?.revision ?? 0)]);
+  const documentCards = context.documents.map((doc) => {
+    const details = el("details", { className: "card document-card" }, [el("summary", {}, [
+      el("span", { text: doc.title }), el("span", { className: "meta" }, [
+        document.createTextNode(`#${doc.id} · r${doc.revision} · `), shortDate(doc.updated_at),
+      ]),
+    ]), el("p", { className: "shared-text", text: doc.body }), provenanceNode(doc),
+    disclosure("문서 수정", [
+      projectForm(`공유 문서 #${doc.id} 저장`, [field("문서 제목", doc.title, { name: "title" }),
+        field("공유 본문", doc.body, { name: "body", multiline: true }), ...provenanceFields(doc)], `documents/${doc.id}`, projectBody, doc.revision),
+    ]), documentHistory(doc)]);
+    details.id = `project-document-${doc.id}`;
+    return details;
+  });
+  const documentCreate = disclosure("+ 새 공유 문서", [
+    projectForm("공유 문서 추가", [field("새 공유 문서 제목", "", { name: "title" }), field("공유 본문", "", { name: "body", multiline: true }),
+      ...provenanceFields()], "documents", projectBody),
+  ], true);
+  $("project-context").replaceChildren(goal, el("div", { className: "view-toolbar" }, [
+    el("h3", { text: "공유 문서" }), documentCreate,
+  ]), ...(documentCards.length ? documentCards : [el("p", { className: "empty view-empty", text: "아직 공유한 문서가 없습니다." })]));
+  const exportLinks = [["md", "Markdown"], ["json", "JSON"]].map(([extension, label]) => {
+    const link = el("a", { text: label });
+    link.setAttribute("aria-label", `결정 다운로드 (${label})`);
+    link.href = `${base}/decisions/export.${extension}`;
+    link.download = "";
+    return link;
+  });
+  const decisionCreate = disclosure("+ 새 결정 제안", [
+    projectForm("결정 제안 추가", [field("결정 제목", "", { name: "title" }), field("제안 본문", "", { name: "body", multiline: true }),
+      decisionAssigneeField(context.members), ...provenanceFields()], "proposals", decisionProposalBody),
+  ], true);
+  const memberNames = new Map(context.members.map((m) => [m.id, m.username]));
+  const assigneeName = (id) => id == null ? "미지정" : memberNames.get(id) ?? `계정 #${id} (현재 비소속)`;
+  const cards = [];
+  const sortedDecisions = [...context.decisions].sort((a, b) => String(b.approved_at ?? b.updated_at).localeCompare(String(a.approved_at ?? a.updated_at)) || b.id - a.id);
+  for (const decision of sortedDecisions) {
+    const box = el("article", { className: "card record-card" }, [
+      el("div", { className: "record-meta" }, [
+        el("span", { className: `status-tag status-${decision.status === "approved" ? "done" : "planned"}`, text: decision.status === "approved" ? "승인" : "교체됨" }),
+        el("span", { className: "meta record-heading", text: `#${decision.id} · r${decision.revision}` }),
+        el("span", { className: "meta", text: `담당자: ${assigneeName(decision.assignee_account_id)}` }),
+      ]),
+      el("h4", { text: decision.title }), el("p", { text: decision.body }),
+      el("div", { className: "record-footer meta" }, [
+        el("p", {}, [document.createTextNode(`승인자 ${decision.approved_by ?? "기록 없음"} · `), shortDate(decision.approved_at)]),
+        el("p", { text: `이유: ${decision.approval_reason || "기록 없음"}` }),
+        ...(decision.replacement_chain.length ? [el("p", { text: `교체 사슬: ${decision.replacement_chain.map((r) => `#${r.id} ${r.status ?? "비공개"}`).join(" → ")}` })] : []),
+        provenanceNode(decision),
+      ]),
+    ]);
+    if (decision.status === "approved") box.append(disclosure("교체 제안", [projectForm(`결정 #${decision.id} 교체 제안`, [
+      field("새 결정 제목", decision.title, { name: "title" }), field("새 결정 본문", decision.body, { name: "body", multiline: true }), decisionAssigneeField(context.members, decision.assignee_account_id), ...provenanceFields(decision),
+    ], "proposals", (d) => ({ ...decisionProposalBody(d), target_id: decision.id }), decision.revision, `decision:${decision.id}`)]));
+    box.id = `project-decision-${decision.id}`;
+    cards.push({ node: box, row: decision, search: `${decision.title} ${decision.body} ${decision.approval_reason ?? ""}`.normalize("NFC").toLocaleLowerCase("ko") });
+  }
+  const assignees = [...new Set(cards.map(({ row }) => row.assignee_account_id).filter((id) => id != null))]
+    .map((id) => [String(id), assigneeName(id)]).sort((a, b) => a[1].localeCompare(b[1], "ko"));
+  const pendingProposals = [];
+  const resolvedProposals = [];
+  const proposalKinds = { decision: "결정", goal: "목표", document: "문서" };
+  const proposalStates = { pending: ["pending", "승인 대기"], approved: ["done", "승인"], rejected: ["blocked", "반려"] };
+  for (const proposal of context.proposals ?? []) {
+    const [tone, label] = proposalStates[proposal.status] ?? ["planned", proposal.status];
+    const box = el("article", { className: "card record-card" }, [
+      el("div", { className: "record-meta" }, [
+        el("span", { className: `status-tag status-${tone}`, text: label }),
+        el("span", { className: "meta record-heading", text: `제안 #${proposal.id}${proposal.kind ? ` · ${proposalKinds[proposal.kind] ?? proposal.kind}` : ""}` }),
+        ...(proposal.kind === "decision" ? [el("span", { className: "meta", text: `담당자: ${assigneeName(proposal.assignee_account_id)}` })] : []),
+      ]),
+      el("h4", { text: proposal.title }), el("p", { text: proposal.body }),
+      el("div", { className: "record-footer meta" }, [
+        ...(proposal.resolved_at ? [
+          el("p", {}, [document.createTextNode(`확정자 ${proposal.resolved_by} · `), shortDate(proposal.resolved_at)]),
+          el("p", { text: `이유: ${proposal.resolution_reason}` }),
+        ] : []), provenanceNode(proposal),
+      ]),
+    ]);
+    if (proposal.status === "pending" && ["owner", "approver"].includes(role)) {
+      box.append(el("div", { className: "inline-forms" }, [["approved", "승인"], ["rejected", "반려"]].map(([status, action]) =>
+        disclosure(action, [projectForm(`제안 ${action}`, [field("확정 이유", "", { name: "reason", multiline: true })],
+          `proposals/${proposal.id}/resolve`, (d) => ({ ...d, status }), proposal.revision, `resolve:${proposal.id}:${status}`)]))));
+    }
+    (proposal.status === "pending" ? pendingProposals : resolvedProposals).push(box);
+  }
+  $("project-decisions").replaceChildren(
+    el("div", { className: "view-toolbar" }, [decisionCreate, el("div", { className: "decision-downloads" }, exportLinks)]),
+    ...(pendingProposals.length ? [el("section", { className: "decision-group" }, [el("h3", { text: "승인 대기 제안" }), ...pendingProposals])] : []),
+    el("section", { className: "decision-group" }, [el("h3", { text: "확정 결정" }), decisionFilters(cards, assignees), ...cards.map(({ node }) => node)]),
+    ...(resolvedProposals.length ? [el("section", { className: "decision-group" }, [el("h3", { text: "처리한 제안" }), ...resolvedProposals])] : []),
+  );
+  $("project-compose").replaceChildren(...drafts.targets(project).filter((target) => /^(task|decision)-from:\d+$/.test(target)).map((target) => {
+    const [kind, source] = target.split(":");
+    return messageComposer({ id: Number(source), channel_id: project }, kind.replace("-from", ""));
+  }));
+  const followupsByHandoff = indexFollowups(tasks);
+  const handoffs = tasks.flatMap((task) => task.entries.filter((entry) => entry.handoff)
+    .map((entry) => ({ task, entry }))).sort((a, b) => newestFirst(a.entry, b.entry));
+  const taskRows = tasks.map((task) => {
+    const summary = el("summary", { className: "task-summary" }, [
+      taskState(task.status), el("span", { className: "task-title", text: task.title }),
+      el("span", { className: "meta task-meta" }, [
+        document.createTextNode(`${assigneeName(task.owner_account_id)} · `), shortDate(task.updated_at),
+      ]),
+      ...(task.blocked_reason ? [el("span", { className: "meta task-blocked", text: `막힘: ${task.blocked_reason}` })] : []),
+    ]);
+    const resources = task.resources?.map((r) => el("li", {}, [el("code", { text: `${r.repo_id} · ${r.path}` })])) ?? [];
+    const taskInfo = el("div", { className: "task-info" }, [
+      ...(task.description ? [el("p", { className: "shared-text", text: task.description })] : []),
+      ...(resources.length ? [el("ul", { className: "resource-chips" }, resources)] : []),
+      ...(task.links?.length ? [el("div", { className: "actions" }, task.links.map(linkNode))] : []),
+      provenanceNode({ ...task, blocked_reason: "" }),
+      ...(task.source_handoff_id ? [boardLink(`handoff-${task.source_handoff_id}`, `원 인계 #${task.source_handoff_id} 열기`)] : []),
+    ]);
+    const entries = task.entries.map((entry) => {
+      const kind = entry.handoff ? "공유 인계" : ({ result: "결과", proposal: "제안", handoff: "이전 인계" })[entry.kind] ?? entry.kind;
+      const box = el("article", { className: "card record-card" }, [
+        el("div", { className: "record-meta" }, [
+          el("span", { className: `status-tag status-${entry.handoff ? "handoff" : "planned"}`, text: kind }),
+          el("span", { className: "meta record-heading", text: `#${entry.id}` }),
+          el("span", { className: "meta" }, [shortDate(entry.updated_at)]),
+        ]),
+        ...(entry.body ? [el("p", { text: entry.body })] : []), ...entry.links.map(linkNode),
+      ]);
+      box.id = `handoff-${entry.id}`;
+      if (entry.handoff) {
+        const h = entry.handoff;
+        const spec = [["결과", h.result], ["남은 일", h.remaining_work], ["막힌 점", h.blocked_points], ["다음 담당", assigneeName(h.next_account_id)]];
+        box.append(
+          el("dl", { className: "handoff-spec" }, spec.map(([label, value]) => el("div", {}, [
+            el("dt", { text: label }), el("dd", { text: value || "없음" }),
+          ]))),
+          provenanceNode({ updated_at: entry.updated_at, evidence: h.evidence }),
+          el("div", { className: "actions" }, [boardLink(`project-task-${task.id}`, `원작업 #${task.id} 열기`)]),
+          el("h4", { text: "후속 작업" }), handoffFollowups(followupsByHandoff.get(entry.id) ?? [], assigneeName));
+        if (h.next_account_id === accountId) {
+          const form = followupForm(entry, task);
+          form.id = `handoff-followup-${entry.id}`;
+          box.append(disclosure("내 후속 작업 준비", [form]));
+        }
+      } else if (entry.kind === "handoff") box.append(el("p", { text: "이전 자유문장 인계입니다. 지정 담당·구조화 인계 연결은 없습니다." }));
+      return box;
+    });
+    const forms = el("div", { className: "inline-forms" }, [
+      disclosure("작업 수정", [projectForm("작업 수정", taskFields(task), `tasks/${task.id}`, taskBody, task.revision)]),
+      disclosure("작업 기록 추가", [projectForm("작업 기록 추가", [
+        field("기록 종류", "result", { name: "kind", options: [["result", "결과"], ["proposal", "제안"]] }),
+        field("기록 본문", "", { name: "body", multiline: true }),
+      ], `tasks/${task.id}/entries`, (d) => ({ ...d, links: [] }), task.revision)]),
+      disclosure("공유 인계 준비", [
+        el("p", { className: "meta", text: "저장 전에는 나만 보는 초안입니다. 인계 공유를 누르면 팀과 허가된 AI가 읽습니다. 다음 담당을 골라도 원작업 담당은 바뀌지 않습니다." }),
+        projectForm("인계 공유", handoffFields(task), `tasks/${task.id}/entries`, handoffBody, task.revision, `handoff:${task.id}`),
+      ]),
+    ]);
+    const node = el("details", { className: "task" }, [summary, el("div", { className: "task-content" }, [
+      taskInfo, ...(entries.length ? [el("div", { className: "task-timeline" }, [el("h4", { text: "작업 기록" }), ...entries])] : []), forms,
+    ])]);
+    node.id = `project-task-${task.id}`;
+    return { task, node };
+  });
+  renderTasks(taskRows);
+  renderOverview(context, sortedDecisions, tasks, handoffs, followupsByHandoff, assigneeName);
+  const auditText = audit.map((r) => `${r.created_at} · ${r.action} · ${r.outcome} · 계정 ${r.account_id ?? "-"} · 연결 ${r.connection_id ?? "-"}\n반환 근거: ${JSON.stringify(r.returned_refs ?? [])}`).join("\n");
+  $("project-audit").textContent = auditText;
+  if ($("project-connections").dataset.protect === "true" && $("project-connections").dataset.project === String(project)) return;
+  const connectionNodes = [el("p", { text: `사용자 ${name} · 계정 #${accountId}\n프로젝트 #${project} ${context.project.name}\n연결은 내 계정으로 목표·작업·공유 인계를 읽고 자기 연결의 작업과 제안만 씁니다. 채팅·개인 초안·팀 전체 보드는 읽지 않습니다.` }), connectionInstructions(context, project)];
+  const checks = (rows, kind) => rows.map((r) => {
+    const input = el("input"); input.type = "checkbox"; input.value = r.id; input.name = kind;
+    return el("label", { className: "check" }, [input, document.createTextNode(`#${r.id} ${r.title} · r${r.revision} · ${r.status ?? "문서"} · ${r.updated_at}`)]);
+  });
+  const form = el("form", { className: "connection-form" }, [
+    el("div", { className: "form-row-2" }, [
+      field("연결 이름", "", { name: "label" }),
+      field("만료 시각", new Date(Date.now() + 86400000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16), { name: "expires", type: "datetime-local" }),
+    ]),
+    el("p", { text: "이 연결에 공개할 문서와 결정을 고르세요." }),
+    ...checks(context.documents, "document"), ...checks(context.decisions, "decision")]);
+  const preview = el("pre", { className: "shared-text connection-preview" });
+  preview.setAttribute("tabindex", "0");
+  preview.setAttribute("aria-label", "발급 전 확인");
+  const reviewed = el("input"); reviewed.type = "checkbox"; reviewed.required = true;
+  const reviewBox = el("label", { className: "check" }, [reviewed, document.createTextNode("이 사용자·프로젝트·허가·만료·쓰기 범위를 확인했습니다.")]);
+  const review = () => {
+    const data = new FormData(form);
+    const chosen = (kind, rows) => rows.filter((row) => data.getAll(kind).includes(String(row.id))).map((row) => `#${row.id} ${row.title} · r${row.revision} · ${row.status ?? "문서"}`).join("\n") || "없음";
+    preview.textContent = `발급 전 확인\n사용자 ${name} #${accountId} · 프로젝트 ${context.project.name} #${project}\n연결 범위: 프로젝트 공유 범위 (project)\n만료 ${data.get("expires")}\n\n허가 문서\n${chosen("document", context.documents)}\n\n허가 결정\n${chosen("decision", context.decisions)}\n\n항상 공유하는 목표 · r${context.goal?.revision ?? 0}\n${context.goal?.body ?? "없음"}\n\n항상 공유하는 작업·인계 ${tasks.length}개 작업\n${tasks.map((task) => `#${task.id} ${task.title} · ${task.status} · r${task.revision}`).join("\n")}\n\n쓰기: 자기 계정·현재 연결의 작업/인계, 변경 제안. 승인·타인 작업 수정·자동 담당 변경은 불가.\n제외: 원채팅·개인 초안·전역 보드·선택하지 않은 문서/결정. 새 문서/교체 결정 자동 허가 없음.`;
+  };
+  form.addEventListener("input", (event) => { if (event.target !== reviewed) reviewed.checked = false; review(); });
+  form.append(el("p", { text: "작업 허가에는 설명·자원·근거·공유 인계 본문도 포함됩니다. 아래는 작업 제목 목록입니다. 비공유 초안은 포함되지 않습니다." }), preview, reviewBox); review();
+  const issue = el("button", { text: "확인한 범위로 연결 발급" }); issue.type = "submit";
+  const error = el("p", { className: "form-error" }); error.setAttribute("role", "status");
+  const secretBox = el("div");
+  form.setAttribute("aria-label", "AI 연결 발급");
+  let pendingIssue;
+  let issueMayExist = false;
+  form.append(issue, error); connectionNodes.push(form, secretBox);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault(); if (issue.disabled) return;
+    $("project-connections").dataset.protect = "true";
+    issue.disabled = true; error.textContent = "";
+    try {
+      if (!pendingIssue) {
+        if (!reviewed.checked) throw new Error("허가 범위를 먼저 확인해 주세요.");
+        const data = new FormData(form);
+        pendingIssue = {
+          request_key: crypto.randomUUID(),
+          label: data.get("label"),
+          expires_at: new Date(data.get("expires")).toISOString(),
+          document_ids: data.getAll("document").map(Number),
+          decision_ids: data.getAll("decision").map(Number),
+        };
+      }
+      [...form.elements].forEach((n) => { n.disabled = true; });
+      const result = await postJson(`${base}/connections`, pendingIssue);
+      issueMayExist = true;
+      if (project !== channelId || version !== viewVersion) return;
+      if (result.token === null) {
+        error.textContent = `연결 #${result.id}은 이미 발급됐습니다. 비밀 원문은 다시 표시할 수 없습니다. 원문을 받지 못했다면 이 연결을 폐기한 뒤 새로 발급하세요.`;
+        const revoke = el("button", { text: "이 연결 폐기 후 새 발급 준비" }); revoke.type = "button";
+        const revokeKey = crypto.randomUUID();
+        revoke.addEventListener("click", async () => {
+          if (project !== channelId || version !== viewVersion || revoke.disabled) return;
+          revoke.disabled = true;
+          try {
+            await postJson(`${base}/connections/${result.id}/revoke`, { request_key: revokeKey, expected_revision: result.revision });
+            if (project === channelId && version === viewVersion) { delete $("project-connections").dataset.protect; await loadProject(); }
+          } catch (e) { error.textContent = e.message; revoke.disabled = false; }
+        });
+        secretBox.append(revoke);
+        return;
+      }
+      const notice = el("p", { text: `이 원문은 내 계정의 연결 비밀입니다. 한 번만 표시합니다. ${context.connection_guide.platform === "win32" ? "현재 사용자 소유·현재 사용자만 허용한 제한 ACL 파일" : "본인만 읽는 0600 파일"}에 보관하세요. 채팅·URL·저장소에 넣지 마세요.` });
+      const secret = field("연결 비밀 원문", result.token, { multiline: true }); secret.lastChild.readOnly = true; secret.lastChild.autocomplete = "off";
+      const close = el("button", { text: "원문 닫고 연결 목록 읽기" }); close.type = "button";
+      close.addEventListener("click", () => { secret.lastChild.value = ""; secretBox.replaceChildren(); delete $("project-connections").dataset.protect; loadProject().catch(projectError); });
+      secretBox.replaceChildren(notice, secret, close);
+      issue.disabled = true;
+    } catch (e) {
+      if (project === channelId && version === viewVersion) {
+        // Only a first, definite rejection proves that no connection was issued.
+        // A replay 403 can mean an earlier connection expired or was revoked.
+        if (!issueMayExist && (!pendingIssue || e.status === 400 || e.status === 403)) {
+          delete $("project-connections").dataset.protect;
+          pendingIssue = undefined;
+          [...form.elements].forEach((n) => { n.disabled = false; });
+          error.textContent = `${e.message} 입력을 고친 뒤 연결 발급을 눌러 주세요.`;
+          issue.textContent = "연결 발급";
+        } else {
+          issueMayExist = true;
+          error.textContent = `${e.message} 같은 요청으로 다시 확인합니다. 원문을 받지 못했다면 연결 폐기 후 새 발급이 필요합니다.`;
+          issue.textContent = "같은 발급 요청 다시 확인"; issue.disabled = false;
+        }
+      }
+    }
+  });
+  const connectionStates = [];
+  for (const c of connections) {
+    const status = el("span");
+    connectionStates.push({ connection: c, status, expiry: connectionExpiry(c.expires_at) });
+    const box = el("div", { className: "card shared-text" }, [
+      document.createTextNode(`#${c.id} ${c.label}\n만료 ${c.expires_at}\n`), status,
+      document.createTextNode(`\n범위 프로젝트 공유\n허가 문서 ${c.document_ids.join(", ")} · 결정 ${c.decision_ids.join(", ")}`)]);
+    if (!c.revoked_at) box.append(projectForm("연결 폐기", [], `connections/${c.id}/revoke`, () => ({}), c.revision));
+    connectionNodes.push(box);
+  }
+  $("project-connections").replaceChildren(...connectionNodes);
+  $("project-connections").dataset.project = String(project);
+  clearTimeout(connectionTimer);
+  const updateConnectionStates = () => {
+    clearTimeout(connectionTimer);
+    if (project !== channelId || version !== viewVersion || $("workspace").hidden || $("shared-column").hidden || $("project-panel").hidden || !$("work-connections").open) return;
+    const now = Date.now();
+    let delay = Infinity;
+    for (const { connection, status, expiry } of connectionStates) {
+      status.textContent = connection.revoked_at ? "폐기됨" : !Number.isFinite(expiry) ? "만료 시각 확인 필요" : expiry <= now ? "만료됨" : "사용 중";
+      if (!connection.revoked_at && expiry > now) delay = Math.min(delay, expiry - now);
+    }
+    // Recheck long waits for clock changes without replacing drafts or secrets.
+    if (Number.isFinite(delay)) connectionTimer = setTimeout(updateConnectionStates, Math.min(delay, 60000));
+  };
+  $("work-connections").ontoggle = updateConnectionStates;
+  updateConnectionStates();
+  $("project-audit").textContent = auditText;
+}
+
+$("project-refresh").addEventListener("click", () => {
+  const project = channelId; const version = viewVersion; const epoch = sessionEpoch;
+  loadProject().catch((error) => currentProjectError(error, project, version, epoch));
+});
+
+for (const view of Object.keys(VIEW_LABELS)) {
+  $(`nav-${view}`).addEventListener("click", async () => {
+    const project = channelId; const epoch = sessionEpoch;
+    if (!$("chat").hidden) await openConversation(project, null, null, { board: true });
+    if (epoch !== sessionEpoch || project !== channelId || !$("chat").hidden) return;
+    if (view === "legacy" && $("legacy-board").open) loadBoard().catch(reportBoardError);
+    setDashboardView(view);
+    $("shared-column").scrollTop = 0;
+    $("shared-column").scrollIntoView({ block: "start" });
+  });
+}
+$("nav-chat").addEventListener("click", () => $("open-chat").click());
+for (const [key, view] of Object.entries({ active: "tasks", blocked: "tasks", handoffs: "handoffs", proposals: "decisions" })) {
+  $(`kpi-btn-${key}`).addEventListener("click", () => {
+    setDashboardView(view);
+    if (view === "tasks") applyTaskStatus?.(key);
+    $(`nav-${view}`).focus();
+  });
+}
+$("work-handoffs-summary").addEventListener("click", (event) => {
+  if (activeView !== "overview") return;
+  event.preventDefault();
+  setDashboardView("handoffs");
+  $("nav-handoffs").focus();
+  $("shared-column").scrollTop = 0;
+  $("shared-column").scrollIntoView({ block: "start" });
+});
+
+start().catch((error) => {
+  if (accessLost(error)) {
+    showLogin(error.status === 403 ? error.message : "");
+  } else {
+    reportBoardError(error);
+  }
+});

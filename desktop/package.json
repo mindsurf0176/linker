@@ -1,0 +1,6 @@
+{
+  "name": "linker-desktop",
+  "private": true,
+  "type": "commonjs",
+  "main": "main.cjs"
+}
