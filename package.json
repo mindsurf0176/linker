@@ -8,6 +8,7 @@
     "start": "node src/server.js",
     "web": "node src/web.js",
     "demo": "node src/team-demo.js",
+    "demo:en": "node src/team-demo.js --lang en",
     "test:board": "node --test --test-concurrency=1 test/store.test.js test/web.test.js test/e2e.test.js test/team-chat.test.js",
     "team:mcp": "node src/team-mcp.js",
     "team:backup": "node src/team-backup.js",

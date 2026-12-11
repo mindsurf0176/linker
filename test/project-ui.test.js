@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { createI18n, detectBrowserLang } from "../public/i18n.js";
 
 // Exercise the real form handlers without a browser install or live credentials.
 class Node {
@@ -19,6 +20,7 @@ class Node {
     return walk(this).find((node) => node.dataset.readLatest !== undefined);
   }
   get lastChild() { return this.children.at(-1); }
+  get childNodes() { return this.children; }
   get elements() { return walk(this).filter((n) => ["input", "textarea", "select", "button"].includes(n.tag)); }
 }
 const walk = (node) => [node, ...node.children.flatMap(walk)];
@@ -31,7 +33,10 @@ async function screen(post, {
   members = [],
   tasks = [],
   goal = null,
+  lang = "ko",
+  connectionGuide = {},
 } = {}) {
+  const i18n = createI18n(lang);
   const nodes = new Map();
   const get = (id) => { if (!nodes.has(id)) nodes.set(id, new Node("div")); return nodes.get(id); };
   const document = { createElement: (tag) => new Node(tag), createTextNode: (text) => Object.assign(new Node("text"), { text }), getElementById: get };
@@ -39,7 +44,7 @@ async function screen(post, {
   let key = 0;
   let timerKey = 0;
   const timers = new Map();
-  const context = { document, URL, Date: class extends Date {
+  const context = { document, URL, location: new URL("http://localhost:3456"), t: i18n.t, getLang: i18n.getLang, setLang: i18n.setLang, Date: class extends Date {
     constructor(...args) { super(...(args.length ? args : [now])); }
     static now() { return now; }
   }, setTimeout: (fn, delay) => { const id = ++timerKey; timers.set(id, { fn, at: now + delay }); return id; },
@@ -49,7 +54,7 @@ async function screen(post, {
     request: async (url) => url.endsWith("/context")
       ? {
           project: { id: 1, name: "general" },
-          connection_guide: {},
+          connection_guide: connectionGuide,
           members,
           goal,
           documents: [{ id: 1, title: "<img src=x>", body: "<script>literal</script>\nline", revision: 1 }],
@@ -480,4 +485,108 @@ test("대시보드 화면은 탐색 위치를 갱신하고 닫힌 AI 연결은 �
   assert.equal(connections.open, false);
   assert.equal(ui.timers.size, 0);
   assert.equal(ui.get("project-panel").dataset.activeView, "settings");
+});
+
+test("English project copy covers connections, task filters, the dashboard, and draft conflicts", async () => {
+  const tasks = ["active", "done", "planned", "done", "cancelled"].map((status, index) => ({
+    id: index + 1, title: "Task " + (index + 1), status, owner_account_id: index % 2 + 1, resources: [], entries: [],
+  }));
+  tasks[1].entries.push({
+    id: 7, kind: "handoff", links: [], body: "Handoff",
+    handoff: { next_account_id: 1, result: "Implementation finished", remaining_work: "Check keyboard navigation", evidence: [] },
+  });
+  const ui = await screen(async () => { throw Object.assign(new Error("Revision conflict."), { status: 409 }); }, {
+    lang: "en", tasks, goal: { body: "Ship the dashboard", revision: 1 },
+    members: [{ id: 1, username: "alice" }, { id: 2, username: "bob" }, { id: 3, username: "carol" }],
+    connections: [connection(), connection({ id: 2, expires_at: "2026-11-30T00:00:00.000Z" }),
+      connection({ id: 3, revoked_at: "2026-11-30T00:00:00.000Z" }), connection({ id: 4, expires_at: "invalid" })],
+    connectionGuide: {
+      platform: "darwin", node_path: "/example/node", adapter_path: "/example/adapter.js",
+      token_directory_example: "/example/secrets", token_file_example: "/example/secrets/token",
+      codex_config_example: "/example/config.toml", claude_config_example: "/example/.mcp.json",
+    },
+    decisions: [
+      { id: 1, title: "Choose storage", body: "Use SQLite.", status: "approved", revision: 1, replacement_chain: [], assignee_account_id: 1 },
+      { id: 2, title: "Older storage", body: "Use JSON.", status: "superseded", revision: 1, replacement_chain: [] },
+    ],
+    proposals: [{ id: 3, kind: "decision", title: "Test storage", body: "Verify recovery.", status: "pending" }],
+  });
+  assert.deepEqual([1, 2, 3, 4].map((id) => statusOf(ui, id)), ["Active", "Expired", "Revoked", "Check expiration"]);
+  const connectionText = ui.get("project-connections").textContent;
+  assert.match(connectionText, /Connect Codex or Claude.*Codex · Add to TOML config.*Claude · Add to MCP JSON/s);
+  assert.match(connectionText, /Review before issuing.*Always shared: Tasks and handoffs · 5 tasks/s);
+
+  const taskNodes = walk(ui.get("project-tasks"));
+  assert.equal(taskNodes.find((node) => node.dataset.status === "all").textContent, "All 5");
+  taskNodes.find((node) => node.dataset.status === "blocked").listeners.click();
+  assert.equal(taskNodes.find((node) => node.className === "empty view-empty").textContent, "No tasks match this status.");
+  assert.match(ui.get("project-team-status").textContent, /alice \(you\).*carol.*No assigned tasks/);
+  assert.match(ui.get("project-incoming").textContent, /Incoming handoff.*Check keyboard navigation.*From: bob/);
+  assert.match(ui.get("project-handoffs").textContent, /From: bob · Next assignee: alice.*Waiting for follow-up/);
+
+  const decisionArea = ui.get("project-decisions");
+  assert.match(decisionArea.textContent, /Search decisions.*Status.*Assignee.*2 of 2 decisions/);
+  assert.match(walk(decisionArea).find((node) => node.id === "project-decision-1").textContent, /Approved.*Choose storage/);
+  assert.match(walk(decisionArea).find((node) => node.id === "project-decision-2").textContent, /Superseded.*Older storage/);
+  const keyword = walk(decisionArea).find((node) => node.name === "decision-keyword");
+  keyword.value = "SQLITE";
+  keyword.listeners.input();
+  assert.equal(walk(decisionArea).find((node) => node.id === "project-decision-1").hidden, false);
+  assert.equal(walk(decisionArea).find((node) => node.id === "project-decision-2").hidden, true);
+
+  const goalForm = ui.forms("context")[0];
+  const input = goalForm.elements.find((node) => node.name === "body");
+  input.value = "Unsaved goal";
+  await submit(goalForm);
+  assert.equal(input.value, "Unsaved goal");
+  assert.match(goalForm.textContent, /Your draft was preserved/);
+  const allCopy = ["dashboard-view-title", "project-team-status", "project-incoming", "project-handoffs",
+    "project-tasks", "project-decisions", "project-context", "project-current-decisions", "project-goal", "project-connections"]
+    .map((id) => ui.get(id)).flatMap(walk).flatMap((node) => [node.text, node.value, ...Object.values(node.attrs)]).join("\n");
+  assert.doesNotMatch(allCopy, /[\uAC00-\uD7A3]/);
+});
+
+test("Project rendering follows runtime language changes in both directions", async () => {
+  const ui = await screen(async () => {}, { connections: [connection()] });
+  assert.equal(statusOf(ui), "사용 중");
+  assert.match(ui.get("project-tasks").textContent, /아직 등록한 작업이 없습니다/);
+
+  ui.context.setLang("en", { persist: false });
+  await ui.context.loadProject();
+  assert.equal(statusOf(ui), "Active");
+  assert.match(ui.get("project-tasks").textContent, /No tasks yet/);
+
+  ui.context.setLang("ko", { persist: false });
+  await ui.context.loadProject();
+  assert.equal(statusOf(ui), "사용 중");
+  assert.match(ui.get("project-tasks").textContent, /아직 등록한 작업이 없습니다/);
+});
+
+test("A language switch translates protected connection controls without replacing the secret", async () => {
+  const ui = await screen(async () => ({ id: 9, revision: 1, token: "synthetic-ui-secret" }));
+  const form = ui.forms("connections")[0];
+  await submit(form);
+  const panel = ui.get("project-connections");
+  const secret = walk(panel).find((node) => node.readOnly);
+  ui.context.setLang("en", { persist: false });
+  ui.context.refreshLocalizedText(panel);
+  await ui.context.loadProject({ preserveConnections: true });
+  assert.equal(walk(panel).find((node) => node.readOnly), secret);
+  assert.equal(secret.value, "synthetic-ui-secret");
+  assert.match(panel.textContent, /Connection secret.*Close secret and reload connections/);
+  assert.doesNotMatch(panel.textContent, /[\uAC00-\uD7A3]/);
+});
+
+test("Browser language uses saved preference, then the primary browser language", () => {
+  const emptyStorage = { getItem: () => null };
+  assert.equal(detectBrowserLang({ language: "en-US" }, emptyStorage), "en");
+  assert.equal(detectBrowserLang({ language: "ko-KR" }, emptyStorage), "ko");
+  assert.equal(detectBrowserLang({ languages: ["fr-FR", "ko-KR"], language: "ko-KR" }, emptyStorage), "en");
+  assert.equal(detectBrowserLang({ language: "en-US" }, { getItem: (key) => key === "linker-lang" ? "ko" : null }), "ko");
+  assert.equal(detectBrowserLang({ language: "ko-KR" }, { getItem: () => "en" }), "en");
+  assert.equal(detectBrowserLang({ language: "ko-KR" }, { getItem() { throw new Error("Disabled"); } }), "ko");
+  assert.equal(detectBrowserLang(null, emptyStorage), "ko");
+  const en = createI18n("en-GB");
+  assert.equal(en.t("common.itemCount", { count: 1 }), "1 item");
+  assert.equal(en.t("common.itemCount", { count: 2 }), "2 items");
 });

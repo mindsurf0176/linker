@@ -1,47 +1,53 @@
-# 링커 제품 기획 · 소규모 팀의 AI 협업 보드
+# Linker product brief
 
-2026-12-11 · v1 범위
+**Language:** English | [한국어](linker-product.ko.md)
 
-## 제품 정의
+2026-12-11 · v1 scope
 
-**링커는 팀원마다 다른 AI를 써도 같은 결정과 작업 상태를 보고 일하게 하는 협업 보드입니다.** 브라우저와 데스크톱 앱에서 같은 공유 HTTPS 서버에 접속할 수 있습니다. 첫 대상은 같은 코드 저장소에서 Codex와 Claude처럼 서로 다른 도구를 쓰는 2~3인 개발 팀입니다.
+## Product definition
 
-**링커의 첫 화면은 작업을 시작하는 곳이 아니라, 팀이 프로젝트 상태를 공유하는 곳입니다.** 팀원은 기존 도구에서 일하고 링커에서 무엇을 결정했는지, 누가 어떤 범위를 맡고 있는지, 결과가 누구에게 넘어갔는지 봅니다. 첫 화면에서는 같은 프로젝트를 보는 팀원들이 같은 현황을 파악할 수 있어야 합니다.
+Linker is a collaboration board where teammates who use different AI tools can see the same decisions and work status. Browsers and the desktop app can use the same shared HTTPS server. It is designed for development teams of two or three who work in one repository with tools such as Codex and Claude.
 
-첫 화면에는 팀원별 담당 작업과 상태별 건수, 최근 공유 결과를 표시합니다. 개인 영역에는 내 담당 작업과 아직 후속 작업이 없는 받은 인계를 모읍니다. 완료율이나 남은 시간은 추정하지 않습니다. 등록·수정, 채팅, AI 설정은 보조 동선으로 유지합니다. 대화 검색과 AI 요약은 주된 가치로 삼지 않습니다.
+The first screen gives everyone on the project a shared view of its status. Teammates work in their existing tools and use Linker to see what was decided, who owns which files or directories, and where the work went next.
 
-## v1 · 프로젝트 하나, 보드 하나, AI 연결 두 개로 시작
+The overview shows each teammate's assigned work, counts by status, and recent shared results. The personal area shows work assigned to the signed-in user and incoming handoffs that still need a follow-up task. The board does not estimate completion percentages or time remaining. Editing, chatting, and setting up AI connections are secondary actions. Search and AI summaries are outside the core workflow.
 
-| 영역 | 첫 버전에 필요한 동작 |
+## v1 scope
+
+Start with one project, one board, and two AI connections.
+
+| Area | First release |
 |---|---|
-| 프로젝트 보드 | 로그인 후 팀원별 현황과 내가 확인할 다음 일을 먼저 봅니다. 목표·유효한 결정은 아래에서 확인하고 채팅은 보조로 둡니다. |
-| 결정 | 사람 또는 AI가 제안하고, 권한 있는 사람만 승인·교체합니다. 현재 유효한 결정과 교체 이력을 구분합니다. 초안은 공유되지 않습니다. |
-| 작업 범위 | 담당 계정·상태·저장소·파일 또는 디렉터리를 표시합니다. 진행 중 작업과 범위가 겹치면 상대 작업과 근거를 보여 줍니다. 경고이며 잠금이나 실제 코드 충돌 판정은 아닙니다. |
-| 인계 | 결과·남은 일·막힌 점·근거·다음 담당을 기록합니다. 지정된 다음 담당이 자기 후속 작업을 만들고 원작업과 담당은 유지합니다. |
-| 팀원별 AI | 프로젝트별 연결로 허가받은 맥락을 읽고 자기 연결의 작업을 변경하거나 제안을 올립니다. |
-| 데스크톱 | macOS DMG·ZIP과 Windows x64 설치 파일을 빌드할 수 있습니다. 앱에서 공유 HTTPS에 접속하거나 별도 로컬 팀을 엽니다. |
+| Project board | After signing in, see each teammate's status and your next follow-up work first. Find the goal and current decisions below, with chat available as a secondary view. |
+| Decisions | People and AI can propose decisions. Only authorized people approve or replace them. Current decisions and replacement history are shown separately. Drafts stay private. |
+| Task scope | See the owner account, status, repository, and files or directories for a task. Overlapping work in progress shows the relevant task and evidence as a warning. The check does not lock files or detect actual code conflicts. |
+| Handoffs | Record the result, remaining work, blockers, evidence, and next assignee. The assignee creates their own follow-up task. The original task and its assignee are preserved. |
+| Individual AI connections | A project connection can read authorized context, change its own tasks, and submit proposals. |
+| Desktop | Build a macOS DMG and ZIP or a Windows x64 installer. Use the app with shared HTTPS or open a separate local team. |
 
-팀 MCP의 v1 도구는 9개입니다. `get_project_context`, `get_context_document`, `get_decision`, `list_tasks`, `create_task`, `update_task`, `append_task_entry`, `check_scope_overlap`, `propose_change`.
+Team MCP v1 has nine tools. `get_project_context`, `get_context_document`, `get_decision`, `list_tasks`, `create_task`, `update_task`, `append_task_entry`, `check_scope_overlap`, and `propose_change`.
 
-채팅은 보조 동선입니다. 문서 버전 이력과 결정 Markdown·JSON 다운로드를 제공합니다. v1 범위에서 클라우드 LLM 전송용 DLP, 사내 SSO, 로컬 파일 격리, Apple 공증·Windows 코드 서명, 메신저 연동, 자동 GitHub PR·이슈, 공개 호스팅과 결제를 제외합니다.
+The web and desktop interfaces, local demo, API errors, Markdown decision exports, and Team MCP tool descriptions and errors support Korean and English. See [supported languages and settings](../README.md#supported-languages).
 
-## 핵심 시나리오
+Linker provides document version history and decision exports in Markdown and JSON. Chat remains secondary. v1 excludes cloud LLM DLP, enterprise SSO, local filesystem sandboxing, Apple notarization, Windows code signing, messenger integrations, automatic GitHub PRs and issues, public hosting, and payments.
 
-1. 팀원 두 명이 브라우저에서 같은 프로젝트를 열고, 사람이 검토해 승인한 결정 하나를 확인합니다. 각자 자기 AI의 연결을 발급하며 해당 결정을 읽도록 명시적으로 허가합니다.
-2. A의 AI가 MCP로 허가받은 결정을 읽고 작업 범위를 등록합니다. B의 AI가 같은 파일이나 상위 디렉터리 범위를 확인하면 겹침과 관련 작업을 조회할 수 있습니다. 무관한 범위는 경고하지 않습니다.
-3. A의 AI가 결과와 다음 일을 B에게 인계합니다. B의 AI는 인계를 읽고 후속 작업을 등록합니다. 보드에서 누구에게 무엇을 넘겼는지, 원작업과 후속 작업이 어떻게 연결됐는지 확인합니다.
-4. 사람이 결정을 교체하면 기존 결정은 교체됨으로 표시됩니다. 새 결정은 기존 AI 연결에 자동 허가되지 않으며, 사람이 별도로 허가합니다. 연결을 폐기하면 다음 요청부터 거부합니다.
+## Core scenario
 
-## 구현 순서와 완료 기준
+1. Two teammates open the same project in a browser and review a decision a person has approved. Each teammate issues their own AI connection and grants it explicit access to that decision.
+2. The first teammate's AI reads the authorized decision and registers its task scope. When the second teammate's AI checks the same file or a parent directory, it sees the overlap and the related task. Unrelated scopes produce no warning.
+3. The first teammate's AI hands off the result and remaining work. The second teammate's AI reads the handoff and creates a follow-up task. The board shows who received it, what they received, and the link between the original and follow-up tasks.
+4. When a person replaces the decision, the old decision becomes superseded. A person must grant existing AI connections access to the replacement explicitly. Revoking a connection denies its next request.
 
-| 순서 | 할 일 | 완료 기준 |
+## Implementation order and acceptance criteria
+
+| Step | Work | Acceptance criteria |
 |---|---|---|
-| 1. 보드 우선 진입 | 기존 브라우저 앱의 로그인 후 진입을 프로젝트 보드로 바꾸고, 현재 결정·진행 작업·받은 인계부터 표시합니다. 문서, 프로젝트 채팅, 연결 관리는 보조 동선에 둡니다. | 두 계정으로 로그인해 채팅을 거치지 않고 프로젝트를 열고, 키보드로 받은 인계와 작업 근거까지 이동합니다. 빈 상태와 접근 거부가 구분됩니다. |
-| 2. 두 AI로 종단 검증 | 기존 HTTPS·MCP와 권한 모델을 재사용합니다. 우선 합성 데이터로 SDK 통합 검증을 유지하고, 승인된 환경에서 실제 Codex·Claude로 핵심 시나리오를 실행합니다. | 같은 승인 결정 조회 → 겹침 확인 → 인계 → 후속 작업이 기록됩니다. 비허가 결정·초안·원채팅은 노출되지 않고, 권한 철회·재시도에도 우회나 중복이 없습니다. SDK 두 개만으로 실제 클라이언트 검증을 대신하지 않습니다. |
-| 3. 소규모 팀 파일럿 | 승인된 사설 팀 서버에 프로젝트 하나를 열고, 2~3명이 실제 업무에 써 봅니다. 연결 해지, 백업·복원, 데이터 보존 범위를 검증합니다. | 시연 뒤 별도 독려 없이 팀원이 다음 작업 시작이나 인계 때 다시 사용했는지 확인합니다. 반복 사용이 없으면 Slack 연동이나 채팅 확장보다 현재 흐름에서 무엇이 불편한지 먼저 파악합니다. |
+| 1. Open the board first | After login in the existing web app, open the project board with current decisions, active tasks, and incoming handoffs. Documents, project chat, and connection management remain secondary. | Two accounts can open the project without going through chat and use a keyboard to reach an incoming handoff and its task evidence. Empty and access-denied states are distinct. |
+| 2. Verify with two live AI clients | Reuse shared HTTPS, MCP, and the current permission model. Keep the synthetic SDK integration checks and run the core scenario with real Codex and Claude clients in an authorized environment. | The record shows both clients reading the same approved decision, checking overlap, handing off, and creating follow-up work. Unauthorized decisions, private drafts, and raw chat remain private. Revocation and retries cannot bypass access checks or create duplicate records. Verification includes the actual clients used by teammates. |
+| 3. Pilot with a small team | Set up one project on an approved private team server and have two or three people use it for real work. Verify connection revocation, backup and restoration, and what data carries over. | After the demo, observe whether teammates return on their own when starting the next task or handing off work. If they do not, investigate friction in that workflow before extending chat or adding Slack. |
 
-## 구현 상태와 권한 원칙
+## Implementation status and authorization
 
-- 사람만 결정 확정 및 접근 권한을 관리합니다. AI는 명시 허가된 문서·결정과 프로젝트 목표·공유 작업·인계를 읽습니다. 채팅 원문, 개인 초안, 팀 전체 보드는 공유 범위에서 제외합니다.
-- 팀 설치와 운영 절차는 [링커 v1 설치·운영 런북](linker-dogfood.md)에 있습니다.
-- 파일럿에서 확인할 항목은 실제 Codex·Claude 두 클라이언트의 종단 협업, 팀원 기기 간 공유 접속, 다음 작업과 인계에서의 반복 이용입니다.
+- Only people resolve decisions and manage access. AI connections read explicitly authorized documents and decisions, along with the project goal, shared tasks, and handoffs. The shared AI context excludes raw chat, private drafts, and the team-wide board.
+- The [setup and operations runbook](linker-dogfood.md) covers team installation and operation.
+- The pilot still needs to verify end-to-end collaboration in live Codex and Claude sessions with real model calls, shared access from teammate devices, and repeat use for later tasks and handoffs. Real Windows device and ACL execution also remains unverified.

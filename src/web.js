@@ -9,6 +9,7 @@ import { agentNameSchema, humanMessageSchema, messageSchema, statusChangeSchema,
 import { createSessions, readSessionCookie, sessionCookie, verifyPassword } from "./team-auth.js";
 import { ProjectError } from "./team-ai.js";
 import { handleTeamMcpHttp } from "./team-mcp-http.js";
+import { decisionMarkdown, langFromRequest, translateServerMessage } from "./i18n.js";
 import { createHmac } from "node:crypto";
 
 const HOST = "127.0.0.1";
@@ -21,6 +22,7 @@ const STATIC = new Map([
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/drafts.js", ["drafts.js", "text/javascript; charset=utf-8"]],
+  ["/i18n.js", ["i18n.js", "text/javascript; charset=utf-8"]],
 ]);
 const SECURITY_HEADERS = {
   "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
@@ -72,42 +74,6 @@ function decisionExport(context) {
       approval_reason: row.approval_reason, updated_at: row.updated_at,
     })),
   };
-}
-
-function markdownHeading(value) {
-  return value.replace(/\s+/gu, " ").trim().replace(/[!-/:-@\u005b-\u0060{-~]/g, "\\$&");
-}
-
-function markdownLiteral(value) {
-  // Pick a fence longer than any run in the value, so it stays literal even with embedded fences.
-  let width = 3;
-  for (const run of value.matchAll(/`+/g)) width = Math.max(width, run[0].length + 1);
-  const fence = "`".repeat(width);
-  return `${fence}\n${value.replace(/\r\n?/g, "\n")}\n${fence}`;
-}
-
-function decisionMarkdown({ project, decisions }) {
-  const sections = [
-    `# 프로젝트 결정: ${markdownHeading(project.name)}`,
-    `프로젝트 번호: ${project.id}`,
-    "승인된 결정과 교체된 결정만 포함합니다. 제안, 초안, 대화, 문서, 작업 및 AI 연결 정보는 포함하지 않습니다.",
-  ];
-  if (!decisions.length) sections.push("내보낼 결정이 없습니다.");
-  for (const row of decisions) {
-    sections.push(`## 결정 ${row.id}: ${markdownHeading(row.title)}`,
-      [
-        `- 상태: ${row.status === "approved" ? "승인" : "교체됨"} (${row.status})`,
-        `- 버전: ${row.revision}`,
-        `- 이전 결정 번호: ${row.replaces_id ?? "없음"}`,
-        `- 담당자 계정 번호: ${row.assignee_account_id ?? "미지정"}`,
-        `- 승인자 계정 번호: ${row.approved_by ?? "기록 없음"}`,
-        `- 승인 시각: ${row.approved_at ? markdownHeading(row.approved_at) : "기록 없음"}`,
-        `- 변경 시각: ${markdownHeading(row.updated_at)}`,
-      ].join("\n"),
-      "### 결정 내용", markdownLiteral(row.body),
-      "### 승인 이유", row.approval_reason ? markdownLiteral(row.approval_reason) : "기록 없음");
-  }
-  return `${sections.join("\n\n")}\n`;
 }
 
 async function readJsonBody(req) {
@@ -282,7 +248,7 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
       const body = await readJsonBody(req);
       store.verifyProjectBearer(bearer, id);
       if (!body || typeof body !== "object" || Array.isArray(body) || req.headers["mcp-session-id"] !== undefined) throw new HttpError(400, "단일 JSON-RPC 메시지가 필요합니다.");
-      return handleTeamMcpHttp(req, res, body, { store, id, bearer });
+      return handleTeamMcpHttp(req, res, body, { store, id, bearer, lang: langFromRequest(req) });
     }
     if (!url.pathname.startsWith("/api/")) throw new HttpError(404, "없는 경로");
     if (runtimeVerifier && url.pathname === "/api/runtime-proof" && method === "GET") {
@@ -311,7 +277,7 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
         "Content-Type": markdown ? "text/markdown; charset=utf-8" : "application/json; charset=utf-8",
         "Content-Disposition": `attachment; filename="project-${projectId}-decisions.${format}"`,
       });
-      return res.end(markdown ? decisionMarkdown(bundle) : `${JSON.stringify(bundle, null, 2)}\n`);
+      return res.end(markdown ? decisionMarkdown(bundle, langFromRequest(req)) : `${JSON.stringify(bundle, null, 2)}\n`);
     }
 
     const projectRoute = url.pathname.match(/^\/api\/projects\/(\d+)\/(context|documents|decisions|tasks|overlaps|proposals|goal|connections|audit)(?:\/(\d+))?(?:\/(entries|resolve|revoke|history|restore))?$/);
@@ -456,7 +422,9 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
         store.postMessage({
           author: name,
           kind: "human",
-          text: `결정 #${id}을(를) ${status === "approved" ? "승인" : "반려"}했다.`,
+          text: langFromRequest(req) === "en"
+            ? `${status === "approved" ? "Approved" : "Rejected"} decision #${id}.`
+            : `결정 #${id}을(를) ${status === "approved" ? "승인" : "반려"}했다.`,
           decisionId: id,
         });
       }
@@ -528,9 +496,12 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
             : { accountId: session?.accountId }, Number(project[1]), error.status);
         }
       }
-      if (error instanceof HttpError || error instanceof ProjectError) return sendJson(res, error.status, { error: error.message });
+      const lang = langFromRequest(req);
+      if (error instanceof HttpError || error instanceof ProjectError) {
+        return sendJson(res, error.status, { error: translateServerMessage(error.message, lang) });
+      }
       console.error("web error:", error.name);
-      sendJson(res, 500, { error: "서버 오류" });
+      sendJson(res, 500, { error: lang === "en" ? "Server error" : "서버 오류" });
     }
   };
   const server = settings ? https.createServer({ key: settings.key, cert: settings.cert, minVersion: "TLSv1.2" }, handle) : http.createServer(handle);

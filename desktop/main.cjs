@@ -5,6 +5,7 @@ const { pathToFileURL } = require("node:url");
 const { execFile } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const { parseSharedOrigin, isSharedURL, sharedPartition, isDecisionDownload } = require("./shared.cjs");
+const { detectDesktopLang, normalizeLang, td } = require("./i18n.cjs");
 
 app.setName("Linker");
 if (process.platform === "win32") app.setAppUserModelId("io.linker.desktop");
@@ -15,6 +16,9 @@ let mainWindow, setupWindow, store, server, settingsFile, runtimeFile;
 let settings = {}, origin, stopping = false, readyToQuit = false, setupBusy = false;
 let quitRequested = false;
 let activeSharedOrigin = null, sharedUnavailable = false, savedOriginInvalid = false;
+let settingsWrite = Promise.resolve();
+const currentLang = () => detectDesktopLang(settings.lang, app, process.env);
+const t = (key, vars) => td(currentLang(), key, vars);
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -22,7 +26,7 @@ else {
   app.on("window-all-closed", () => app.quit());
   app.on("before-quit", (event) => { if (!readyToQuit) { event.preventDefault(); quitRequested = true; requestQuit(); } });
   app.whenReady().then(launch).catch(async () => {
-    if (!stopping) dialog.showErrorBox("링커를 시작하지 못했습니다", "앱 데이터 폴더나 DB를 열지 못했습니다. 폴더 권한과 디스크 공간을 확인하세요. 기존 DB는 자동으로 가져오지 않습니다.");
+    if (!stopping) dialog.showErrorBox(t("startupTitle"), t("startupDetail"));
     await shutdown(1);
   });
 }
@@ -61,10 +65,10 @@ function lockWindow(window, allowedURL, setup = false, shared = false) {
     // Chromium's foreground-tab disposition is not proof of a real user gesture.
     return { action: "deny" };
   });
-  contents.on("render-process-gone", () => { if (!stopping) { dialog.showErrorBox("화면이 닫혔습니다", "링커를 다시 실행해 주세요. 저장된 DB는 앱 데이터 폴더에 남아 있습니다."); app.quit(); } });
+  contents.on("render-process-gone", () => { if (!stopping) { dialog.showErrorBox(t("renderTitle"), t("renderDetail")); app.quit(); } });
   contents.on("will-prevent-unload", (event) => {
-    const choice = dialog.showMessageBoxSync(window, { type: "warning", buttons: ["계속 편집", "미저장 입력 버리고 종료"], defaultId: 0, cancelId: 0,
-      message: "아직 서버에 보관하지 못한 입력이 있습니다.", detail: "계속 편집한 뒤 저장을 마치고 다시 종료할 수 있습니다." });
+    const choice = dialog.showMessageBoxSync(window, { type: "warning", buttons: [t("keepEditing"), t("discardAndQuit")], defaultId: 0, cancelId: 0,
+      message: t("unsavedMessage"), detail: t("unsavedDetail") });
     if (choice === 1) event.preventDefault();
     else quitRequested = false;
   });
@@ -74,7 +78,7 @@ function lockWindow(window, allowedURL, setup = false, shared = false) {
     let link;
     try { link = new URL(params.linkURL); } catch { return; }
     if (!["http:", "https:"].includes(link.protocol) || link.username || link.password || link.origin === origin) return;
-    Menu.buildFromTemplate([{ label: "브라우저에서 이 링크 열기", click: () => shell.openExternal(link.href).catch(() => dialog.showErrorBox("링크를 열지 못했습니다", "기본 브라우저를 확인하세요.")) }]).popup({ window });
+    Menu.buildFromTemplate([{ label: t("openLink"), click: () => shell.openExternal(link.href).catch(() => dialog.showErrorBox(t("linkErrorTitle"), t("linkErrorDetail"))) }]).popup({ window });
   });
 }
 
@@ -87,6 +91,7 @@ async function launch() {
   try {
     const loaded = JSON.parse(await fs.readFile(settingsFile, "utf8"));
     if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) throw new Error("settings");
+    if (loaded.lang === "ko" || loaded.lang === "en") settings.lang = loaded.lang;
     if (typeof loaded.nodePath === "string") settings.nodePath = loaded.nodePath;
     if (loaded.sharedOrigin !== undefined) settings.sharedOrigin = parseSharedOrigin(loaded.sharedOrigin);
   } catch (error) { if (error.code !== "ENOENT") savedOriginInvalid = true; }
@@ -94,19 +99,45 @@ async function launch() {
   delete process.env.LINKER_RUNTIME_FILE;
   if (!activeSharedOrigin && !savedOriginInvalid) await openLocalStore();
   installSetupHandlers();
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: "링커", submenu: [{ label: "연결 · 로컬 계정 설정", click: () => showSetup().catch(() => dialog.showErrorBox("설정 화면을 열지 못했습니다", "앱을 다시 실행해 주세요.")) }, { type: "separator" }, { role: "quit", label: "종료" }] },
-    { label: "편집", submenu: [{ role: "undo" }, { role: "redo" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] }
-  ]));
+  applyMenu();
   if (activeSharedOrigin) await showSharedTeam();
   else if (!store || store.localSetupStatus().needs_owner) await showSetup();
   else await showTeam();
 }
 
+function applyMenu() {
+  const lang = currentLang();
+  const label = (key) => td(lang, key);
+  const selectLanguage = (next) => setDesktopLang(next).catch(() => {
+    applyMenu();
+    dialog.showErrorBox(t("languageErrorTitle"), t("languageErrorDetail"));
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: label("app"), submenu: [
+      { label: label("setup"), click: () => showSetup().catch(() => dialog.showErrorBox(t("setupOpenError"), t("restart"))) },
+      { label: label("language"), submenu: [
+        { label: label("korean"), type: "radio", checked: lang === "ko", click: () => selectLanguage("ko") },
+        { label: label("english"), type: "radio", checked: lang === "en", click: () => selectLanguage("en") }
+      ] },
+      { type: "separator" },
+      { role: "quit", label: label("quit") }
+    ] },
+    { label: label("edit"), submenu: ["undo", "redo", "cut", "copy", "paste", "selectAll"].map((role) => ({ role, label: label(role) })) }
+  ]));
+}
+
+async function setDesktopLang(nextLang) {
+  const lang = normalizeLang(nextLang, null);
+  if (!lang || lang !== nextLang) throw setupError(t("invalidLanguage"));
+  await saveSettings((previous) => ({ ...previous, lang }));
+  applyMenu();
+  if (setupWindow && !setupWindow.isDestroyed()) setupWindow.webContents.send("linker:lang-changed", currentLang());
+}
+
 async function openLocalStore() {
   if (settings.nodePath) {
     try { settings.nodePath = await validateNode(settings.nodePath); }
-    catch { delete settings.nodePath; dialog.showErrorBox("Node 경로 확인이 필요합니다", "AI 연결용 Node 경로를 다시 선택해 주세요. 팀 앱은 계속 사용할 수 있습니다."); }
+    catch { delete settings.nodePath; dialog.showErrorBox(t("nodePathTitle"), t("nodePathDetail")); }
   }
   process.env.LINKER_MCP_NODE = settings.nodePath || "";
   process.env.LINKER_RUNTIME_FILE = runtimeFile;
@@ -114,7 +145,14 @@ async function openLocalStore() {
   store = openStore(path.join(app.getPath("userData"), "team.db"), undefined, { mode: "team" });
 }
 
-async function saveSettings(next) {
+function saveSettings(update) {
+  // Native menu actions and setup requests share the same settings file.
+  const write = settingsWrite.then(() => writeSettings(update(settings)));
+  settingsWrite = write.catch(() => {});
+  return write;
+}
+
+async function writeSettings(next) {
   const temp = `${settingsFile}.${randomBytes(12).toString("hex")}.tmp`;
   try {
     await fs.writeFile(temp, JSON.stringify(next), { mode: 0o600, flag: "wx" });
@@ -136,7 +174,7 @@ async function showSharedTeam() {
   session.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !isSharedURL(details.url, shared) }));
   const allowDownload = (event, item, source) => {
     if (source !== contents || !isDecisionDownload(item.getURLChain(), item.getMimeType(), shared)) event.preventDefault();
-    else item.setSaveDialogOptions({ title: "결정 내보내기 저장" });
+    else item.setSaveDialogOptions({ title: t("saveExport") });
   };
   session.on("will-download", allowDownload);
   window.on("closed", () => {
@@ -194,25 +232,37 @@ async function showSetup() {
   setupWindow.show();
 }
 
+function setupError(userMessage) {
+  return Object.assign(new Error(), { userMessage });
+}
+
 function installSetupHandlers() {
   const handler = (channel, callback) => ipcMain.handle(channel, async (event, input) => {
-    if (!setupWindow || event.sender !== setupWindow.webContents || event.senderFrame !== setupWindow.webContents.mainFrame || event.senderFrame.url !== setupURL || stopping || setupBusy) return { error: "이 설정 요청은 허용되지 않습니다." };
+    if (!setupWindow || event.sender !== setupWindow.webContents || event.senderFrame !== setupWindow.webContents.mainFrame || event.senderFrame.url !== setupURL || stopping || setupBusy) return { error: t("requestDenied") };
     setupBusy = true;
     try { return await callback(input); }
-    catch (error) { return { error: error.userMessage || "설정을 마치지 못했습니다. 입력과 폴더 권한을 확인해 주세요." }; }
+    catch (error) { return { error: error.userMessage || t("setupError") }; }
     finally { setupBusy = false; }
   });
   const status = () => ({ ...(store?.localSetupStatus() ?? { needs_owner: false, accounts: [] }),
     localAvailable: Boolean(store), nodePath: settings.nodePath || null, userData: app.getPath("userData"),
-    sharedOrigin: settings.sharedOrigin || "", activeSharedOrigin, sharedUnavailable, savedOriginInvalid });
+    sharedOrigin: settings.sharedOrigin || "", activeSharedOrigin, sharedUnavailable, savedOriginInvalid, lang: currentLang() });
   handler("linker:setup-status", status);
+  handler("linker:set-lang", async (input) => {
+    await setDesktopLang(input);
+    return status();
+  });
   handler("linker:save-connection", async (input) => {
-    const next = { ...settings };
+    let sharedOrigin;
     try {
+      if (input !== null) sharedOrigin = parseSharedOrigin(input);
+    } catch { throw setupError(t("invalidOrigin", { example: "https://team.example.com:4177" })); }
+    await saveSettings((previous) => {
+      const next = { ...previous };
       if (input === null) delete next.sharedOrigin;
-      else next.sharedOrigin = parseSharedOrigin(input);
-    } catch { throw Object.assign(new Error(), { userMessage: "팀 서버의 HTTPS 주소만 입력하세요. 예: https://team.example.com:4177" }); }
-    await saveSettings(next);
+      else next.sharedOrigin = sharedOrigin;
+      return next;
+    });
     return { ...status(), connectionSaved: true };
   });
   handler("linker:register", async (input) => {
@@ -221,7 +271,7 @@ function installSetupHandlers() {
     const { hashPassword } = await import(pathToFileURL(path.join(root, "src/team-auth.js")));
     const username = agentNameSchema.safeParse(input?.username);
     if (!username.success || typeof input.password !== "string" || input.password.length < 12 || input.password.length > 256 || /[\r\n]/.test(input.password) || typeof input.makeOwner !== "boolean") throw new Error();
-    if (store.findAccount(username.data)) { const error = new Error(); error.userMessage = "이미 있는 계정입니다. 기존 계정 지정 영역을 사용하세요."; throw error; }
+    if (store.findAccount(username.data)) throw setupError(t("accountExists"));
     if (input.makeOwner && !store.localSetupStatus().needs_owner) throw new Error();
     store.createAccount({ username: username.data, passwordHash: await hashPassword(input.password) });
     if (input.makeOwner) store.initializeOwner(username.data);
@@ -233,17 +283,17 @@ function installSetupHandlers() {
   });
   handler("linker:choose-node", async () => {
     if (!store) throw new Error();
-    const selection = await dialog.showOpenDialog(setupWindow, { title: "AI 연결용 Node 실행 파일 선택", properties: ["openFile"] });
+    const selection = await dialog.showOpenDialog(setupWindow, { title: t("chooseNode"), properties: ["openFile"] });
     if (selection.canceled) return status();
     const nodePath = await validateNode(selection.filePaths[0]);
     if (stopping) throw new Error();
-    await saveSettings({ ...settings, nodePath });
+    await saveSettings((previous) => ({ ...previous, nodePath }));
     process.env.LINKER_MCP_NODE = nodePath;
     return status();
   });
   handler("linker:finish-setup", async () => {
     if (!store) throw new Error();
-    if (store.localSetupStatus().needs_owner) { const error = new Error(); error.userMessage = "계정을 만들고 최초 소유자를 직접 지정해 주세요."; throw error; }
+    if (store.localSetupStatus().needs_owner) throw setupError(t("ownerRequired"));
     await showTeam(); setupWindow?.close(); return { ok: true };
   });
 }

@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { startTestWeb, tempDbPath, postJson } from "./helpers.js";
+import { translateServerMessage } from "../src/i18n.js";
+import { registerTeamTools } from "../src/team-mcp.js";
 
 async function withWeb(fn) {
   const { dbPath, cleanup } = tempDbPath();
@@ -35,6 +39,72 @@ test("잘못된 상태 값과 이름 없는 요청은 400", () =>
     assert.equal((await postJson(`${base}/api/decisions/${d.id}/status`, { status: "approved" })).status, 400);
     assert.equal(store.getDecision(d.id).status, "pending");
   }));
+
+test("English request language localizes API errors and legacy decision messages", () =>
+  withWeb(async ({ base, store }) => {
+    const invalidType = await fetch(`${base}/api/messages`, {
+      method: "POST",
+      headers: { "Accept-Language": "en" },
+    });
+    assert.equal(invalidType.status, 415);
+    assert.deepEqual(await invalidType.json(), { error: "Content-Type must be application/json." });
+
+    const headers = { "X-Linker-Lang": "en", Cookie: "linker_lang=ko", "Accept-Language": "ko" };
+    const missing = await fetch(`${base}/api/unknown`, { headers });
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await missing.json(), { error: "Not found" });
+
+    const approved = seed(store);
+    const statusUrl = `${base}/api/decisions/${approved.id}/status`;
+    const approval = await postJson(statusUrl, { status: "approved", name: "Reviewer" }, headers);
+    assert.equal(approval.status, 200);
+    const conflict = await postJson(statusUrl, { status: "rejected", name: "Reviewer" }, headers);
+    assert.equal(conflict.status, 409);
+    assert.deepEqual(await conflict.json(), { error: "Decision is not pending or does not exist." });
+    const rejected = seed(store);
+    const rejection = await postJson(`${base}/api/decisions/${rejected.id}/status`, { status: "rejected", name: "Reviewer" }, headers);
+    assert.equal(rejection.status, 200);
+    assert.deepEqual(store.readMessages().map(({ text }) => text), [
+      `Approved decision #${approved.id}.`,
+      `Rejected decision #${rejected.id}.`,
+    ]);
+  }));
+
+test("server message translation handles validation paths and preserves identifiers", () => {
+  const message = "resources.0.path: 상대 POSIX 경로가 필요합니다.; links.0: http/https 링크만 받습니다.";
+  assert.equal(translateServerMessage(message, "en"),
+    "resources.0.path: A relative POSIX path is required.; links.0: Only HTTP and HTTPS links are supported.");
+  assert.equal(translateServerMessage(message, "ko"), message);
+  assert.equal(translateServerMessage("잘못된 상태: pending", "en"), "Invalid status: pending");
+});
+
+test("English MCP tooling describes all commands and localizes schema validation failures", async (t) => {
+  const server = registerTeamTools(() => assert.fail("Invalid input reached the handler"), { lang: "en" });
+  const client = new Client({ name: "mcp-i18n-test", version: "1.0.0" });
+  const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+  t.after(async () => {
+    await client.close();
+    await server.close();
+  });
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 9);
+  for (const { name, description } of tools) {
+    assert.ok(!description.startsWith(name), name);
+    assert.match(description, /Use only information authorized for this connection\./);
+    assert.doesNotMatch(description, /\p{Script=Hangul}/u);
+  }
+  const response = await client.callTool({ name: "create_task", arguments: {
+    request_key: "invalid-task",
+    title: "Example task",
+    resources: [{ repo_id: "example", kind: "file", path: "/invalid-absolute-path" }],
+    links: ["file:///example"],
+  } });
+  assert.equal(response.isError, true);
+  assert.match(response.content[0].text, /A relative POSIX path is required\. at resources\[0\]\.path/);
+  assert.match(response.content[0].text, /Only HTTP and HTTPS links are supported\. at links\[0\]/);
+});
 
 test("잘못된 Origin은 403, 로컬 Origin은 통과", () =>
   withWeb(async ({ base, store }) => {
@@ -80,7 +150,15 @@ test("화면 파일에 innerHTML이 없고 정적 파일만 제공한다", () =>
   withWeb(async ({ base }) => {
     const html = await (await fetch(base)).text();
     const js = await (await fetch(`${base}/app.js`)).text();
-    assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(html + js));
+    const i18nRes = await fetch(`${base}/i18n.js`);
+    assert.equal(i18nRes.status, 200);
+    assert.equal(i18nRes.headers.get("content-type"), "text/javascript; charset=utf-8");
+    const i18nJs = await i18nRes.text();
+    const draftsRes = await fetch(`${base}/drafts.js`);
+    assert.equal(draftsRes.status, 200);
+    assert.equal(draftsRes.headers.get("content-type"), "text/javascript; charset=utf-8");
+    const draftsJs = await draftsRes.text();
+    assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(html + js + i18nJs + draftsJs));
     assert.match(html, /white-space:\s*pre-wrap/);
     assert.equal((await fetch(`${base}/src/store.js`)).status, 404);
   }));

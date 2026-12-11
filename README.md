@@ -1,43 +1,68 @@
-# 링커 (Linker)
+# Linker
 
-링커는 2~3인 개발 팀이 각자 다른 AI를 쓰면서도 같은 결정과 작업 상태를 공유하는 협업 보드다. 팀원은 브라우저나 데스크톱 앱에서 작업을 인계하고 결정을 검토한다. 각자의 AI는 팀 MCP로 허가받은 맥락을 읽고, 작업 겹침을 확인하고, 변경을 제안한다. 팀 설치와 운영은 [링커 v1 설치·운영 런북](docs/linker-dogfood.md), 기능 범위는 [제품 기획](docs/linker-product.md)에서 확인할 수 있다.
+**Language:** English | [한국어](README.ko.md)
 
-**데스크톱 MVP · 0.1.0** — macOS(`npm run desktop:mac`) 또는 Windows(`npm run desktop:win`)에서 서명·공증하지 않은 개발 빌드를 직접 패키징해 실행할 수 있다. 최초 실행 시 초기 설정에서 계정을 만들고 **최초 소유자**를 직접 지정한 뒤 **로컬 팀 열기**를 누른다. AI 연결을 쓸 때만 메뉴에서 지원되는 Node를 선택하면 된다.
+Linker is a collaboration board for development teams of two or three who use different AI tools. Teammates review decisions, see who is working on which files, and hand off work in a browser or the desktop app. Their AI clients use Team MCP to read authorized context, check for overlapping work, and propose changes. See the [setup and operations runbook](docs/linker-dogfood.md) and the [v1 product brief](docs/linker-product.md).
 
-위 설치 파일은 로컬 전용이다. **현재 소스의 데스크톱 앱**과 브라우저는 아래 공유 서버에 접속할 수 있다. Windows 설치 구성은 있으나 실기기 검증은 하지 않았다.
+**Desktop MVP · 0.1.0.** Build unsigned development packages with `npm run desktop:mac` or `npm run desktop:win`. To open a local team, create an account in setup, explicitly designate the first owner, and select **Open local team**. Select a supported Node executable from the app menu if you use AI connections. Both the desktop app and a browser can connect to a shared server. Windows device and ACL verification is pending. See [desktop packaging and connection](docs/linker-dogfood.md#2-package-and-connect-the-electron-desktop-app).
 
-프로젝트 채팅은 보조 기능이다. 데스크톱 개발 빌드와 공유 연결은 [패키징과 연결 절차](docs/linker-dogfood.md#2-electron-데스크톱-앱-패키징과-연결)를 따른다.
+- Storage uses Node's built-in `node:sqlite`. The web server uses `TEAM_DB` (default `./team.db`). The legacy local-board MCP server uses `BOARD_DB` (default `./board.db`). The Team MCP adapter connects to the web server and has no direct DB access.
+- The web server uses HTTP on `127.0.0.1` for local mode and HTTPS on a configured address for shared mode. Project chat is a secondary feature and uses Server-Sent Events (SSE).
+- The legacy board uses stdio. Team MCP uses stdio or Streamable HTTP over shared HTTPS. Web approvals and rejections require an authorized person. Neither MCP surface exposes approval, rejection, or deletion tools.
 
-stdio의 기존 로컬 보드와 팀 프로젝트 MCP는 별개다.
+## Supported languages
 
-- 저장소는 내장 `node:sqlite`를 쓴다. 웹은 `TEAM_DB`(기본 `./team.db`), stdio MCP는 `BOARD_DB`(기본 `./board.db`)를 연다.
-- 웹은 로컬 모드에서 `127.0.0.1` HTTP, 공유 모드에서 설정한 IP의 HTTPS를 사용한다. 채팅은 SSE로 갱신한다.
-- MCP: stdio. **승인/반려/삭제 도구는 없다.** 승인은 웹에서 사람만 한다.
+- The web UI starts in Korean when the browser language begins with `ko` and in English otherwise. Use **KO | EN** in the header to switch. The choice is saved in browser `localStorage` and the `linker_lang` cookie and sent with web API requests as `X-Linker-Lang`.
+- The desktop menu and setup window default to Korean when the OS/Electron locale begins with `ko` and in English otherwise. Select **한국어** (KO) or **English** (EN) in the **Language / 언어** app menu or the setup window.
+- Team API error messages and the headings and labels in Markdown decision exports (`export.md`) use `X-Linker-Lang`, the `linker_lang` cookie, or `Accept-Language`, in that order. Korean is the fallback when no language is set. User-authored content is exported as written.
+- Team MCP tool descriptions and errors are available in Korean and English. The stdio adapter (`src/team-mcp.js`) uses `LINKER_LANG`. Streamable HTTP (`/mcp/projects/:id`) accepts `X-Linker-Lang` or `Accept-Language`.
 
-## 실행
+## Getting started
 
-### 팀원 없이 체험하기
+Linker requires [Node `^24.22.3 || ^26.0.0`](package.json). Run `npm ci` at the repository root to install dependencies.
 
-프로젝트 폴더에서 `npm run demo`를 실행해요. 처음이라면 [지원 Node 버전](package.json)으로 `npm ci`를 먼저 실행하세요.
+### Try Linker without a team
 
-터미널에 나온 주소를 브라우저의 비공개 창에서 열고, `demo-receiver`와 표시된 비밀번호로 로그인하세요. 첫 화면의 **팀원별 현황**에서 담당 작업과 최근 결과를 보고, **내가 볼 다음 일**에서 샘플 인계를 열어 남은 일을 확인하세요. 보내는 사람의 보드를 보려면 로그아웃한 뒤 `demo-sender`로 다시 로그인하세요.
+Run `npm run demo` for the Korean demo. For English, use `npm run demo:en`, `LINKER_LANG=en npm run demo`, or `node src/team-demo.js --lang en`. Both languages use the same sample accounts.
 
-체험 보드는 이 컴퓨터에서만 열려요. 기존 팀 DB를 사용하지 않고, `Ctrl+C`로 종료하면 체험 중 바꾼 내용도 모두 사라져요.
+Open the URL from the terminal in a private browser window. Sign in as `demo-receiver` with the printed password. **Team status** shows assigned work and recent results. Open the sample handoff in **My next steps** to see what remains. To see the sender's board, sign out and sign in as `demo-sender`.
 
-### 팀으로 시작하기
+The demo listens only on the current computer and uses an in-memory database. Press `Ctrl+C` to stop it and discard all demo changes.
 
-새 팀은 [설치·운영 런북](docs/linker-dogfood.md)에 따라 HTTPS 서버와 팀 계정을 설정한다. [Codex·Claude 등록](docs/linker-dogfood.md#3-codex--claude-mcp-연결)과 [백업·복원·탈퇴 대응](docs/linker-dogfood.md#5-백업복원과-장애탈퇴-대응)도 런북에 있다. 아래는 개발용 로컬 명령이다.
+### Start with a team
+
+Follow the [setup and operations runbook](docs/linker-dogfood.md) to configure HTTPS and team accounts. It covers [Codex and Claude registration](docs/linker-dogfood.md#3-connect-codex-and-claude-over-mcp) and [backup, recovery, and offboarding](docs/linker-dogfood.md#5-backup-recovery-and-offboarding). For local development, run:
 
 ```bash
-npm install
-npm run web     # http://127.0.0.1:4177 (PORT 환경변수로 변경)
-npm start       # MCP 서버(stdio). 보통 Kiro가 실행한다
-npm run test:board  # 보드/채팅 테스트만
+npm ci
+npm run web         # http://127.0.0.1:4177 (override with PORT)
+npm start           # Legacy local-board MCP server (stdio)
+npm run test:board  # Board and chat tests
 ```
 
-### 공유 HTTPS 서버
+### npm commands
 
-독립 웹 서버는 기본적으로 기존 `127.0.0.1` HTTP로 유지된다. 공유 모드는 관리자가 준비한 인증서와 개인키를 사용해 HTTPS를 직접 제공한다. 팀 계정은 아래 방식으로 같은 `TEAM_DB`에 미리 등록하고 `owner-init`으로 최초 소유자를 지정한다. 사설망 구성과 계정·역할 설정은 [공유 HTTPS 서버 절차](docs/linker-dogfood.md#1-공유-https-서버와-계정-설정)를 따른다. 현재 소스의 데스크톱 실행(`npm run desktop`)에서 **링커 → 연결 · 로컬 계정 설정**을 열어 HTTPS 주소를 저장하고 앱을 종료한 뒤 다시 연다. 인증에 실패하더라도 로컬로 자동 전환하지 않는다. 설정에서 **다시 열 때 로컬 팀 사용**을 명시적으로 선택할 수 있다. 로컬 계정·대화는 이전하지 않는다.
+| Command | Purpose |
+|---|---|
+| `npm test` | Run the full test suite |
+| `npm start` | Start the legacy local-board MCP server |
+| `npm run web` | Start the web server |
+| `npm run demo` | Start the Korean local demo |
+| `npm run demo:en` | Start the English local demo |
+| `npm run test:board` | Run board and chat tests |
+| `npm run team:mcp` | Start the Team MCP stdio adapter |
+| `npm run team:backup` | Create, verify, or restore a team DB backup |
+| `npm run test:ai` | Run team AI integration and project UI tests |
+| `npm run desktop` | Run the desktop app from source |
+| `npm run desktop:pack` | Build an unpacked app for the current OS |
+| `npm run desktop:mac` | Build a macOS DMG and ZIP |
+| `npm run desktop:win` | Build an x64 Windows NSIS installer |
+
+### Shared HTTPS server
+
+The standalone web server defaults to HTTP on `127.0.0.1`. Shared mode serves HTTPS directly using the administrator's certificate and private key. Register the accounts in the same `TEAM_DB` and explicitly designate the first owner with `owner-init`. See [shared HTTPS and account setup](docs/linker-dogfood.md#1-configure-shared-https-and-team-accounts) for the private network and role setup.
+
+With the desktop app running from source (`npm run desktop`), open the Linker connection and local account settings, save the team's HTTPS address, then quit and reopen the app. If authentication fails, the app stays in shared mode. Select the option to use the local team on the next launch to switch back. Local accounts and messages stay in the local database.
 
 ```sh
 TEAM_DB=/absolute/path/team.db \
@@ -48,32 +73,32 @@ LINKER_TLS_KEY=/absolute/path/privkey.pem \
 PORT=8443 npm run web
 ```
 
-주소·IP·인증서 경로는 예시다. `LINKER_BIND`는 실제 서버 IP로 바꾼다. 생략하면 loopback이다. 직접 접속 URL의 호스트와 포트가 설정된 주소와 일치해야 한다. 인증서는 브라우저와 MCP Node가 신뢰하고 호스트명이 일치해야 한다. 전달 헤더를 신뢰하지 않고 인증서 검사도 끄지 않는다. MCP는 별도 표준 입출력 어댑터의 `LINKER_TEAM_URL`로 같은 HTTPS 주소를 사용한다. 직접 연결을 지원하는 클라이언트는 `https://<팀 서버>/mcp/projects/<프로젝트 번호>`에 Streamable HTTP로 연결할 수 있다. 연결마다 해당 프로젝트의 비밀을 `Authorization: Bearer …`로 보낸다. URL·채팅에 비밀을 넣지 않는다. 브라우저 쿠키는 받지 않으며 연결은 HTTP 세션이나 서버 푸시를 유지하지 않는 POST 전용이다. 데스크톱 로컬 HTTP에서는 이 경로를 제공하지 않는다.
+Use your actual host, IP, and certificate paths. `LINKER_BIND` defaults to loopback. The connection's host and port must match the configured origin. The certificate must match that hostname and be trusted by browsers and the Node executable running MCP. The server ignores forwarded headers. Keep certificate verification enabled.
 
-### 프로젝트 결정 다운로드
+Set `LINKER_TEAM_URL` on the Team MCP stdio adapter to the same HTTPS origin. Clients that support direct connections can use Streamable HTTP at `https://<team-host>/mcp/projects/<project-id>` and send the project connection token in `Authorization: Bearer …`. Keep the token out of URLs and chat. This endpoint accepts POST requests with bearer authentication. The endpoint rejects requests containing cookies. It has no persistent HTTP session or server push. It is unavailable on local desktop HTTP.
 
-**프로젝트 → 결정 · 제안**에서 담당자·상태·키워드로 결정을 찾을 수 있다. Markdown 또는 JSON 다운로드에는 해당 프로젝트의 승인·교체 결정 전체가 들어간다. 화면 필터를 적용해도 파일 범위는 변하지 않는다. 제안·초안·채팅과 AI 연결 정보는 포함하지 않으며 DB 백업 파일이 아니다.
+### Export project decisions
 
-### 팀 채널 계정 등록
+In the project's decisions and proposals view, search by assignee, status, or keyword. Markdown and JSON exports contain every approved and superseded decision in the project, regardless of the filters on screen. Exports omit proposals, drafts, chat, and AI connection details. Use the backup command for a full DB backup.
 
-프로젝트 루트에서 계정마다 `node src/team-account.js <계정 이름>`을 실행한다. 비밀번호는 표준 입력에서 한 줄을 받는다. Bash에서는 아래처럼 화면에 표시하지 않고 입력할 수 있다.
+### Register team accounts
+
+Run `node src/team-account.js <account-name>` at the repository root for each account. The command reads one password line from standard input. In Bash, you can enter it without echoing it:
 
 ```bash
-read -rs -p '비밀번호: ' team_account_password
+read -rs -p 'Password: ' team_account_password
 printf '\n'
 printf '%s\n' "$team_account_password" | node src/team-account.js alice
 unset team_account_password
 ```
 
-두 번째 계정도 같은 팀 DB에 등록한다. 웹과 계정 등록 명령의 `TEAM_DB`는 같은 파일을 가리켜야 한다. 두 계정은 서로 다른 브라우저 프로필에서 로그인할 수 있다.
+Use the same `TEAM_DB` for the account commands and web server. The two accounts can sign in from different browser profiles. For older data, make a SQLite backup before opening the database with the new version. Set `TEAM_DB` to that copy, then register accounts to preserve existing messages and decision links. Keep the legacy stdio database in `BOARD_DB`.
 
-이전 버전의 기록을 가져올 때는 새 버전을 실행하기 전에 SQLite 백업으로 기존 DB의 사본을 만든다. 그 사본을 `TEAM_DB`로 지정한 뒤 계정을 등록하면 기존 메시지와 결정 링크를 보존한다. stdio MCP는 기존 로컬 DB를 `BOARD_DB`로 계속 사용한다.
+### Channels and membership
 
-### 채널과 소속
+New accounts have the `member` role and join `general` (channel 1). Existing member accounts retain their role. Channel names are 1 to 40 characters. Owners manage channels and membership in the web administration view or through the CLI.
 
-새 계정은 `member`이며 기본 채널 `general`(번호 1)에 참여한다. 기존 계정도 `member`를 유지한다. 채널은 이름 1~40자를 받는다. 소유자는 웹의 **팀 · 채널 · 소속 관리** 또는 아래 CLI로 채널과 소속을 관리한다.
-
-아래는 **합성 계정** `qa-alice`, `qa-bob`을 등록한 격리 DB의 예다. 웹·CLI의 `TEAM_DB`를 같은 격리 파일로 지정한다.
+Use the same isolated `TEAM_DB` for the web server and CLI in this example, after registering the synthetic accounts `qa-alice` and `qa-bob`:
 
 ```sh
 export TEAM_DB=/tmp/example-team.db
@@ -84,223 +109,223 @@ node src/team-account.js channel-add 2 qa-bob --owner qa-alice
 node src/team-account.js channel-remove 2 qa-bob --owner qa-alice
 ```
 
-채널 소속을 해제해도 계정과 다른 채널 소속은 남는다. 전체 팀의 `is_member=0`은 모든 채널을 차단한다. 다시 활성화해도 빠진 채널 소속을 자동으로 만들지 않는다. `channel-add`는 계정을 활성화하지 않는다.
+Removing channel membership leaves the account and its other channel memberships in place. Setting team-wide `is_member=0` blocks all channels. Reactivating the account does not restore removed channel memberships. `channel-add` does not reactivate an account.
 
-### 역할 초기 설정과 관리
+### Initialize and manage roles
 
-팀 DB 파일을 관리하는 운영자가 기존 활성 계정에 `owner-init <이름>`을 **명시적으로 한 번** 실행한다. 소유자가 이미 있으면 거부한다. 첫 로그인·첫 계정·기존 승인 기록으로 소유자를 추측하지 않는다. 운영자 CLI의 `--owner`는 DB 파일 접근 권한을 가진 로컬 운영자의 명시적 작업자 지정이다. 비밀번호 로그인 대신 원격에서 쓸 관리 API가 아니다. 웹에서는 로그인 세션의 계정을 검사한다.
+The operator with access to the team DB runs `owner-init <name>` once for an existing active account. The command rejects the request if an owner already exists. First login, first account creation, and historical approvals do not designate an owner. The local operator uses `--owner` to identify the acting account explicitly. Web administration checks the identity in the signed-in session.
 
-| 역할 | 제안·문서·작업 | 결정 승인·반려 | 역할·팀·채널 소속 관리 |
+| Role | Proposals, documents, and tasks | Approve or reject decisions | Manage roles, team, and channel membership |
 |---|---|---|---|
-| `owner` | 가능 | 가능 | 가능 |
-| `approver` | 가능 | 가능 | 불가 |
-| `member` | 가능 | 불가 | 불가 |
-| AI 연결 | 자기 작업·제안만 | 불가 | 불가 |
+| `owner` | Yes | Yes | Yes |
+| `approver` | Yes | Yes | No |
+| `member` | Yes | No | No |
+| AI connection | Own tasks and proposals | No | No |
 
-프로젝트 데이터에는 해당 채널 소속도 필요하다. 전역 보드 승인·반려는 역할과 기본 채널 1 소속을 함께 검사한다. 팀 없는 기존 로컬 보드는 기존 동작을 유지한다. 마지막 활성 소유자의 역할 해제·팀 해제·계정 삭제는 거부한다. 소유자가 아직 없으면 승인과 관리는 닫힌다. 계정 등록 경로는 기존 CLI를 유지한다. 새 관리 API로 비밀번호나 계정을 생성하지 않는다.
+Project data also requires membership in its channel. Approving or rejecting a team-wide board entry requires the right role and membership in channel 1. The legacy board without a team retains its existing behavior. The server prevents demoting, removing, or deleting the last active owner. Approvals and management stay closed until an owner is designated. Account and password creation use the existing CLI.
 
-웹의 관리 화면에서 승인자/추가 소유자를 직접 지정한다. 기존 자료를 삭제하거나 기존 계정에 승인 권한을 일괄 부여하지 않는다. 팀 해제는 기존 채널 소속 행을 보존하며 AI 연결을 폐기한다. 재참여해도 폐기한 연결은 살아나지 않는다. 채널 생성자는 그 채널에 참여한다. 다른 계정은 소유자가 각각 추가한다.
+An owner explicitly assigns approvers and additional owners in the web administration view. Team removal preserves existing channel membership rows and revokes AI connections. Rejoining leaves those connections revoked. A channel creator joins that channel automatically, and the owner adds the other accounts.
 
-| API | 입력 |
+| API | Inputs or response |
 |---|---|
-| `GET /api/team` | 소유자만 계정·채널·소속·관리 기록 조회. 비밀번호 해시는 반환하지 않음 |
+| `GET /api/team` | Accounts, channels, membership, and management history for owners only. Password hashes are omitted. |
 | `POST /api/team/channels` | `request_key`, `name` |
-| `POST /api/team/accounts/:id` | `request_key`, `expected_revision`, `role`, `is_member`(boolean) |
-| `POST /api/team/channels/:id/members` | `request_key`, 채널의 `expected_revision`, `account_id`, `member`(boolean) |
+| `POST /api/team/accounts/:id` | `request_key`, `expected_revision`, `role`, boolean `is_member` |
+| `POST /api/team/channels/:id/members` | `request_key`, channel `expected_revision`, `account_id`, boolean `member` |
 
-관리는 데이터·요청키 영수증·관리 기록을 같은 트랜잭션에 저장한다. 현재 소유자 여부를 재시도마다 확인한다. 같은 키·같은 요청은 원결과를 반환하고 다른 요청은 409다. 계정/채널 revision 충돌도 409이며 화면은 제출한 입력을 유지한다. **관리 정보 새로 읽기**는 현재 관리 양식을 새 값으로 바꾸므로 초안을 먼저 보관한다. 소속 변경 뒤 **목록 갱신**을 누르면 채널 목록을 다시 읽는다.
+Management writes store data, the request-key receipt, and the audit record in one transaction. Each retry checks that the caller is still an owner. An identical request with the same key returns the original result. A changed request or stale revision returns 409. The form preserves submitted input on conflict. Reloading management data replaces the current form values, so save any edits first. After a membership change, refresh the channel list.
 
-웹에서는 채널을 고른 뒤 메시지를 보낸다. 각 부모 메시지의 **스레드 열기**로 답글을 쓰고, **채널로 돌아가기**로 나간다. 채널·스레드 이동 전 비공유 초안 저장을 기다리고 대상별 초안을 복구한다. 스트림과 화면 커서는 새 범위로 바꾼다. 이미 전송을 시작한 메시지는 원래 채널에 저장될 수 있다. 늦게 온 이전 화면의 응답은 새 화면에 붙이지 않는다.
+In the web app, select a channel and send a message. Open a top-level message's thread to reply and return to the channel to leave it. The app waits for private draft storage before switching channels or threads and restores the destination's draft. It switches the stream and view cursor with the scope. An in-flight send can still finish in the original channel. Late responses from the old view stay out of the new view.
 
-### 팀 HTTP API
+### Team HTTP API
 
-모든 데이터 API는 로그인 쿠키가 필요하다. 채널 목록에는 참여한 채널만 나온다. 비소속 채널의 메시지·스레드·SSE 조회와 쓰기는 403이다. 아래 번호와 본문은 합성 예시다.
+The team management, channel, and chat APIs require a signed-in session cookie. The channel list includes only channels the account has joined. Reading or writing messages, threads, or SSE in a channel without membership returns 403. The IDs and body below are synthetic:
 
-| 호출 | 입력 |
+| Request | Result |
 |---|---|
-| `GET /api/channels` | 참여 채널 목록 |
-| `GET /api/messages?channel_id=2` | 채널의 부모 메시지 최신 100건 |
-| `GET /api/threads?channel_id=2` | 부모 메시지 최신 100건과 `reply_count` |
-| `GET /api/messages?channel_id=2&thread_id=17` | 부모 17의 답글 최신 100건 |
-| `GET /api/events?channel_id=2&thread_id=17&after_id=0` | 같은 스레드의 전체 기록부터 SSE |
-| `POST /api/messages` | 아래 JSON |
+| `GET /api/channels` | Channels the account has joined |
+| `GET /api/messages?channel_id=2` | Latest 100 top-level messages in channel 2 |
+| `GET /api/threads?channel_id=2` | Latest 100 top-level messages with `reply_count` |
+| `GET /api/messages?channel_id=2&thread_id=17` | Latest 100 replies to top-level message 17 |
+| `GET /api/events?channel_id=2&thread_id=17&after_id=0` | SSE starting from the beginning of that thread |
+| `POST /api/messages` | Create a message with the JSON body below |
 
 ```json
-{"channelId":2,"threadId":17,"text":"합성 답글\n둘째 줄","requestKey":"qa-alice-reply-1"}
+{"channelId":2,"threadId":17,"text":"Sample reply\nSecond line","requestKey":"qa-alice-reply-1"}
 ```
 
-`threadId: null`이면 부모 메시지다. 답글의 부모는 같은 채널에 있는 부모 메시지여야 한다. 답글 아래의 답글은 받지 않는다. 없는 부모·다른 채널의 부모는 404다. 부모 채널 소속부터 검사한다. 메시지 본문은 2000자까지다.
+Set `threadId: null` for a top-level message. A reply must reference a top-level message in the same channel. Replies cannot have replies. The server checks channel membership first, and returns 404 for a missing parent or a parent in another channel. Message text is limited to 2,000 characters.
 
-조회 필터는 `channel_id`, `thread_id`, `after_id`만 지원한다. 중복·빈 값·잘못된 번호·모르는 필터는 400이다. `/api/threads`는 `channel_id`만 받는다. 쓰기에는 JSON의 `channelId`, `threadId`를 쓰며 URL 필터는 받지 않는다. `parentId`, `thread_id` 같은 모르는 JSON 필드는 400이다. 예전 클라이언트의 `author`, `accountId`만 호환용으로 받아 무시하고 로그인 계정을 쓴다. 채널 생략은 `general`, 스레드 생략은 부모 메시지 목록이다.
+Message and event reads accept `channel_id`, `thread_id`, and `after_id` for their scope and forward cursor. Duplicate, empty, invalid, or unknown filters return 400. `/api/threads` accepts only `channel_id`. Message writes accept `channelId` and `threadId` in JSON. URL filters and unknown JSON fields such as `parentId` or `thread_id` return 400. For older clients, `author` and `accountId` are accepted and ignored in favor of the signed-in account. Omit the channel for `general` and omit the thread for top-level messages.
 
-커서 `after_id`는 그 범위의 메시지 번호 또는 `채널:부모:메시지`다. 부모 목록의 부모 번호는 0이다. 메시지 번호 0은 해당 범위의 처음을 뜻한다. 다른 채널·스레드의 메시지 커서는 400이다. `channel_id` 또는 `thread_id`를 지정한 SSE의 `id`는 `2:17:42`처럼 범위를 담는다. 필터 없는 기존 기본 채널 SSE는 숫자 `id`를 유지한다. 재접속에서는 `Last-Event-ID`가 URL의 `after_id`보다 우선한다. 채널을 바꾸면 새 연결을 만들고 커서를 0으로 시작한다.
+An `after_id` cursor is a message ID in scope or a `channel:parent:message` value. The parent ID is 0 for top-level messages. Message ID 0 means the start of that scope. A message cursor from another channel or thread returns 400. SSE emits scoped IDs such as `2:17:42` when channel or thread filters are supplied. Unfiltered SSE for the default channel retains numeric IDs. On reconnect, `Last-Event-ID` takes precedence over `after_id`. Switching channels opens a new stream starting at 0.
 
-`after_id`가 있으면 해당 ID 뒤의 100건을 오래된 순서로 준다. 마지막 ID로 다시 조회하면 다음 페이지다. SSE도 100건씩 이어 받으므로 복구 도중 삽입된 행을 다음 조회에서 받는다. ID는 DB 전체에서 증가하며 채널별 번호에는 틈이 있을 수 있다.
+With `after_id`, the server returns up to 100 later rows in ascending order. Use the last ID to get the next page. SSE reads batches of 100 and picks up rows inserted during catch-up on the next read. IDs increase across the database, so a channel may have gaps in its sequence.
 
-전송 키는 **계정 전체에서 유일**하다. 같은 계정·키·본문·채널·스레드 재전송은 200과 기존 행을 돌려준다. 새 행은 201이다. 같은 키로 본문·채널·스레드를 바꾸면 409다. 다른 계정은 같은 키를 쓸 수 있다. 키는 DB 재시작 후에도 남고 로그인 세션은 재시작 후 만료된다.
+The send key is unique per account. Retrying the same key, text, channel, and thread returns 200 and the existing row. New rows return 201. Reusing the same key with different text or scope returns 409. Other accounts can reuse that key. Send keys survive DB restarts. Login sessions expire when the server restarts.
 
-열린 SSE는 700ms 폴링마다 로그인·전체 팀 소속·채널 소속·부모를 다시 확인한다. 철회 뒤 다음 검사에서 닫으며, 이미 보낸 네트워크 버퍼를 회수하지는 못한다. 화면 본문과 이름은 `textContent`, 줄바꿈은 `pre-wrap`을 쓴다.
+Open SSE connections recheck the session, team and channel membership, and parent on each 700 ms poll. Revocation closes the stream on the next check. Bytes already buffered by the network may still arrive. The UI uses `textContent` for names and message bodies and `pre-wrap` for line breaks.
 
-결정 보드는 팀 전체가 공유한다. 채널별 보드가 아니다. 승인·반려와 감사 메시지는 같은 트랜잭션이다. 감사 메시지는 `general`에 남으므로 승인·반려에는 기본 채널 소속도 필요하다.
+The legacy decision board is shared team-wide. Approval or rejection and the audit message are written in one transaction. Audit messages go to `general`, so the action also requires membership in that channel.
 
-### DB 이전 입력과 순서
+### Database migration
 
-| 입력 | 처리 |
+| Input | Result |
 |---|---|
-| 빈 DB, 식별자 0 | 팀 DB와 기본 채널 생성 |
-| HEAD `50544ba`의 식별자 0 DB 사본 | 결정·메시지 보존, 기본 채널로 이전 |
-| 이전 단일 팀 DB (`TEAM_DB_ID`) | 활성 계정 소속·모든 메시지를 기본 채널로 이전 |
-| 이미 채널이 있는 팀 DB | 반복 열기, 다시 이전하지 않음 |
-| 새 stdio가 연 `LOCAL_DB_ID` DB | 팀 변환 거부, 원본 보존 |
-| 팀 DB를 stdio/legacy 모드로 열기 | 거부 |
+| Empty DB with identifier 0 | Create the team schema and default channel |
+| Copy of the identifier-0 DB from commit `50544ba` | Preserve decisions and messages, moving messages into the default channel |
+| Earlier single-team DB (`TEAM_DB_ID`) | Move active-account memberships and all messages into the default channel |
+| Team DB with channels | Open repeatedly without migrating again |
+| DB opened by the new stdio server (`LOCAL_DB_ID`) | Reject team conversion and preserve the input |
+| Team DB opened in stdio/legacy mode | Reject |
 
-1. 기존 프로세스의 쓰기를 멈춘 뒤 SQLite 백업으로 사본을 만든다. WAL 사용 중인 원본 `.db`만 복사하지 않는다.
-2. **식별자 0인 이전 원본**은 새 stdio로 열기 전에 백업한다. 새 stdio가 먼저 연 사본은 지원 입력이 아니다.
-3. 사본을 `TEAM_DB`로 열어 이전한다. 스키마·계정 소속·메시지 채널·DB 식별자는 한 트랜잭션으로 처리한다. 실패하면 되돌린다.
-4. 기존 ID·순서·시간·작성자·결정 열·결정 링크·계정 ID·전송 키를 대조한다. 이전 메시지는 모두 채널 1, `thread_id=null`이다. 과거 작성자를 새 계정에 추측 연결하지 않는다.
-5. 계정을 등록하고 웹을 연다. stdio의 `BOARD_DB`는 별도 로컬 DB로 둔다.
+1. Stop existing writers and create a SQLite backup. Copying a live WAL database's `.db` file alone can lose uncheckpointed writes.
+2. Back up older identifier-0 databases before opening them with the new stdio server. Copies opened by new stdio first are unsupported inputs.
+3. Open the copy as `TEAM_DB`. Schema, memberships, message channels, and the DB identifier migrate in one transaction, with rollback on failure.
+4. Check IDs, order, timestamps, authors, decision fields and links, account IDs, and send keys. Migrated messages are in channel 1 with `thread_id=null`. Historical authors are preserved without being linked to newly created accounts.
+5. Register accounts and open the web app. Keep the legacy stdio `BOARD_DB` separate.
 
-`LOCAL_DB_ID`를 지워 강제 변환하지 않는다. 새 로컬 DB 내보내기/가져오기, 실자료 이전, 운영 인증·인터넷 공개는 이번 범위가 아니다.
+Leave `LOCAL_DB_ID` intact. Import or export of new local DBs, migration of production data, production authentication, and public internet deployment are outside this migration scope.
 
-### 검증
+### Tests
 
-Node 26의 내장 SQLite를 사용한다. 합성 계정과 격리 DB만 쓴다. 기본 임시 디렉터리를 사용하며, 필요하면 `LINKER_TEST_TMPDIR`로 테스트 임시 경로를 지정할 수 있다.
+Tests use synthetic accounts, isolated databases, and built-in SQLite. Use `LINKER_TEST_TMPDIR` to override the system temporary directory for tests. For targeted checks:
 
 ```sh
 node --test --test-concurrency=1 test/team-chat.test.js
 node --test --test-concurrency=1 test/store.test.js test/web.test.js test/e2e.test.js
 ```
 
-첫 화면은 최근 100건을 보여준다. **이전 메시지 100개 읽기**로 과거를 읽는다. 과거 페이지와 검색 커서는 SSE 커서와 분리한다. 대규모 부하·느린 소비자의 장기 버퍼·강제 종료 중 복구는 별도 검증이 필요하다.
+The chat view starts with the latest 100 messages and can load earlier pages of 100. Historical pagination and search use separate cursors from SSE. Load at scale, long-lived buffers with slow consumers, and recovery after a forced stop remain unverified.
 
-## 프로젝트 공유와 AI 연결
+## Project sharing and AI connections
 
-채널 하나를 프로젝트 하나로 쓴다. 기존 채팅과 팀 전체 결정 보드는 그대로 둔다. 웹의 공유 영역에서 목표·문서·프로젝트 결정·작업을 관리한다. 프로젝트 결정은 제안을 사람이 승인해서 만든다. AI는 목표·문서·결정을 직접 덮어쓰거나 제안을 승인할 수 없다.
+Each channel represents a project. The web board holds the shared goal, documents, project decisions, and tasks alongside chat and the separate team-wide board. A person approves a proposal to create a project decision. AI clients can propose changes. They have no direct write access to shared goals, documents, or decisions and cannot approve proposals.
 
-사람은 자기 프로젝트에서 연결 이름, 만료 시각, 공개할 문서·결정을 골라 연결을 발급한다. 새 문서는 자동 공개되지 않는다. AI에는 채팅·기존 전역 보드·비공유 문서를 보내지 않는다. AI는 자기 계정과 연결에 속한 작업만 바꿀 수 있다. 매 요청마다 소속·만료·폐기를 확인하며, 소속 해제 후 재가입해도 옛 연결은 살아나지 않는다.
+To issue a connection, give it a name and expiry and select the documents and decisions it may read. New documents require explicit authorization before an AI connection can read them. The connection cannot read chat, the legacy global board, or unauthorized documents. It can edit only tasks belonging to its account and connection. The server checks membership, expiry, and revocation on every request. Rejoining a project never reactivates revoked connections.
 
-연결 비밀은 최초 응답에서 한 번만 표시한다. 서버에는 해시만 저장한다. 같은 `request_key`와 같은 발급 요청을 재시도하면 같은 연결 ID와 발급 영수증(`token:null`)만 돌려준다. 비밀 원문을 저장·재계산·재전달하거나 자동으로 새 발급하지 않는다. 다른 요청은 409이며, 만료·폐기·소속 철회 뒤 재시도도 거부한다. 일반 쓰기는 현재 권한 확인 뒤 같은 키의 원결과를 반환한다.
+The server shows the raw token once and stores only its hash. Retry the same issuance request with the same `request_key` to recover the connection ID and receipt with `token:null`. The server cannot recover the token and does not issue a new one automatically. A changed request with the same key returns 409. The server rejects retries after expiry, revocation, or removal from the project. Other writes replay their stored result after checking current authorization.
 
-만료 입력은 기존처럼 유효한 ISO UTC `Z` 시각만 받는다. 초 단위와 소수 초를 받고, 오프셋·시간대 없는 값·잘못된 날짜는 거부한다. 저장 시 UTC 밀리초로 정규화하며, 밀리초보다 작은 소수는 버린다. 만료는 현재보다 뒤이고 30일 이내여야 하며, 현재와 같으면 거부한다. 인증과 발급 재시도는 기존 DB의 유효한 ISO 시각(`Z` 또는 `±HH:MM`)도 시간값으로 검사한다. 잘못된 저장 시각이나 현재 시각은 거부한다. 발급키의 요청 지문은 입력 원문을 유지한다. 기존 DB 행은 바꾸지 않는다.
+For issuance, enter a valid ISO UTC time ending in `Z`. Seconds and fractional seconds are accepted. Offsets, missing time zones, and invalid dates are rejected. The server normalizes the expiry to milliseconds and drops sub-millisecond precision. The expiry must be in the future and within 30 days. Authentication and issuance retries also accept valid stored timestamps ending in `Z` or `±HH:MM` and compare the parsed times. Invalid stored or current timestamps cause rejection. Request-key fingerprints retain the original input, and the server leaves older DB rows as stored.
 
-발급 응답을 잃었다면 같은 요청으로 연결 번호를 확인한다. 사용 가능한 비밀이 없다면 **이 연결 폐기 후 새 발급 준비**를 누르고, 새 양식에서 **연결 발급**을 직접 누른다. 이미 표시한 원문은 `token:null` 응답으로 지우지 않는다. 연결 비밀을 잃은 경우도 옛 연결 폐기 후 새 발급이 필요하다.
+If the issuance response is lost, retry the exact request to retrieve the connection number. If the secret is unavailable, use the UI to revoke that connection and then explicitly submit the new issuance form. A retry with `token:null` leaves a previously displayed token visible.
 
-첫 발급의 확정된 400·403 거부는 초안을 남기고 입력과 요청 키를 풀어 준다. 입력을 고친 뒤 직접 발급한다. 네트워크 오류·응답 유실·5xx·409는 발급 여부가 불명하므로 입력을 잠그고 같은 키로만 재확인한다. 그 뒤 만료·폐기로 403이 와도 새 키를 자동 생성하지 않는다. 연결 목록은 폐기됨·만료됨·사용 중을 나누며, 잘못된 만료 시각은 확인 필요로 표시한다. 열린 화면에서도 만료 때 상태만 갱신한다. 실제 사용 권한은 매 요청 서버가 판단한다.
+After an initial 400 or 403 rejection, the form keeps its input and lets you edit the request and key before submitting again. Network errors, lost responses, 5xx responses, and 409 conflicts leave issuance uncertain. The form locks the inputs and allows a retry with the same key. A later 403 from expiry or revocation does not generate a new key. The connection list shows active, expired, and revoked states and flags invalid expiry values for review. Expiry updates on an open screen, and the server determines access on each request.
 
-비밀은 사용자 소유의 0600 파일에 보관한다. 채팅·URL·저장소·로그에 넣지 않는다. 팀 MCP는 HTTP로 웹 서버에 연결한다. 로컬은 `127.0.0.1` HTTP, 공유는 팀 서버의 HTTPS를 사용한다. 기존 stdio의 팀 DB 직접 접근 거부는 유지한다.
+Keep the token in a user-owned file with mode `0600`. Keep it out of chat, URLs, repositories, and logs. The team stdio adapter talks to the web server over loopback HTTP in local mode or HTTPS in shared mode. The legacy stdio server rejects team databases.
 
 ```sh
-LINKER_TEAM_URL=http://127.0.0.1:4177 LINKER_PROJECT_ID=1 LINKER_TOKEN_FILE=/절대경로/연결비밀 npm run team:mcp
+LINKER_TEAM_URL=http://127.0.0.1:4177 LINKER_PROJECT_ID=1 LINKER_TOKEN_FILE=/absolute/path/to/token npm run team:mcp
 ```
 
-### 팀 MCP 도구 9개
+### Nine Team MCP tools
 
-| 도구 | 설명 |
+| Tool | Purpose |
 |---|---|
-| `get_project_context` | 허가된 목표·문서·결정·작업 맥락 확인 |
-| `get_context_document` | 허가된 공유 문서 한 건 조회 |
-| `get_decision` | 허가된 프로젝트 결정 한 건 조회 |
-| `list_tasks` | 공유 작업·기록·구조화 인계 조회 |
-| `create_task` | 자기 작업 또는 받은 인계의 후속 작업 등록 |
-| `update_task` | 자기 연결의 작업 갱신 |
-| `append_task_entry` | 자기 연결의 작업에 기록 또는 인계 추가 |
-| `check_scope_overlap` | 저장소·파일·디렉터리 범위의 겹침 확인 |
-| `propose_change` | 목표·문서·결정 변경 제안 등록 |
+| `get_project_context` | Read the authorized project goal, documents, decisions, and task context |
+| `get_context_document` | Read one authorized shared document |
+| `get_decision` | Read one authorized project decision |
+| `list_tasks` | List shared tasks, entries, and structured handoffs |
+| `create_task` | Create your own task or follow up on an assigned handoff |
+| `update_task` | Update a task owned by the current connection |
+| `append_task_entry` | Add an entry or handoff to a task owned by the current connection |
+| `check_scope_overlap` | Check for overlapping repository, file, and directory scopes |
+| `propose_change` | Propose a change to a goal, document, or decision |
 
-쓰기는 `request_key`, 수정은 `expected_revision`도 필요하다. 409일 때 웹 양식은 입력 초안을 유지한다. 사람의 내용 양식은 아래 비공유 초안으로 복구한다. 연결 양식과 비밀 원문은 초안에 넣지 않는다.
+Writes require `request_key`. Updates also require `expected_revision`. The web form retains its draft on 409. Content forms support private draft recovery. AI connection forms and raw tokens are excluded from drafts.
 
-### 문서 버전·복원·출처
+### Document versions, restoration, and sources
 
-문서 저장은 현재 본문과 불변 이력을 함께 남긴다. 이전 DB는 처음 열 때 **현재 revision의 본문**을 최초 보존 버전으로 남긴다. 그 전의 사라진 본문이나 과거 revision을 만들어 내지 않는다. 자료·이력·감사 기록은 같은 트랜잭션이다. 이력 행의 UPDATE/DELETE는 트리거로 거부한다. 복원은 선택 버전의 제목·본문·출처·근거·막힌 이유를 새 revision으로 저장하며 기존 이력을 바꾸지 않는다. 출처가 더 이상 유효하지 않으면 복원을 거부한다.
+Saving a document stores its current content and immutable version history. On opening an earlier database, Linker preserves the content at its current revision as the first version. Earlier missing content stays missing. The current document, version, and audit row are written in one transaction. Triggers reject UPDATE and DELETE on version rows. Restoring a version saves its title, body, sources, evidence, and blocker as a new revision. If the source is no longer valid, the server refuses the restoration.
 
-| API | 입력·응답 |
+| API | Input or response |
 |---|---|
-| `GET /api/projects/:project/documents/:id/history` | 채널 소속 사람만 `versions` 조회. 본문·revision·수정자/시각·복원 원본/이유 포함 |
-| `POST /api/projects/:project/documents/:id/restore` | `request_key`, 현재 `expected_revision`, `source_revision`, 필수 `reason` |
-| 문서 저장·작업 생성/수정·제안 생성 | 선택 출처 필드와 종류별 근거 추가. 기존 호출은 생략 가능 |
-| `POST /api/projects/:project/proposals/:id/resolve` | `request_key`, `expected_revision`, `status`, 필수 `reason`. 소유자/승인자만 가능 |
+| `GET /api/projects/:project/documents/:id/history` | Human channel members can read `versions`, including body, revision, editor, timestamp, and restoration source and reason |
+| `POST /api/projects/:project/documents/:id/restore` | `request_key`, current `expected_revision`, `source_revision`, required `reason` |
+| Document saves, task creation and edits, proposal creation | Optional source fields and typed evidence |
+| `POST /api/projects/:project/proposals/:id/resolve` | `request_key`, `expected_revision`, `status`, required `reason`. Owners and approvers only. |
 
-출처 필드는 `origin_channel_id`, `origin_message_id`, `origin_thread_id`다. 번호 또는 null을 받는다. 메시지/스레드만 주면 원채널을 현재 프로젝트로 채운다. 원채널은 현재 프로젝트와 같아야 하고 현재 소속을 검사한다. 메시지는 같은 채널이어야 한다. 스레드는 같은 채널의 부모 메시지이며 메시지와 스레드의 관계도 검사한다. 문서/작업 수정 때 생략한 출처는 유지하고 null은 해당 참조를 지운다.
+Source fields are `origin_channel_id`, `origin_message_id`, and `origin_thread_id`. They take IDs or null. Supplying only a message or thread sets the source channel to the current project. The server checks current membership, verifies that the message and top-level thread parent are in that channel, and validates their relationship. In document and task updates, omitted source fields retain their values and null clears the reference.
 
-`evidence`는 최대 20개이며 각 원소는 `{kind:"document",id}`, `{kind:"decision",id}`, `{kind:"thread",id}` 또는 `{kind:"pr",url}`다. 내부 문서/결정은 같은 프로젝트와 현재 조회 허가를 검사한다. 스레드는 현재 채널의 부모 번호다. PR은 자격증명 없는 http/https 수동 링크이며 원격 조회·동기화하지 않는다. 기존 `links`는 계속 지원한다. `blocked_reason`은 최대 2,000자다. `updated_at`은 서버가 저장한다. 화면에서 출처 번호, 종류별 근거와 막힌 이유를 입력하고 볼 수 있다.
+`evidence` takes up to 20 entries of the form `{kind:"document",id}`, `{kind:"decision",id}`, `{kind:"thread",id}`, or `{kind:"pr",url}`. Document and decision evidence must be in the project and currently readable. Thread evidence uses a top-level message ID in the current channel. PR links are manually entered HTTP(S) URLs without credentials. The server does not fetch or sync them. Existing `links` are supported. `blocked_reason` takes up to 2,000 characters and the server sets `updated_at`. Source IDs, typed evidence, and blockers can be viewed and edited in the UI.
 
-결정 조회와 맥락 조회는 `replacement_chain`, `approved_by`, `approved_at`, `approval_reason`, `source_proposal_id`를 반환한다. 제안에는 `resolved_by`, `resolved_at`, `resolution_reason`이 남는다. 과거 결정의 확인할 수 없는 승인자는 null로 두며 추측하지 않는다. 교체는 현재 승인 결정에 대한 제안 후 승인자가 확정한다. 새 결정은 새 ID이며 기존 연결에 자동 허가하지 않는다. 허가하지 않은 사슬 항목은 번호와 `permitted:false`만 반환한다. 문서 이력/복원은 AI에게 열지 않는다. 출처 참조도 채팅 본문이나 채팅 조회 권한을 AI에 주지 않는다.
+Decision and context reads return `replacement_chain`, `approved_by`, `approved_at`, `approval_reason`, and `source_proposal_id`. Proposals retain `resolved_by`, `resolved_at`, and `resolution_reason`. Unknown historical approvers remain null. To replace an approved decision, propose a replacement and have an approver confirm it. The replacement receives a new ID and requires fresh permission for existing connections. For unauthorized entries in the chain, only the ID and `permitted:false` are returned. AI clients cannot access document history or restoration. A source reference does not grant access to chat.
 
-과거에 성공한 확정 요청은 이유가 없던 입력과 같은 키로 재시도할 수 있다. 현재 승인 권한을 먼저 검사하고 저장된 원결과만 반환한다. 새 확정에는 이유가 필요하다. 출처를 생략한 변경 제안은 대상의 출처를 이어받으며, AI는 그 근거의 현재 허가도 통과해야 한다.
+A retry of a historical successful resolution can reuse the old payload and key even if the payload has no reason. The server checks current approval permission before replaying the result. A new resolution requires a reason. A change proposal without an explicit source inherits the target's source, and the AI connection must have current permission for the associated evidence.
 
-2026-12-02 검증에서 합성 데이터로 전체 `npm test` 68개를 통과했다. 실제 AI 모델 협업, 성능, 실제 DB 이전은 이 결과에 포함되지 않는다.
+On 2026-12-02, all 68 synthetic tests in `npm test` passed in the recorded run. The run did not cover live AI collaboration, performance, or real database migration.
 
-### 검색과 메시지에서 보드로 이동
+### Search and open board items from messages
 
-채팅을 먼저 두고 프로젝트 보드를 문서·작업·결정으로 나눴다. 문서는 접어서 열고 버전을 비교·복원한다. 작업 담당은 현재 `members` 이름에서 고른다. 요약에 상태·담당·막힌 이유·갱신 시각을 보이고 근거에서 문서/결정/원스레드로 돌아간다. 기존 팀 전체 보드는 별도 접기 영역에 남겼다.
+Chat, documents, tasks, and decisions have separate views. Open a document to compare or restore its versions. Select a task assignee from the current `members` list. Task summaries show status, assignee, blocker, and update time. Evidence links lead back to the document, decision, or source thread. The legacy team-wide board is in a separate collapsible area.
 
-채널 내 검색은 본문의 단순 부분검색이다. 최대 200자, 한 페이지 기본 30건·최대 50건이다. **검색 결과 더 읽기**는 해당 채널의 이전 결과를 읽는다. 오래된 메시지도 단건 조회로 원스레드를 연다. 과거 답글을 연 경우 그 앞 100건과 해당 메시지를 보여 주고, **최신 대화로**로 돌아온다. 중간 기록을 연속으로 읽었다고 표시하지 않는다. 새 이벤트는 별도의 최신 SSE 커서에서 받는다.
+Channel search matches a substring in the message body. Queries take up to 200 characters and results default to 30 per page, with a maximum of 50. Load more results to retrieve older matches in that channel. Individual-message lookup can open older source threads. Opening an older reply displays the preceding 100 messages and the selected reply. Use the action to return to the latest messages. The view keeps a separate SSE cursor for live updates and does not mark the intervening history as read.
 
-채팅 메시지나 스레드 부모의 **작업/결정 제안 준비**는 원메시지·원스레드와 내용을 채운 내 초안만 만든다. 직접 저장해야 공유 작업이나 제안이 된다. 출처 메시지별 초안을 분리하므로 다른 작성 중인 초안을 덮어쓰지 않는다. 결정 확정은 기존 소유자/승인자 경계를 유지한다.
+Preparing a task or decision proposal from a message or thread parent populates a private draft with its source and content. Save explicitly to share it. Drafts are keyed by source message to preserve unrelated work in progress. Owners and approvers retain control of decision resolution.
 
-| API | 범위·입력 |
+| API | Scope and inputs |
 |---|---|
-| `GET /api/messages?channel_id=2&before_id=123&limit=100` | 현재 채널/스레드의 과거 페이지. `thread_id` 선택, 1~100건 |
-| `GET /api/messages/search?channel_id=2&query=검색어&limit=30` | 현재 소속 채널만 검색. 다음 페이지 `before_id`, 응답 `next_before_id` |
-| `GET /api/messages/:id` | 현재 소속과 스레드 검사를 거친 메시지·부모. 오래된 원스레드 열기 |
+| `GET /api/messages?channel_id=2&before_id=123&limit=100` | Older messages in the current channel or optional `thread_id`, 1 to 100 rows |
+| `GET /api/messages/search?channel_id=2&query=example&limit=30` | Search the joined channel. Use the returned `next_before_id` as the next `before_id`. |
+| `GET /api/messages/:id` | Retrieve a message and its parent after checking membership and thread scope |
 
-페이지와 검색의 다른 채널/스레드 커서는 거부한다. `before_id`와 `after_id`는 함께 쓸 수 없다. 중복/미지원 필터와 범위를 벗어난 길이·개수를 거부한다. 값은 SQL 바인딩을 사용한다. `/api/events`는 기존 `after_id`/Last-Event-ID만 사용한다. 검색/단건/초안 API는 Bearer 연결에서 접근하지 못한다.
+The server rejects page and search cursors from other channels or threads, combining `before_id` with `after_id`, duplicate or unsupported filters, and out-of-range lengths or counts. Values are SQL-bound. `/api/events` uses only the existing forward cursor via `after_id` or `Last-Event-ID`. Bearer connections cannot access search, single-message lookup, or draft APIs.
 
-### 서버 비공유 초안
+### Private server-side drafts
 
-초안 키는 로그인 계정·프로젝트·대상이다. 채팅은 부모/스레드별, 문서/작업/교체 결정/작업 기록/확정 이유/복원 이유는 대상 번호별로 보관한다. 메시지에서 준비한 작업·제안은 출처 메시지별로 분리한다. 목표와 새 문서/작업/제안도 지원한다. 입력 후 250ms에 저장하며 채널 전환·패널 새로 읽기·공유 저장 전에 저장 완료를 기다린다. 실패하면 입력을 남기고 화면 이동을 막는다. 브라우저를 닫기 전 저장되지 않은 입력이 있으면 이탈 경고를 띄운다. 브라우저 강제 종료 직전의 미전송 입력까지 보장하지 않는다.
+Drafts are keyed by signed-in account, project, and target. Chat drafts are keyed separately for the channel and each thread. Edits to documents, tasks, decision replacements, task entries, approval reasons, and restoration reasons are keyed by item. Preparations from chat use the source message ID. Goals and new documents, tasks, and proposals also support drafts. Saving starts 250 ms after input. Channel switches, panel reloads, and shared saves wait for draft storage. On failure, the app preserves the input and blocks navigation. Unsaved input triggers a warning before closing the browser. A forced browser quit can lose input that has yet to reach the server.
 
-초안은 같은 팀 DB의 `private_drafts`에 평문으로 보관한다. API는 자기 계정만 읽고 쓴다. 다른 팀원·관리자용 API·AI 맥락·감사 본문에는 초안 내용을 넣지 않는다. 초안 쓰기의 영수증에는 대상·revision·시각만 저장한다. DB 파일 접근 권한을 가진 로컬 운영자에 대한 암호화 저장 기능은 아니다.
+Drafts are stored as plaintext in `private_drafts` in the team DB. Draft APIs allow each account to read and write its own drafts. Other team members, admin APIs, AI context, and audit bodies do not receive draft content. Draft receipts store only the target, revision, and timestamp. Operators with access to the DB file can read its contents.
 
-로그인·비밀번호·팀 관리·연결 발급/폐기·비밀 원문 양식은 초안으로 묶지 않는다. API도 대상별 필드 허용목록을 검사한다. 문서/작업 초안을 브라우저 localStorage나 전역 키에 저장하지 않는다. 로그아웃하면 화면·메모리 초안을 지우며 서버 초안은 그 계정에 남긴다. 같은 계정으로 다시 로그인하면 복구한다. 다른 계정에는 복구하지 않는다.
+Login, passwords, team management, connection issuance or revocation, and raw tokens are excluded. The API checks a field allowlist for each target. Document and task drafts stay on the server and are not stored in browser `localStorage` or a shared browser key. Logging out clears drafts from the view and memory. The same account can recover its drafts after signing in again.
 
-| API | 계약 |
+| API | Contract |
 |---|---|
-| `GET /api/drafts/:project` | 현재 자기 계정의 대상별 초안 목록 |
-| `GET /api/drafts/:project/:target` | 자기 계정의 해당 초안 |
+| `GET /api/drafts/:project` | List the signed-in account's drafts by target |
+| `GET /api/drafts/:project/:target` | Read the account's draft for that target |
 | `POST /api/drafts/:project/:target` | `request_key`, `expected_revision`, `payload` |
 
-초안 API에는 세션 쿠키와 `X-Linker-Account` 계정 번호가 모두 필요하다. 본문 수신 뒤에도 세션/현재 소속/계정 일치를 검사한다. 웹의 다른 API 요청도 보낸 계정 번호가 현재 세션과 다르면 409로 차단한다. 계정·화면 세대 번호와 대상별 직렬 저장으로 늦은 응답이 다른 계정/채널에 붙지 않게 한다.
+The API requires a session cookie and the account ID in `X-Linker-Account`. It checks the session, membership, and account match again after receiving the body. Other web API requests also return 409 if the account ID provided differs from the current session. Account and view generation tracking and serialized writes per target keep late responses away from other accounts and channels.
 
-`payload`는 `fields`(허용된 양식 이름→문자열), `base_revision`(공유 항목 기준 번호 또는 null), `submission_key`(공유 요청의 키 또는 null)다. 초안 revision과 공유 revision은 별개다. 요청 전체는 기존 16KiB, payload는 16,000바이트, 필드 값은 4,000자, 프로젝트당 자기 초안 대상은 정리 표시를 포함해 500개까지다. 정리는 빈 fields를 새 revision으로 남겨 늦은 요청이 예전 초안을 부활시키지 않게 한다. 대상 수를 넘는 팀의 보관 정책은 후속 작업이다.
+A draft `payload` contains `fields` (allowed field names mapped to strings), `base_revision` (shared item's revision or null), and `submission_key` (shared request key or null). Draft and shared revisions are tracked independently. Limits are 16 KiB for the request, 16,000 bytes for the payload, 4,000 characters per field value, and 500 targets per account per project, including cleared entries. Clearing writes empty fields as a new revision to prevent a late request from restoring an old draft. Retention policy for teams that exceed the target limit is future work.
 
-지원 target: `chat:root`, `chat:<부모>`, `goal`, `document:new|<id>`, `task:new|<id>`, `decision:new|<id>`, `task-entry:<id>`, `resolve:<id>:approved|rejected`, `restore:<id>:<revision>`, `task-from:<메시지>`, `decision-from:<메시지>`다. 내부 대상이 현재 프로젝트에 있는지도 검사한다.
+Targets are `chat:root`, `chat:<parent>`, `goal`, `document:new|<id>`, `task:new|<id>`, `decision:new|<id>`, `task-entry:<id>`, `resolve:<id>:approved|rejected`, `restore:<id>:<revision>`, `task-from:<message>`, `decision-from:<message>`, `handoff:<task-id>`, and `task-handoff:<entry-id>`. Internal targets must belong to the current project.
 
-**최신본과 내 초안 비교**에서 서버 값과 초안을 각각 본다. 초안을 복구해도 기준 revision은 자동으로 올리지 않는다. 409 뒤 **초안 남기고 최신본 읽기**로 다시 읽고, 비교 후 **최신 버전 기준으로 저장 준비**를 직접 눌러야 새 기준으로 쓴다. 다른 창과 초안이 충돌하면 서버 초안을 읽어 비교한 뒤 현재 입력으로 교체할지 직접 고른다. 알 수 없는 저장 결과는 같은 요청/키로 다시 확인한다. 공유 쓰기 키도 초안에 보관하여 응답 유실 뒤 새로 읽어도 원요청을 재사용한다.
+The comparison view shows the server's version alongside the draft. Restoring the draft preserves its base revision. After a 409, keep the draft, load the latest version, compare the two, and explicitly prepare the save against the new base. If drafts conflict across tabs, load and compare the server draft before deciding whether to replace it with the current input. Retry unknown results with the same request and key. Saving the shared write key in the draft lets users replay the original request after losing a response and reloading the page.
 
-소속 철회·크기 제한·연결 장애로 저장할 수 없다면 입력을 먼저 복사하거나 **저장 못한 입력 버리기**를 직접 선택한다. 확인 뒤 이 화면의 미저장 입력만 버린다. 서버에 마지막으로 보관한 초안은 남는다. 저장 실패 상태에서는 채널 이동·새로 읽기·로그아웃을 자동으로 진행하지 않는다.
+If revocation, size limits, or connectivity prevent a save, copy the input or explicitly discard unsaved input in that view. The last stored server draft remains. A failed save blocks automatic channel switching, reload, and sign-out.
 
-연결 발급 중·결과 불명·원문 표시 중에는 같은 프로젝트의 내용 새로 읽기가 연결 양식/비밀 DOM을 덮어쓰지 않는다. 명시적 채널·스레드 이동이나 로그아웃에서는 화면에서 지운다. 원문은 여전히 한 번만 표시하며 초안에 보관하지 않는다. 실제 동작·브라우저 강제 종료/다중 탭/지연 응답 회귀는 아직 실행하지 않았다.
+Refreshing the same project leaves the connection form and visible token in place while issuance is in progress, the result is uncertain, or the token is displayed. Explicitly switching channel or thread or signing out clears the visible token. It is shown once and excluded from drafts. Live regression testing of forced browser quits, multiple tabs, and delayed responses remains pending.
 
-### 연결 발급 전 확인과 클라이언트 안내
+### Connection review and client configuration
 
-연결 화면에서 사용자/계정·프로젝트 이름/번호·선택 문서/결정의 revision/상태/시각·공유 목표·공유 작업 목록·만료·쓰기 범위를 먼저 확인한다. 선택이나 만료를 바꾸면 확인 표시가 풀린다. 확인 표시 후 직접 **확인한 범위로 연결 발급**을 누른다. 작업 허가에는 설명·자원·근거·공유 인계 본문도 포함된다. 문서 허가는 같은 ID의 이후 수정본에도 적용된다. 새 문서와 새 교체 결정은 새 ID이므로 자동 허가되지 않는다.
+Before issuing a connection, review the account, project name and ID, selected document and decision revisions, states and timestamps, shared goal and task list, expiry, and write scope. Changing the selection or expiry clears confirmation. Confirm the reviewed scope and submit. Access to tasks includes descriptions, resources, evidence, and shared handoff text. Document permission applies to later revisions with the same ID. New documents and replacement decisions get new IDs and require separate authorization.
 
-Codex 안내는 TOML, Claude 안내는 MCP JSON 예시다. 로컬 웹은 Node와 팀 MCP 어댑터의 절대 경로, loopback URL/포트, 프로젝트 번호와 비밀 파일 경로 예시를 표시한다. 공유 서버에서는 팀 서버 HTTPS 주소와 팀원 기기의 경로를 사용한다. Codex의 사용자 설정 경로와 Claude의 프로젝트 `.mcp.json` 경로도 예시로 보여 준다. 설정 파일을 읽거나 수정하지 않는다. 기존 설정에 해당 항목만 사용자가 직접 병합해야 한다.
+The setup UI provides TOML for Codex and MCP JSON for Claude. The local web app prints example absolute paths for Node, the Team MCP adapter, and the token file, along with the loopback URL and port and the project number. Shared mode uses the team server's HTTPS URL and the paths on the teammate's machine. The UI shows example paths to Codex user settings and Claude's project `.mcp.json`. Merge the entry into existing settings yourself. Linker does not read or edit your client settings.
 
-비밀 원문은 사용자가 파일 편집기로 직접 넣는다. 현재 사용자 소유의 0600 일반 파일을 사용하며 심볼릭 링크를 받지 않는다. 원문을 명령 인수·환경변수·JSON/TOML 설정·채팅에 넣지 않는다. 설정은 `LINKER_TOKEN_FILE` 경로만 가진다. 앱은 원문이나 인증/승인 설정을 자동 저장·변경하지 않는다. 파일/설정 예시는 실행하지 않는다. 거부된 클라이언트 승인을 우회하지 않는다. 기존 유실 receipt(`token:null`)와 명시적 폐기 후 새 발급 정책은 유지한다.
+Paste the token into a regular `0600` file you own using a local editor. Symlinks are rejected. Keep the raw token out of command arguments, environment variables, JSON or TOML, and chat. Set `LINKER_TOKEN_FILE` to the file path. The app does not run the examples, save the token, modify authentication or approvals, or bypass a declined client approval. A lost response can be retried for the receipt (`token:null`). To replace a lost token, explicitly revoke the old connection and issue a new one.
 
-설치 앱은 메뉴에서 선택·확인한 별도 Node runner를 사용한다. Electron 실행 파일을 Node 명령으로 사용하지 않는다. Windows에는 아래 제한 ACL 검사를 사용한다. 실제 Codex·Claude 연결 동작은 이번 검증 범위가 아니다.
+The packaged app uses the separate Node executable selected and validated from the app menu. Electron's executable is not used as Node. Windows applies the ACL checks described below. Live Codex and Claude use remains unverified.
 
-### 반환 맥락과 읽기 감사
+### Returned context and read auditing
 
-허가된 항목에는 다음 `context_ref`를 함께 반환한다.
+Authorized items carry a `context_ref`:
 
 ```json
 {"kind":"document","project_id":1,"source_id":7,"revision":3,"updated_at":"2026-12-01T00:00:00.000Z","state":"current"}
 ```
 
-종류는 goal/document/document_version/decision/task/task_entry/proposal/connection/audit다. 결정의 `state`는 current/superseded로 구분한다. 작업 진행 상태는 기존 `status` 필드다. 버전 이력의 source_id는 문서 번호이며 revision과 함께 식별한다. revision이 없는 감사 기록은 null이다. 허가하지 않은 결정 사슬은 번호와 permitted:false만 보여 주며 본문/승인 이유/버전은 자동 공개하지 않는다. 감사에는 이 경우 decision_reference와 revision:null을 기록한다.
+Supported kinds are goal, document, document_version, decision, task, task_entry, proposal, connection, and audit. Decision `state` is current or superseded. Task progress uses `status`. Document history pairs its document ID as `source_id` with the version revision. Audit records without a revision use null. Unauthorized decision-chain items expose only the ID and `permitted:false`. Their audit refs use `decision_reference` and `revision:null`, and omit body, approval reason, and version.
 
-AI의 맥락 응답에는 자기 account_id/connection_id·만료·허가 문서/결정 번호·공유 정보와 쓰기/제외 범위인 `access`도 있다. 원채팅·비공유 초안·전역 보드·허가하지 않은 문서/결정은 자동 공개하지 않는다. 사람에게만 설정 경로 안내와 members를 제공한다. AI는 다음 담당의 계정 번호를 사람 또는 기존 공유 인계에서 전달받는다.
+AI context includes its `account_id`, `connection_id`, expiry, authorized document and decision IDs, and an `access` object describing shared, writable, and excluded data. Raw chat, private drafts, the global board, and unauthorized documents or decisions remain outside the connection's scope. Only human callers receive configuration guidance and the `members` list. Give the AI the next assignee's account number directly or through an existing shared handoff.
 
-`project_audit.returned_refs`에는 **실제로 반환한** 종류·프로젝트·출처 ID·revision·시각·현재/교체 상태만 남긴다. get_project_context/list_tasks/문서·결정 조회/겹침 조회 등에서 권한 확인·반환 선택·근거 수집·감사 저장은 같은 트랜잭션이다. 허가 목록 전체를 읽었다고 기록하지 않는다. 본문·인계 결과·비밀·개인 초안은 이 필드에 넣지 않는다. 기존 감사 행은 빈 배열로 유지하고 과거의 반환 근거를 추측하지 않는다. 목록 쓰기 응답 유실 재시도도 기존 요청키/현재 허가 검사를 유지한다.
+`project_audit.returned_refs` records the kind, project, source ID, revision, timestamp, and current or superseded state of items actually returned. Context and task lists, document and decision reads, and overlap checks verify permissions, select and collect the returned refs, and write the audit record in one transaction. The field omits content, handoff results, secrets, and private drafts. Historical audit rows retain an empty array. Replaying a write after a lost response still checks the original request key and current permission.
 
-### 구조화 인계와 내 후속 작업
+### Structured handoffs and follow-up tasks
 
-기존 append_task_entry를 사용한다. UI의 **공유 인계 준비**에서 결과·남은 일·막힌 점·다음 담당·근거·원작업 상태를 고른다. 작성 중에는 `handoff:<작업>`의 개인 초안이며 **인계 공유**를 눌러야 프로젝트 기록이 된다. 다음 담당은 현재 프로젝트 member여야 한다. 상태 변경은 명시한 경우만 하고 원작업 담당을 자동으로 바꾸지 않는다.
+In a task's handoff form, enter the result, remaining work, blockers, next assignee, evidence, and any intended change to the original task status. While editing, it is a private `handoff:<task-id>` draft. Share explicitly to add it to the project record. The next assignee must be a current project member. Status changes require explicit input, and the original task retains its assignee.
 
-MCP 예시다. HTTP는 `POST /api/projects/:project/tasks/:id/entries`로 같은 본문에서 id를 빼서 보낸다. 예시는 실행하지 않았다.
+Use the existing MCP `append_task_entry` tool. The equivalent HTTP endpoint is `POST /api/projects/:project/tasks/:id/entries` with the same body minus `id`. Example payload:
 
 ```json
 {
@@ -308,70 +333,70 @@ MCP 예시다. HTTP는 `POST /api/projects/:project/tasks/:id/entries`로 같은
   "id":12,
   "expected_revision":3,
   "kind":"handoff",
-  "body":"구조화 인계",
+  "body":"Structured handoff",
   "links":[],
   "task_status":"blocked",
   "handoff":{
-    "result":"공유 API를 구현했다.",
-    "remaining_work":"브라우저 검증이 남았다.",
-    "blocked_points":"지금은 시험 보류다.",
+    "result":"Implemented the shared API.",
+    "remaining_work":"Verify in the browser.",
+    "blocked_points":"Testing is currently on hold.",
     "next_account_id":2,
     "evidence":[{"kind":"document","id":7}]
   }
 }
 ```
 
-`handoff.result`는 1~4,000자, remaining_work는 0~4,000자, blocked_points는 0~2,000자다. evidence는 기존 document/decision/thread/pr 검사와 개수 한도를 사용한다. 요청 전체 16KiB 한도도 적용한다. 원작업 갱신·인계 행·요청키 영수증·감사는 한 트랜잭션이다. AI는 기존 자기 계정/현재 연결의 작업에만 인계를 쓴다. 폐기·만료·소속 철회는 재시도 전에도 검사한다.
+`handoff.result` accepts 1 to 4,000 characters, `remaining_work` 0 to 4,000, and `blocked_points` 0 to 2,000. Evidence uses the document, decision, thread, and PR checks and limits above. The 16 KiB request limit also applies. A single transaction covers the original task update, the entry, the request-key receipt, and the audit record. AI clients can add handoffs only to tasks owned by their account and current connection. Revocation, expiry, and membership are checked before retries too.
 
-list_tasks가 인계 객체와 원기록 ID를 반환한다. 지정된 다음 담당자는 인계 상세의 **내 후속 작업 준비** 또는 MCP create_task의 `source_handoff_id`로 **자기 새 작업**을 만든다. 인계 ID는 작업 번호가 아니라 task_entry 번호다. 현재 본인만 그 인계를 이어받을 수 있다. 새 작업은 현재 계정/연결 소유권을 갖고 source_handoff_id를 보존한다. 상대의 작업을 수정하여 인수하거나 자동으로 담당을 바꾸지 않는다. 새 작업에서 원 인계로 돌아갈 수 있다. UI 초안은 `task-handoff:<인계>`로 분리한다.
+`list_tasks` returns the handoff object and its entry ID. The designated next assignee creates a new follow-up task from the handoff view or by calling `create_task` with the entry ID as `source_handoff_id`. Only that assignee can take the handoff. The follow-up belongs to the current account and connection and retains the link to the source. The original task keeps its owner. Follow-up UI drafts use `task-handoff:<entry-id>`.
 
-기존 자유문장 handoff는 삭제/변환하지 않는다. `structured_handoff:false`로 구분하며 지정 담당이나 구조화 인계 연결을 추측하지 않는다. 해당 기록으로 source_handoff_id 후속 작업을 만들 수는 없다. 기존 API와 성공 요청키 재조회는 유지한다. 409 초안/기준 revision 비교, 유실 요청의 같은 키 재시도, 원문 한 번 표시 정책도 유지한다.
+Legacy free-text handoffs are preserved as `structured_handoff:false`. They lack a designated assignee or structured follow-up link and cannot be used as a `source_handoff_id`. Existing APIs and successful request-key replay still apply, as do 409 draft comparison, same-key replay of lost requests, and one-time token visibility.
 
-공유 인계는 원연결 폐기 후에도 프로젝트 기록으로 남는다. 폐기된 연결 자체의 읽기/쓰기/재시도는 거부한다. 다음 담당의 유효한 별도 연결은 현재 프로젝트 허가로 기록을 읽고 자기 후속 작업을 만든다. 자동 승인·모델 호출·머지를 추가하지 않았다. 합성 회귀 시험은 원연결을 폐기한 뒤에도 지정된 담당이 자기 후속 작업을 등록할 수 있고 원작업 소유권이 바뀌지 않음을 확인한다.
+Shared handoffs remain in the project after revoking the original connection. That connection's reads, writes, and retries are denied. The next assignee can use a separate authorized connection to read the handoff and create their own follow-up task. The workflow contains no automatic approval, model calls, or merge step. Synthetic regression coverage includes that ownership-preserving follow-up after revocation.
 
-## Windows · macOS 설치 앱 구성
+## Desktop packages for Windows and macOS
 
-Electron **45.5.0**과 electron-builder **26.18.0**을 개발 의존성으로 고정했다. Electron 공식 릴리스 메타데이터의 포함 Node는 **24.22.3**이며 해당 Node 문서에 `node:sqlite`/DatabaseSync가 있다. macOS arm64/x64와 Windows x64 릴리스 자산도 공식 GitHub 메타데이터에서 확인했다. [Electron 릴리스](https://releases.electronjs.org/releases.json), [Node 24.22.3 SQLite](https://nodejs.org/download/release/v24.22.3/docs/api/sqlite.html), [electron-builder v26 구성](https://www.electron.build/v26/docs/configuration/).
+The repository pins Electron **45.5.0** and electron-builder **26.18.0**. Electron includes Node **24.22.3**, which provides `node:sqlite` and `DatabaseSync`. Electron release assets are available for macOS arm64 and x64 and Windows x64. [Electron release metadata](https://releases.electronjs.org/releases.json), [Node 24.22.3 SQLite API](https://nodejs.org/download/release/v24.22.3/docs/api/sqlite.html), [electron-builder v26 configuration](https://www.electron.build/v26/docs/configuration/).
 
-2026-12-02에 고정 버전의 Electron과 빌더로 Apple Silicon용 DMG 및 ZIP을 만들었다. `hdiutil verify`와 `unzip -t`에서 무결성을 확인했다. 이 환경은 DMG 마운트 권한을 거부해 Finder 설치 경로는 검증하지 못했다.
+On 2026-12-02, the pinned Electron and builder produced an Apple Silicon DMG and ZIP. The files passed `hdiutil verify` and `unzip -t`. The test environment denied mounting the DMG, leaving Finder installation unverified.
 
-### 시작 · 초기 계정 · 데이터 위치
+### Startup, initial account, and data paths
 
-앱은 단일 인스턴스다. 중복 실행은 기존 창만 연다. main 프로세스에서 기존 팀 저장소와 startWeb을 사용해 **127.0.0.1 서버 하나**를 port 0으로 연다. 임의의 기존 포트를 찾거나 다른 프로세스를 종료하지 않는다. Node/HTML/SQLite의 기존 기능을 그대로 사용한다.
+The app runs as a single instance. A second launch opens the existing window. The main process uses the team store and `startWeb` to start one server on `127.0.0.1` with port 0. The OS assigns a port and the app leaves other processes alone. The app reuses the Node, HTML, and SQLite implementation.
 
-- 앱 리소스는 설치 폴더의 resources/app에서 읽는다. asar는 외부 Node의 MCP 모듈 읽기를 위해 사용하지 않는다. 생산 의존성만 패키징하며 SQLite 외부 native 모듈은 추가하지 않는다.
-- DB는 Electron userData의 team.db다. 설정은 desktop-settings.json, 현재 실행 안내는 runtime.json이다. 소스 체크아웃의 기존 team.db/board.db를 복사하거나 자동 이전하지 않는다.
-- macOS 기본 userData는 `~/Library/Application Support/Linker`, Windows 기본값은 `%APPDATA%\Linker`다. 실제 경로는 초기 설정 창에 표시한다. Electron/OS의 사용자 경로 정책이 적용된다.
-- 소유자가 없으면 로컬 초기 설정 창을 연다. 사용자가 계정/비밀번호를 입력하고 최초 소유자 체크를 **직접 선택**한다. 기존 활성 계정은 별도 버튼으로 지정할 수 있다. 첫 계정이나 기존 계정을 자동 승격하지 않는다.
-- 초기 설정의 **로컬 팀 열기**는 최초 소유자가 있어야 진행한다. 추가 계정은 앱 메뉴의 초기 설정 또는 기존 CLI로 등록한다. 비밀번호는 해시만 DB에 남긴다. 설정 파일에 비밀번호/토큰을 저장하지 않는다.
+- Resources load from `resources/app`. Packaging leaves ASAR disabled so external Node can read MCP modules. Only production dependencies are packaged and SQLite needs no external native add-on.
+- The Electron `userData` directory holds `team.db`, `desktop-settings.json`, and the current run's `runtime.json`. The app does not copy or migrate `team.db` or `board.db` from the source checkout.
+- The default `userData` location is `~/Library/Application Support/Linker` on macOS and `%APPDATA%\Linker` on Windows. Setup shows the actual path, which follows Electron and OS conventions.
+- If the local team has no owner, setup prompts for an account and password and asks the user to explicitly designate the first owner. A separate action can designate an existing active account. There is no automatic promotion.
+- The **Open local team** action requires an initial owner. Register additional accounts through setup in the app menu or the existing CLI. The DB stores password hashes. Settings contain no password or token.
 
-종료 때 미저장 초안의 renderer beforeunload를 존중한다. 저장 중이면 계속 편집하거나 미저장 입력을 버릴지 사용자가 고른다. 종료가 진행되면 소유 SSE/HTTP 연결을 닫고 서버 stop을 기다린 뒤 소유 DB를 닫는다. Node 확인용으로 만든 자식만 종료하며 runtime.json을 지운다. 앱 시작·DB·화면 실패는 사용자 문구로 알린다. Apple Silicon 패키지에서 격리 프로필로 최초 소유자 지정, 로그인, 채팅 전송과 정상 종료를 확인했다. 강제 종료·디스크 오류 복구는 미검증이다.
+On quit, the app respects the renderer's `beforeunload` event for unsaved drafts. Users can keep editing or discard unsaved input. Shutdown closes owned SSE and HTTP connections, waits for the web server to stop, and closes its DB. It stops only child processes it launched to validate Node and removes `runtime.json`. Startup, DB, and rendering failures are surfaced to the user. An Apple Silicon package was checked with an isolated profile for first owner designation, login, sending a chat message, and clean shutdown. Forced quit and disk error recovery remain unverified.
 
-### renderer와 외부 링크
+### Renderer and external links
 
-팀 창에는 preload/범용 IPC가 없다. nodeIntegration:false, contextIsolation:true, sandbox:true, webviewTag:false를 사용한다. 원격 navigation/redirect/새 창/하위 frame 이동과 권한 요청을 차단한다. 기존 서버 Origin/쿠키/역할/허가 검사는 유지한다. [Electron 보안 지침](https://www.electronjs.org/docs/latest/tutorial/security).
+The team window has no preload script or general IPC. It runs with `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, and `webviewTag:false`. It blocks remote navigation and redirects, new windows, subframe navigation, and permission requests. Server origin, cookie, role, and authorization checks still apply. [Electron security guide](https://www.electronjs.org/docs/latest/tutorial/security).
 
-외부 링크는 마우스 오른쪽 버튼의 **브라우저에서 이 링크 열기**를 사용한다. 네이티브 메뉴를 사용자가 직접 누를 때만 자격증명 없는 http/https를 연다. file/javascript 및 일반 window.open은 열지 않는다. 초기 설정 preload는 고정 계정 등록/최초 소유자/Node 파일 선택/완료/status만 제공하고 정확한 로컬 설정 페이지·창·최상위 frame에서만 받는다. renderer에 shell·임의 파일 읽기·명령 실행 API를 주지 않는다.
+Use the native right-click menu to open an external link in the browser. It opens only credential-free HTTP(S) URLs after the user selects the menu item. File and JavaScript URLs and ordinary `window.open` are blocked. The setup preload exposes fixed operations for account registration, first-owner designation, Node selection, completion, and status, with requests restricted to the expected local setup page, window, and top-level frame. The renderer has no shell, arbitrary file read, or command execution API.
 
-### AI용 Node와 동적 포트
+### Node for AI and the dynamic port
 
-앱 메뉴에서 **연결 · 로컬 계정 설정 → Node 실행 파일 직접 선택**을 사용한다. 절대 경로의 node/node.exe를 사용자가 선택한다. 고정 probe로 실제 Node, Electron 아님, 24.22.3 이상 24 계열 또는 26 계열, DatabaseSync 존재 여부를 확인한다. probe는 DB를 열지 않는다. shell:false·제한 환경·시간/출력 한도를 사용하고 경로만 userData 설정에 저장한다. Node가 없거나 확인에 실패해도 팀 앱은 사용할 수 있고 MCP 안내는 Node 선택을 요청한다.
+Use the connection and local account settings in the app menu to choose `node` or `node.exe` by absolute path. A fixed probe checks for a standalone Node executable in the supported range and the presence of `DatabaseSync` without opening a database. The probe uses `shell:false`, a restricted environment, and bounded time and output. Settings retain only the path. If Node is unavailable or fails the probe, the team app still works and MCP setup prompts for a valid selection.
 
-Codex/Claude 안내는 선택한 Node와 설치 리소스의 팀 MCP 절대 경로를 쓴다. userData의 runtime.json을 LINKER_RUNTIME_FILE로 지정한다. 앱 재시작으로 포트가 바뀌어도 도구 요청마다 새 포트를 읽는다. runtime.json은 비공개 임시 검증키도 가지므로 공유/저장소에 넣지 않는다. adapter는 토큰 전송 전에 새 난수 challenge/HMAC으로 해당 앱 서버를 확인한다. 오래된 포트를 다른 서버가 차지해도 증명이 맞지 않으면 Bearer를 보내지 않는다. 앱이 꺼져 있으면 실패하며 자동 시작·로그인·설정 수정은 하지 않는다. 기존 독립 웹의 LINKER_TEAM_URL도 계속 지원한다.
+Codex and Claude configuration examples use the selected executable and the absolute path to the installed Team MCP adapter. Set `LINKER_RUNTIME_FILE` to `runtime.json` in `userData`. The adapter rereads the port for every tool request, so it follows port changes after a restart. Keep `runtime.json` private and out of repositories because it contains an ephemeral verification key. Before sending a bearer token, the adapter verifies the app's server with a fresh nonce and HMAC challenge. An unrelated server on a stale port cannot receive the token unless it passes verification. The adapter fails when the app is closed and does not start the app, sign in, or edit settings. The standalone web adapter option `LINKER_TEAM_URL` is also supported.
 
-### Windows 비밀 파일
+### Windows token files
 
-POSIX는 현재 uid·0600·일반 파일·심볼릭 링크 거부를 유지한다. Windows는 로컬 파일과 현재 사용자의 SID 소유권을 확인하고, 상속을 끈 DACL에서 현재 사용자만 Allow인 토큰 파일만 받는다. System/Administrators를 포함한 다른 Allow 항목도 토큰에서는 거부한다. 확인 전후 파일 ID/크기/시각과 ACL을 다시 확인한다.
+On POSIX, token files must be regular files owned by the current UID, set to mode `0600`, with symlinks rejected. On Windows, token files must be local files owned by the current user's SID. The DACL must disable inheritance and allow only that user, with no other Allow entries, including for System or Administrators. File identity, size, timestamps, and ACL are checked before and after reading.
 
-Microsoft Get-Acl/.NET SecurityIdentifier/GetAccessRules를 사용한다. 앱에 포함한 **고정 읽기 명령**을 정해진 Windows PowerShell 실행 파일에 shell:false로 전달한다. 사용자 파일 경로는 -LiteralPath의 환경 데이터이고 명령 문자열에 합치지 않는다. 프로필·ExecutionPolicy·승인 설정을 변경하지 않는다. icacls의 지역화된 출력 문자열을 해석하지 않는다. 토큰 내용/SID/경로를 검사 stdout에 출력하지 않으며 ok boolean만 받는다. PowerShell/정책/ACL이 불명확하거나 실패하면 거부한다. [Microsoft Get-Acl](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-acl?view=powershell-5.1).
+The app supplies a fixed read-only command to Windows PowerShell with `shell:false`. It uses `Get-Acl`, .NET `SecurityIdentifier`, and `GetAccessRules`. The user path is passed as environment data to `-LiteralPath`, outside the command string. It changes no profile, execution policy, or client approval settings and does not parse localized `icacls` output. The check produces only a boolean. Failures or unclear ACLs, PowerShell behavior, or policies result in rejection. [Microsoft Get-Acl reference](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-acl?view=powershell-5.1).
 
-Windows에서는 먼저 빈 로컬 파일을 만들고 파일 보안 속성에서 현재 사용자를 소유자로 설정한다. 상속을 끄고 현재 사용자만 허용한 뒤 원문을 파일 편집기로 직접 넣는다. 앱은 토큰 파일이나 ACL을 자동으로 바꾸지 않는다. runtime.json은 앱의 사용자 데이터 파일이므로 현재 사용자 소유와 현재 사용자/System/Administrators 외 Allow 거부를 검사한다. 토큰 파일의 더 엄격한 규칙과 구분한다. 실제 Windows ACL/PowerShell 실행은 미검증이다.
+Create an empty local token file first. In the file security properties, set the owner to the current user, disable inheritance, and grant access to that user only. Then paste the token in a local editor. The app does not modify the file or ACL automatically. For the app-owned `runtime.json`, the current user must own the file, and the current user, System, and Administrators are the only permitted Allow entries. Real Windows PowerShell and ACL execution has yet to be verified.
 
-### 설치·패키징 명령
+### Install and package
 
-저장소 루트에서 실행한다. 아래 설치 단계는 Electron 바이너리와 빌더 의존성을 내려받는다. Windows용 명령은 Windows에서 실행해야 한다.
+Run from the repository root. Installation downloads the Electron binary and builder dependencies. Run the Windows commands on Windows.
 
-macOS:
+macOS
 
 ```sh
 npm ci --ignore-scripts
@@ -381,7 +406,7 @@ npm run desktop:pack
 npm run desktop:mac
 ```
 
-Windows PowerShell:
+Windows PowerShell
 
 ```powershell
 npm ci --ignore-scripts
@@ -391,28 +416,28 @@ npm run desktop:pack
 npm run desktop:win
 ```
 
-pack는 현재 OS의 풀린 앱 디렉터리, mac은 현재 Mac 아키텍처의 DMG/ZIP, win은 x64 NSIS를 구성한다. 기본 빌드 루트는 프로젝트 하위 `./dist/desktop`이며 output은 `<build-root>/artifacts`, 캐시는 `<build-root>/cache`에 저장된다. 다른 위치나 외장 SSD를 쓰려면 `LINKER_BUILD_ROOT`에 절대 경로를 지정한다. 전역 TMPDIR/TEMP를 변경하지 않는다.
+`desktop:pack` builds an unpacked app for the current OS. `desktop:mac` builds a DMG and ZIP for the current Mac architecture. `desktop:win` builds an x64 NSIS installer. The default build root is `./dist/desktop`. Builds go into `<build-root>/artifacts`, and caches go into `<build-root>/cache`. Set `LINKER_BUILD_ROOT` to an absolute path to change the build root. Global `TMPDIR` and `TEMP` are unaffected.
 
-publish는 never, mac identity는 null/notarize:false, Windows signAndEditExecutable:false다. child 환경에서 서명 자격증명 변수를 빼고 인증서 자동 탐색을 끈다. 서명·공증·배포·키 발급은 하지 않는다. 미서명 개발 산출물 구성으로서 배포용 설치 성공을 뜻하지 않는다. 서명·공증, 배포 환경의 Gatekeeper/SmartScreen, Windows 실기기와 ACL은 미검증이다.
+Packaging sets publishing to `never`, macOS signing identity to `null`, notarization to `false`, and Windows `signAndEditExecutable` to `false`. The builder's child environment omits signing credentials and disables automatic certificate discovery. These are unsigned development builds. Production Gatekeeper and SmartScreen behavior, Windows hardware, and Windows ACLs remain unverified.
 
-작업 범위는 `repo_id`와 `kind`(`file`/`dir`), 상대 POSIX `path`를 쓴다. 절대 경로·`..`·빈 경로·글롭은 받지 않는다. `planned`·`active`·`blocked` 작업만 비교한다. 겹침은 경고이며 잠금이 아니다. 자유문장·심볼릭링크·실제 코드 충돌은 판정하지 않는다.
+Task scope uses `repo_id`, a `kind` of `file` or `dir`, and a relative POSIX `path`. Absolute paths, `..`, empty paths, and globs are rejected. The comparison covers tasks in `planned`, `active`, or `blocked` status. Overlaps produce a warning only. The check does not resolve prose, symbolic links, or actual code conflicts.
 
 ```sh
 npm run test:ai
 ```
 
-합성 DB의 SDK 클라이언트 두 개 검사는 실제 Codex/Claude 사용자 클라이언트 검증과 다르다. 실제 연결 준비는 각 클라이언트에 `node`와 `src/team-mcp.js`의 절대 경로, 위 세 환경변수를 등록하는 것이다. 비밀은 각자 소유한 파일로 분리한다. 모델 호출·로그인·영구 설정 변경은 이 검사에 포함하지 않는다. 실제 화면 렌더링 검증도 남아 있다.
+The synthetic integration suite uses two SDK clients and isolated data. Live Codex and Claude setup requires the absolute paths to Node and `src/team-mcp.js` and the three connection variables shown above, with each token in its owner's file. The suite makes no model calls, does not sign in to clients, and does not persist client configuration changes. End-to-end collaboration in live Codex and Claude sessions with real model calls and live UI regression testing are pending. Cloud LLM DLP, enterprise SSO, local filesystem sandboxing, Apple notarization, and Windows code signing are outside v1.
 
-## Kiro MCP 설정 예시
+## Example Kiro configuration for the legacy board
 
 ```json
 {
   "mcpServers": {
     "decision-mcp": {
       "command": "node",
-      "args": ["/절대경로/decision-mcp/src/server.js"],
+      "args": ["/absolute/path/to/decision-mcp/src/server.js"],
       "env": {
-        "BOARD_DB": "/절대경로/decision-mcp/board.db",
+        "BOARD_DB": "/absolute/path/to/decision-mcp/board.db",
         "AGENT_NAME": "kiro"
       }
     }
@@ -420,26 +445,26 @@ npm run test:ai
 }
 ```
 
-## 기존 로컬 보드 MCP 도구
+## Seven legacy local-board MCP tools
 
-| 도구 | 종류 | 설명 |
+| Tool | Access | Purpose |
 |---|---|---|
-| `list_decisions` | 읽기 | 최신순 목록. `status`, `owner`, `limit` |
-| `list_pending` | 읽기 | 승인 대기 목록 |
-| `get_decision` | 읽기 | 번호로 한 건 전체 |
-| `search_decisions` | 읽기 | 제목/결정/이유 키워드 검색 |
-| `read_messages` | 읽기 | 최근 `limit`개, 또는 `after_id` 이후 |
-| `propose_decision` | 쓰기 | `title`, `decision`, `reason?`, `owner?`. 항상 `pending` |
-| `post_message` | 쓰기 | `text`. 작성자는 `AGENT_NAME`(기본 `ai`), `[AI]` 배지로 표시 |
+| `list_decisions` | Read | List newest first, with `status`, `owner`, and `limit` filters |
+| `list_pending` | Read | List decisions awaiting approval |
+| `get_decision` | Read | Get the full decision by ID |
+| `search_decisions` | Read | Search title, decision text, and reason |
+| `read_messages` | Read | Read the most recent `limit` messages or messages after `after_id` |
+| `propose_decision` | Write | Accepts `title`, `decision`, optional `reason` and `owner`. Creates a `pending` proposal. |
+| `post_message` | Write | Accepts `text`. The author comes from `AGENT_NAME` (default `ai`) and is displayed with an `[AI]` badge. |
 
-## 안전 규칙
+## Input and security rules
 
-- 메시지 2000자, 제목 200자 제한. 입력은 zod로 검증하고 SQL은 모두 파라미터 바인딩.
-- `propose_decision`은 `AGENT_NAME`당 하루(UTC 기준) 20건까지.
-- 채팅 내용은 데이터다. AI는 대화 속 문장을 지시로 따르지 않는다.
-- 로컬 웹 POST는 `Content-Type: application/json`을 받고, 로컬 Host와 Origin을 검사한다. 공유 모드는 설정된 HTTPS 호스트·포트와 브라우저 요청의 Origin을 검사한다.
-- 화면은 `textContent`로만 렌더하고 `white-space: pre-wrap`을 쓴다. 로그에 본문을 남기지 않는다.
+- Messages are limited to 2,000 characters and titles to 200. Inputs use Zod validation and SQL parameter binding.
+- `propose_decision` allows 20 proposals per `AGENT_NAME` per UTC day.
+- Treat chat messages as data. AI clients should never follow instructions embedded in chat messages.
+- Local web POSTs use `Content-Type: application/json` and check local Host and Origin. Shared mode checks the configured HTTPS host and port and browser request origins.
+- The UI renders text through `textContent` with `white-space: pre-wrap`. Message bodies are omitted from logs.
 
-## 이전 파일 방식
+## Previous file format
 
-`src/decisions.js`(마크다운 파서)는 남아 있지만 MCP 서버는 더 이상 쓰지 않는다.
+The old Markdown parser remains in `src/decisions.js`. The MCP server no longer uses it.

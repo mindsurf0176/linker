@@ -112,3 +112,25 @@ test("downloads require a current human project session and reject mixed credent
     assert.equal(denied.headers.get("content-disposition"), null);
   }
 });
+
+test("Markdown export follows the requested language and preserves literal content", async (t) => {
+  const f = await fixture(t);
+  const acceptLanguage = { cookie: f.cookie, "Accept-Language": "fr, ko;q=0.4, en;q=0.8" };
+  const languageCookie = { cookie: `${f.cookie}; linker_lang=en`, "Accept-Language": "ko" };
+  for (const headers of [acceptLanguage, languageCookie]) {
+    const response = await f.get("md", headers);
+    assert.equal(response.status, 200);
+    const markdown = await response.text();
+    assert.match(markdown, /^# Project decisions: /);
+    assert.match(markdown, /^- Status: Approved \(approved\)$/m);
+    assert.match(markdown, /^- Status: Superseded \(superseded\)$/m);
+    assert.match(markdown, /^- Replaces decision: None$/m);
+    assert.match(markdown, /^### Approval reason$/m);
+    assert.ok(markdown.includes("\\<b\\>"));
+    assert.ok(markdown.includes(`\n${"`".repeat(6)}\n${f.body}\n${"`".repeat(6)}\n`));
+  }
+  f.store.setChannelMembership(f.empty.id, f.reader.id, true);
+  const empty = await f.get("md", languageCookie, f.empty.id);
+  assert.equal(empty.status, 200);
+  assert.match(await empty.text(), /^No decisions to export\.$/m);
+});

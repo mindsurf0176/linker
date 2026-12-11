@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>링커</title>
+<title data-i18n="app.title">링커</title>
 <style>
   :root {
     --bg:#f5f6f8; --card:#ffffff; --sidebar:#fafbfc; --rail:#f8fafc;
@@ -20,7 +20,13 @@
   h1, h2, h3, h4, h5 { text-wrap:balance; }
   code, pre, .record-heading { font-family:ui-monospace, SFMono-Regular, Consolas, monospace; }
   #who { color:var(--muted); font-size:13px; min-width:0; overflow-wrap:anywhere; }
-  #account { display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; margin-inline-start:auto; }
+  #account { display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; }
+  #account:has(#who:empty) { display:none; }
+  .lang-switch { display:inline-flex; flex:none; align-items:center; gap:2px; margin-inline-start:auto; padding:2px; border:1px solid var(--line); border-radius:999px; background:var(--rail); }
+  .lang-switch button { min-height:36px; padding:0 10px; border:1px solid transparent; border-radius:999px; background:transparent; color:var(--muted); font-size:12px; font-weight:650; }
+  .lang-switch button:hover { background:var(--card); color:var(--accent-hover); }
+  .lang-switch button[aria-pressed="true"] { background:var(--accent-tint); border-color:#bfdbfe; color:var(--accent-hover); }
+  .lang-switch button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
   #page-error:empty { display:none; }
   #logout { flex-shrink:0; }
   #workspace { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1.4fr) minmax(340px,1fr); }
@@ -273,12 +279,18 @@
     .team-workspace a { display:inline-flex; min-height:40px; align-items:center; }
   }
   @media (max-width: 760px) {
+    header { flex:0 0 auto; height:auto; min-height:48px; padding:2px 12px; flex-wrap:wrap; }
+    #workspace { min-width:0; }
     #workspace, #board { grid-template-columns:minmax(0,1fr); }
     #board { overflow:visible; }
     #workspace:not(.team-workspace) #chat { border-right:0; border-bottom:1px solid var(--line); height:75vh; }
     .decision-filters { grid-template-columns:minmax(0,1fr); }
   }
   @media (max-width: 480px) {
+    header { gap:6px; padding-inline:8px; }
+    #account { flex:1 1 84px; gap:6px; justify-content:flex-end; }
+    #who { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #logout, .lang-switch button { padding-inline:8px; }
     #project-panel .task-summary { grid-template-columns:auto minmax(0,1fr) 8px; }
     .task-summary::after { grid-column:3; }
     .task-meta, .task-blocked { grid-column:2 / -1; max-width:none; text-align:start; }
@@ -294,138 +306,142 @@
 </head>
 <body>
 <header>
-  <h1>링커</h1>
-  <div id="account"><span id="who"></span><button id="logout" type="button" hidden>로그아웃</button></div>
+  <h1 data-i18n="app.title">링커</h1>
+  <div id="lang-switch" class="lang-switch" role="group" aria-label="언어 선택" data-i18n-aria="lang.switch">
+    <button id="lang-ko" type="button" data-lang="ko" aria-pressed="true" data-i18n="lang.ko">KO</button>
+    <button id="lang-en" type="button" data-lang="en" aria-pressed="false" data-i18n="lang.en">EN</button>
+  </div>
+  <div id="account"><span id="who"></span><button id="logout" type="button" hidden data-i18n="account.logout">로그아웃</button></div>
 </header>
 <main id="login" hidden>
-  <h2>로그인</h2>
-  <form id="login-form" aria-label="로그인" method="post" action="/api/login">
-    <label for="username">계정 이름</label>
+  <h2 data-i18n="account.login">로그인</h2>
+  <form id="login-form" aria-label="로그인" data-i18n-aria="account.login" method="post" action="/api/login">
+    <label for="username" data-i18n="account.username">계정 이름</label>
     <input id="username" name="username" autocomplete="username" maxlength="40" required>
-    <label for="password">비밀번호</label>
+    <label for="password" data-i18n="account.password">비밀번호</label>
     <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
     <p id="login-error" role="alert"></p>
-    <button class="send" type="submit">로그인</button>
+    <button class="send" type="submit" data-i18n="account.login">로그인</button>
   </form>
 </main>
 <main id="workspace" hidden>
-  <aside id="app-sidebar" aria-label="대시보드 탐색" hidden>
-    <nav id="channel-picker" aria-label="프로젝트 선택" hidden>
-      <label for="channel">프로젝트</label><select id="channel"></select>
-      <button id="channels-refresh" type="button">목록 갱신</button>
-      <button id="open-chat" type="button" hidden>프로젝트 채팅 열기</button>
-      <button id="return-board" type="button" hidden>보드로 돌아가기</button>
+  <aside id="app-sidebar" aria-label="대시보드 탐색" data-i18n-aria="nav.dashboard" hidden>
+    <nav id="channel-picker" aria-label="프로젝트 선택" data-i18n-aria="project.select" hidden>
+      <label for="channel" data-i18n="nav.project">프로젝트</label><select id="channel"></select>
+      <button id="channels-refresh" type="button" data-i18n="nav.refresh">목록 갱신</button>
+      <button id="open-chat" type="button" hidden data-i18n="nav.openChat">프로젝트 채팅 열기</button>
+      <button id="return-board" type="button" hidden data-i18n="nav.back">보드로 돌아가기</button>
     </nav>
-    <nav id="dashboard-nav" aria-label="프로젝트 화면">
+    <nav id="dashboard-nav" aria-label="프로젝트 화면" data-i18n-aria="nav.views">
       <button id="nav-overview" type="button" data-view="overview" aria-current="page">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></svg>
-        <span>개요</span>
+        <span data-i18n="view.overview">개요</span>
       </button>
       <button id="nav-handoffs" type="button" data-view="handoffs">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h11m-3-3 3 3-3 3M14 11H3m3-3-3 3 3 3"/></svg>
-        <span>인계 현황</span>
+        <span data-i18n="view.handoffs">인계 현황</span>
         <span id="nav-badge-handoffs" class="nav-badge" data-zero="true">0</span>
       </button>
       <button id="nav-tasks" type="button" data-view="tasks">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h8v12H4zM6 6l1 1 3-3M6 10h4"/></svg>
-        <span>작업</span>
+        <span data-i18n="view.tasks">작업</span>
         <span id="nav-badge-tasks" class="nav-badge" data-zero="true">0</span>
       </button>
       <button id="nav-decisions" type="button" data-view="decisions">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h12v8H2zM5 8l2 2 4-4"/></svg>
-        <span>결정 · 제안</span>
+        <span data-i18n="view.decisions">결정 · 제안</span>
         <span id="nav-badge-decisions" class="nav-badge" data-zero="true">0</span>
       </button>
       <button id="nav-context" type="button" data-view="context">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h5l3 3v9H4zM9 2v3h3M6 8h4m-4 3h4"/></svg>
-        <span>목표 · 문서</span>
+        <span data-i18n="view.context">목표 · 문서</span>
       </button>
       <button id="nav-settings" type="button" data-view="settings">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v4m6-4v4M3 6h10v1a5 5 0 0 1-10 0zM8 12v2"/></svg>
-        <span>AI 연결 · 설정</span>
+        <span data-i18n="view.settings">AI 연결 · 설정</span>
       </button>
       <button id="nav-chat" type="button" data-view="chat">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h12v8H7l-4 3v-3H2zM5 6h6M5 8h4"/></svg>
-        <span>프로젝트 채팅</span>
+        <span data-i18n="view.chat">프로젝트 채팅</span>
       </button>
       <hr class="dashboard-nav-divider">
       <button id="nav-team" type="button" data-view="team" hidden>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM4 13v-1a4 4 0 0 1 8 0v1M2 12v-1m12 1v-1"/></svg>
-        <span>팀 · 소속 관리</span>
+        <span data-i18n="view.team">팀 · 소속 관리</span>
       </button>
       <button id="nav-legacy" type="button" data-view="legacy">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h12v10H2zM6 3v10m4-10v10"/></svg>
-        <span>기존 전체 보드</span>
+        <span data-i18n="view.legacy">기존 전체 보드</span>
       </button>
     </nav>
   </aside>
-  <aside id="chat" aria-label="채팅">
-    <h2 id="chat-title" tabindex="-1">프로젝트 채팅</h2>
-    <form id="message-search" hidden><label for="message-search-query">채널 내 검색</label><input id="message-search-query" maxlength="200" required><button type="submit">검색</button></form>
+  <aside id="chat" aria-label="채팅" data-i18n-aria="chat.label">
+    <h2 id="chat-title" tabindex="-1" data-i18n="view.chat">프로젝트 채팅</h2>
+    <form id="message-search" aria-label="채널 내 검색" data-i18n-aria="chat.search" hidden><label for="message-search-query" data-i18n="chat.search">채널 내 검색</label><input id="message-search-query" placeholder="메시지 검색" data-i18n-placeholder="chat.searchPlaceholder" maxlength="200" required><button type="submit" data-i18n="common.search">검색</button></form>
     <p id="search-status" role="status"></p>
-    <div id="search-results" aria-label="메시지 검색 결과"></div>
-    <button id="search-more" type="button" hidden>검색 결과 더 읽기</button>
-    <button id="thread-back" type="button" hidden>채널로 돌아가기</button>
+    <div id="search-results" aria-label="메시지 검색 결과" data-i18n-aria="chat.searchResults"></div>
+    <button id="search-more" type="button" hidden data-i18n="chat.moreResults">검색 결과 더 읽기</button>
+    <button id="thread-back" type="button" hidden data-i18n="chat.back">채널로 돌아가기</button>
     <p id="thread-parent"></p>
     <div id="thread-actions" class="actions"></div>
-    <p id="history-notice" hidden>과거 메시지 위치입니다. 새 메시지는 아래에 붙습니다. <button id="latest-messages" type="button">최신 대화로</button></p>
-    <button id="older-messages" type="button" hidden>이전 메시지 100개 읽기</button>
-    <div id="log" role="log" aria-label="메시지 기록"></div>
-    <div id="chat-draft" aria-label="내 채팅 초안"></div>
+    <p id="history-notice" hidden><span data-i18n="chat.history">과거 메시지 위치입니다. 새 메시지는 아래에 붙습니다.</span> <button id="latest-messages" type="button" data-i18n="chat.latest">최신 대화로</button></p>
+    <button id="older-messages" type="button" hidden data-i18n="chat.older">이전 메시지 100개 읽기</button>
+    <div id="log" role="log" aria-label="메시지 기록" data-i18n-aria="chat.log"></div>
+    <div id="chat-draft" aria-label="내 채팅 초안" data-i18n-aria="chat.draft"></div>
     <p id="chat-status" role="status"></p>
-    <form id="form"><textarea id="input" name="text" aria-label="메시지" maxlength="2000" placeholder="메시지 입력 (Enter 전송, Shift+Enter 줄바꿈)" required></textarea><button class="send" type="submit">보내기</button></form>
+    <form id="form" aria-label="메시지 작성" data-i18n-aria="chat.composer"><textarea id="input" name="text" aria-label="메시지" data-i18n-aria="source.message" maxlength="2000" placeholder="메시지 입력 (Enter 전송, Shift+Enter 줄바꿈)" data-i18n-placeholder="chat.placeholder" required></textarea><button class="send" type="submit" data-i18n="chat.send">보내기</button></form>
   </aside>
   <div id="shared-column">
     <p id="project-status" role="status"></p>
     <section id="project-panel" class="foundation-panel" data-active-view="overview" aria-labelledby="project-title" hidden>
       <div class="project-heading">
-        <div><span class="board-label">팀 공유 보드</span><h2 id="project-title"></h2><span id="dashboard-view-title">개요</span></div>
-        <button id="project-refresh" type="button">보드 새로 읽기</button>
+        <div><span class="board-label" data-i18n="board.shared">팀 공유 보드</span><h2 id="project-title"></h2><span id="dashboard-view-title" data-i18n="view.overview">개요</span></div>
+        <button id="project-refresh" type="button" data-i18n="board.refresh">보드 새로 읽기</button>
       </div>
       <p id="project-error" role="status"></p>
-      <div id="dashboard-kpis" role="group" aria-label="프로젝트 주요 수치">
-        <button id="kpi-btn-active" type="button"><span>진행 작업</span><span id="kpi-active" class="kpi-value">0</span><span class="kpi-hint" aria-hidden="true">→</span></button>
-        <button id="kpi-btn-blocked" type="button"><span>막힌 작업</span><span id="kpi-blocked" class="kpi-value">0</span><span class="kpi-hint" aria-hidden="true">→</span></button>
-        <button id="kpi-btn-handoffs" type="button"><span>후속 대기 인계</span><span id="kpi-handoffs" class="kpi-value">0</span><span class="kpi-hint" aria-hidden="true">→</span></button>
-        <button id="kpi-btn-proposals" type="button"><span>승인 대기 제안</span><span id="kpi-proposals" class="kpi-value">0</span><span class="kpi-hint" aria-hidden="true">→</span></button>
+      <div id="dashboard-kpis" role="group" aria-label="프로젝트 주요 수치" data-i18n-aria="board.kpis">
+        <button id="kpi-btn-active" type="button"><span data-i18n="board.active">진행 작업</span><span id="kpi-active" class="kpi-value">0</span><span class="kpi-hint" aria-hidden="true">→</span></button>
+        <button id="kpi-btn-blocked" type="button"><span data-i18n="board.blocked">막힌 작업</span><span id="kpi-blocked" class="kpi-value">0</span><span class="kpi-hint" aria-hidden="true">→</span></button>
+        <button id="kpi-btn-handoffs" type="button"><span data-i18n="board.waiting">후속 대기 인계</span><span id="kpi-handoffs" class="kpi-value">0</span><span class="kpi-hint" aria-hidden="true">→</span></button>
+        <button id="kpi-btn-proposals" type="button"><span data-i18n="proposal.pendingList">승인 대기 제안</span><span id="kpi-proposals" class="kpi-value">0</span><span class="kpi-hint" aria-hidden="true">→</span></button>
       </div>
-      <section id="project-compose" aria-label="메시지에서 준비한 내 초안"></section>
+      <section id="project-compose" aria-label="메시지에서 준비한 내 초안" data-i18n-aria="chat.compose"></section>
       <div class="team-dashboard">
         <section class="team-status" aria-labelledby="team-status-title">
-          <div class="dashboard-heading"><h3 id="team-status-title">팀원별 현황</h3></div>
+          <div class="dashboard-heading"><h3 id="team-status-title" data-i18n="team.status">팀원별 현황</h3></div>
           <div id="project-team-status"></div>
         </section>
         <section class="my-next" aria-labelledby="incoming-title">
-          <div class="dashboard-heading"><h3 id="incoming-title">내가 볼 다음 일</h3><span id="project-next-count" class="dashboard-count"></span></div>
+          <div class="dashboard-heading"><h3 id="incoming-title" data-i18n="team.next">내가 볼 다음 일</h3><span id="project-next-count" class="dashboard-count"></span></div>
           <div id="project-incoming"></div>
         </section>
       </div>
       <div class="overview-secondary">
         <details id="work-handoffs" class="board-section" open>
-          <summary id="work-handoffs-summary"><span>팀 인계 현황<span id="project-handoff-count"></span></span><span class="handoffs-jump">전체 보기 →</span></summary>
+          <summary id="work-handoffs-summary"><span><span data-i18n="team.handoffs">팀 인계 현황</span><span id="project-handoff-count"></span></span><span class="handoffs-jump" data-i18n="board.viewAll">전체 보기 →</span></summary>
           <div id="project-handoffs"></div>
         </details>
         <div class="project-overview">
-          <section class="project-goal" id="work-goal" aria-labelledby="goal-title"><h3 id="goal-title">현재 목표</h3><div id="project-goal"></div></section>
-          <section aria-labelledby="current-decisions-title"><h3 id="current-decisions-title">유효한 결정</h3><div id="project-current-decisions"></div></section>
+          <section class="project-goal" id="work-goal" aria-labelledby="goal-title"><h3 id="goal-title" data-i18n="goal.current">현재 목표</h3><div id="project-goal"></div></section>
+          <section aria-labelledby="current-decisions-title"><h3 id="current-decisions-title" data-i18n="decision.current">유효한 결정</h3><div id="project-current-decisions"></div></section>
         </div>
       </div>
-      <details id="work-tasks" class="board-section"><summary>작업 등록 · 전체 작업</summary><section id="project-tasks" aria-label="프로젝트 작업"></section></details>
-      <details id="work-decisions" class="board-section"><summary>결정 제안 · 승인 · 이력</summary><section id="project-decisions" aria-label="프로젝트 결정"></section></details>
-      <details id="work-context" class="board-section"><summary>목표 편집 · 공유 문서</summary><section id="project-context" aria-label="목표와 문서 편집"></section></details>
-      <details id="work-settings" class="board-section"><summary>프로젝트 설정</summary>
-        <details id="work-connections"><summary>내 AI 연결</summary><section id="project-connections" aria-label="내 AI 연결"></section></details>
-        <details><summary>프로젝트 감사 기록</summary><pre id="project-audit" class="shared-text"></pre></details>
+      <details id="work-tasks" class="board-section"><summary data-i18n="section.tasks">작업 등록 · 전체 작업</summary><section id="project-tasks" aria-label="프로젝트 작업" data-i18n-aria="section.projectTasks"></section></details>
+      <details id="work-decisions" class="board-section"><summary data-i18n="section.decisions">결정 제안 · 승인 · 이력</summary><section id="project-decisions" aria-label="프로젝트 결정" data-i18n-aria="section.projectDecisions"></section></details>
+      <details id="work-context" class="board-section"><summary data-i18n="section.context">목표 편집 · 공유 문서</summary><section id="project-context" aria-label="목표와 문서 편집" data-i18n-aria="section.editContext"></section></details>
+      <details id="work-settings" class="board-section"><summary data-i18n="section.settings">프로젝트 설정</summary>
+        <details id="work-connections"><summary data-i18n="section.connections">내 AI 연결</summary><section id="project-connections" aria-label="내 AI 연결" data-i18n-aria="section.connections"></section></details>
+        <details><summary data-i18n="section.audit">프로젝트 감사 기록</summary><pre id="project-audit" class="shared-text"></pre></details>
       </details>
     </section>
     <details id="team-panel" class="foundation-panel" hidden>
-      <summary>팀 · 채널 · 소속 관리</summary>
-      <p>소유자만 관리합니다. 기존 계정은 자동으로 소유자가 되지 않습니다.</p>
-      <button id="team-refresh" type="button">관리 정보 새로 읽기</button>
+      <summary data-i18n="section.team">팀 · 채널 · 소속 관리</summary>
+      <p data-i18n="admin.ownerNote">소유자만 관리합니다. 기존 계정은 자동으로 소유자가 되지 않습니다.</p>
+      <button id="team-refresh" type="button" data-i18n="admin.refresh">관리 정보 새로 읽기</button>
       <p id="team-error" role="status"></p>
-      <section id="team-management" aria-label="소유자 관리"></section>
+      <section id="team-management" aria-label="소유자 관리" data-i18n-aria="admin.panel"></section>
     </details>
-    <details id="legacy-board"><summary>기존 팀 전체 결정 보드</summary><section id="board" aria-label="팀 전체 결정 보드"></section></details>
+    <details id="legacy-board"><summary data-i18n="section.legacy">기존 팀 전체 결정 보드</summary><section id="board" aria-label="팀 전체 결정 보드" data-i18n-aria="section.teamBoard"></section></details>
   </div>
 </main>
 <p id="page-error" role="status"></p>
