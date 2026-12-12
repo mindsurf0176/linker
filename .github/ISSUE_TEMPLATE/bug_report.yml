@@ -1,0 +1,55 @@
+name: Bug Report
+description: Report a bug in Linker web board, Team MCP server, or desktop app
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for filing a bug report. Please exclude private tokens, database files, and personal workspace paths.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands, API calls, MCP tool invocations, or UI steps to trigger the issue.
+      placeholder: |
+        1. Run `npm run demo:en`
+        2. Open ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Component
+      options:
+        - Team Board Web UI
+        - Team MCP Server (stdio / HTTP)
+        - Desktop App (Electron)
+        - Internationalization (EN / KO)
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Node.js version, and browser or MCP client (e.g., macOS 15, Node 24.x, Codex / Claude).
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety check
+      options:
+        - label: I removed all tokens (`lnkr_...`), passwords, cookies, and local filesystem paths from logs or screenshots.
+          required: true

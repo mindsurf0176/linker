@@ -1,7 +1,7 @@
 {
   "name": "decision-mcp",
   "version": "0.1.0",
-  "description": "링커 로컬 팀 채팅·프로젝트 공유·AI 연결",
+  "description": "Shared collaboration board, structured handoffs, and Team MCP server for small dev teams using Codex & Claude.",
   "main": "desktop/main.cjs",
   "scripts": {
     "test": "node --test test/*.test.js",
@@ -18,9 +18,25 @@
     "desktop:mac": "node desktop/package.cjs --mac",
     "desktop:win": "node desktop/package.cjs --win"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "codex",
+    "claude",
+    "collaboration",
+    "electron",
+    "sqlite"
+  ],
+  "author": "Minseo Lee",
   "license": "ISC",
+  "homepage": "https://github.com/mindsurf0176/linker#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mindsurf0176/linker.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mindsurf0176/linker/issues"
+  },
   "type": "module",
   "engines": { "node": "^24.22.3 || ^26.0.0" },
   "devDependencies": {

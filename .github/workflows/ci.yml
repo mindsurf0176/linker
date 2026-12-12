@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["24", "26"]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies (skip Electron binary)
+        run: npm ci --ignore-scripts
+
+      - name: Check JavaScript syntax
+        run: |
+          for file in src/*.js public/*.js desktop/*.cjs desktop/*.js test/*.js; do
+            node --check "$file"
+          done
+
+      - name: Verify no unsafe DOM HTML APIs
+        run: "! grep -rnE 'innerHTML|outerHTML|insertAdjacentHTML|document\\.write' public/ desktop/"
+
+      - name: Run test suite
+        run: npm test

@@ -1,0 +1,37 @@
+name: Feature Request
+description: Propose an improvement or new capability for Linker
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or pain point in small-team AI collaboration does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should the web board, Team MCP tools, or desktop wrapper behave?
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Target area
+      options:
+        - Team Board Web UI
+        - Team MCP Server
+        - Desktop App (Electron)
+        - Localization / Docs
+        - Multiple / Undecided
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or tradeoffs considered
+      description: Optional notes on existing workarounds or constraints.
