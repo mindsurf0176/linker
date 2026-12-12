@@ -415,7 +415,7 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
       const id = parseId(statusRoute[1]);
       const body = await readJsonBody(req);
       const { status, name } = parseOrThrow(team ? teamStatusSchema : statusChangeSchema, body);
-      const updated = team ? store.resolveTeamDecision(id, status, member().id) : store.resolveDecision(id, status);
+      const updated = team ? store.resolveTeamDecision(id, status, member().id, langFromRequest(req)) : store.resolveDecision(id, status);
       if (updated === undefined) throw new HttpError(403, "채널에 접근할 수 없습니다.");
       if (!updated) throw new HttpError(409, "대기 중인 결정이 아니거나 없는 번호다.");
       if (!team) {

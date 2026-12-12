@@ -143,12 +143,36 @@ const englishMessages = new Map([
   ["프로젝트 번호와 비밀/런타임 절대 경로를 확인하세요.", "Check the project ID and the absolute paths to the secret and runtime files."],
   ["팀 연결에 실패했습니다. 앱 실행 상태·주소·비밀 파일 소유자와 권한을 확인하세요. Windows는 제한 ACL, POSIX는 0600이 필요합니다.", "Team connection failed. Check that the app is running, verify its address, and check the secret file's owner and permissions. Windows requires a restrictive ACL and POSIX requires 0600 permissions."],
   ["팀 연결 설정을 확인하세요.", "Check the team connection settings."],
+  ["사용법: owner-init <기존 계정 이름>", "Usage: owner-init <existing-account-name>"],
+  ["사용법: channel-create <이름> --owner <소유자> | channel-add|channel-remove <채널 번호> <계정 이름> --owner <소유자>", "Usage: channel-create <name> --owner <owner> | channel-add|channel-remove <channel-id> <account-name> --owner <owner>"],
+  ["채널 번호는 양의 정수입니다.", "Channel ID must be a positive integer."],
+  ["없는 소유자 계정입니다.", "Owner account not found."],
+  ["없는 채널 또는 계정입니다.", "Channel or account not found."],
+  ["채널 소속을 바꿨습니다.", "Updated channel membership."],
+  ["사용법: node src/team-account.js <계정 이름> (비밀번호는 표준 입력으로 받습니다.)", "Usage: node src/team-account.js <account-name> (reads password from stdin.)"],
+  ["비밀번호는 12~256자로 입력해 주세요.", "Password must be 12 to 256 characters."],
+  ["비밀번호는 한 줄로 12~256자를 입력해 주세요.", "Password must be a single line of 12 to 256 characters."],
+  ["이미 등록된 계정입니다.", "Account already exists."],
+  ["채널 계정을 등록했습니다.", "Registered channel account."],
+  ["사용법: npm run team:backup -- create <팀 DB> <새 백업 파일>\n        npm run team:backup -- verify <백업 파일>\n        npm run team:backup -- restore <백업 파일> <새 팀 DB>", "Usage: npm run team:backup -- create <team-db> <new-backup-file>\n        npm run team:backup -- verify <backup-file>\n        npm run team:backup -- restore <backup-file> <new-team-db>"],
+  ["입력은 일반 SQLite 파일이어야 합니다.", "Input must be a regular SQLite file."],
+  ["링커 팀 DB가 아닙니다. 팀 서버의 DB 또는 그 백업을 선택해 주세요.", "Not a Linker team database. Select a team server DB or one of its backups."],
+  ["DB 무결성 검사에 실패했습니다. 다른 백업을 확인해 주세요.", "Database integrity check failed. Check another backup."],
+  ["대상 파일 또는 SQLite 보조 파일이 이미 있습니다. 새 경로를 선택해 주세요.", "The destination file or an SQLite sidecar file already exists. Choose a new path."],
+  ["백업을 단일 SQLite 파일로 저장하지 못했습니다.", "Failed to save the backup as a single SQLite file."],
+  ["백업 생성과 복원은 macOS 또는 Linux에서 실행해 주세요.", "Run backup creation and restore on macOS or Linux."],
+  ["대상 파일이 이미 있습니다. 새 경로를 선택해 주세요.", "The destination file already exists. Choose a new path."],
+  ["팀 DB 백업을 만들고 무결성을 확인했습니다.", "Created and verified the team database backup."],
+  ["팀 DB 백업의 무결성을 확인했습니다.", "Verified the team database backup."],
+  ["입력 파일과 대상 폴더가 있는지 확인해 주세요.", "Check that the input file and destination directory exist."],
+  ["SQLite 파일을 처리하지 못했습니다. 파일 형식과 상태를 확인해 주세요.", "Could not process the SQLite file. Check its format and state."],
 ]);
 
 function translateIssue(message) {
   return englishMessages.get(message) ?? message
     .replace(/^잘못된 상태: /, "Invalid status: ")
-    .replace(/^하루 제안 한도\((\d+)건\)를 넘었다\.$/, "Daily proposal limit of $1 exceeded.");
+    .replace(/^하루 제안 한도\((\d+)건\)를 넘었다\.$/, "Daily proposal limit of $1 exceeded.")
+    .replace(/^새 팀 DB를 복원했습니다\. 기존 AI 연결 (\d+)개를 폐기했습니다\.$/, "Restored the new team database and revoked $1 existing AI connections.");
 }
 
 export function translateServerMessage(message, lang) {

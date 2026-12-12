@@ -180,3 +180,98 @@ test("saved language overrides detection and the native menu notifies open setup
   assert.deepEqual(writes.at(-1), { nodePath: "/preserve/node", lang: "en" });
   assert.equal((await handlers.get("linker:setup-status")(event)).lang, "en");
 });
+
+test("setup renderer translates every setup.html key and switches state messages dynamically", async () => {
+  const html = readFileSync(new URL("../desktop/setup.html", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../desktop/setup.js", import.meta.url), "utf8");
+  const nodes = new Map();
+  const makeNode = (id, attrs = {}) => ({
+    id, attrs: { ...attrs }, dataset: {}, listeners: {}, children: [], textContent: "", value: "", placeholder: "", disabled: false, hidden: false,
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    replaceChildren(...items) { this.children = items; },
+    focus() { document.activeElement = this; },
+    querySelector(sel) {
+      if (id === "owner" && sel === "button") return ownerSubmit;
+      return null;
+    },
+  });
+  const ownerSubmit = makeNode("owner-submit");
+  const i18nElements = [...html.matchAll(/data-i18n="([^"]+)"/g)].map((m, index) => {
+    const snippet = html.slice(Math.max(0, m.index - 80), m.index + 40);
+    const idMatch = snippet.match(/\bid="([^"]+)"/);
+    const n = idMatch && nodes.has(idMatch[1]) ? nodes.get(idMatch[1]) : makeNode(idMatch?.[1] ?? `anon-${index}`);
+    n.dataset.i18n = m[1];
+    if (idMatch) nodes.set(idMatch[1], n);
+    return n;
+  });
+  const get = (id) => { if (!nodes.has(id)) nodes.set(id, makeNode(id)); return nodes.get(id); };
+  get("lang-switch").dataset.i18nLabel = html.match(/id="lang-switch"[^>]*data-i18n-label="([^"]+)"/)[1];
+  get("shared-origin").dataset.i18nPlaceholder = html.match(/id="shared-origin"[^>]*data-i18n-placeholder="([^"]+)"/)[1];
+  const document = {
+    documentElement: { lang: "ko" }, body: {}, activeElement: null,
+    getElementById: get,
+    createElement: (tag) => makeNode(tag),
+    querySelectorAll: (sel) => sel === "[data-i18n]" ? i18nElements : [ownerSubmit, get("lang-ko"), get("lang-en"), get("finish")],
+  };
+  document.activeElement = document.body;
+
+  let currentLang = "en";
+  let onLangChanged = () => {};
+  let currentStatus = () => ({
+    lang: currentLang, sharedOrigin: "", activeSharedOrigin: null, savedOriginInvalid: false,
+    sharedUnavailable: false, localAvailable: true, needs_owner: false, accounts: [{ username: "alice", is_member: true }],
+    nodePath: null, userData: "/app/data",
+  });
+  const linkerSetup = {
+    status: async () => currentStatus(),
+    setLang: async (lang) => { currentLang = lang; return currentStatus(); },
+    saveConnection: async () => ({ ...currentStatus(), connectionSaved: true }),
+    register: async () => currentStatus(),
+    initializeOwner: async () => currentStatus(),
+    chooseNode: async () => currentStatus(),
+    finish: async () => ({ ok: true }),
+    onLangChanged: (cb) => { onLangChanged = cb; },
+  };
+  runInNewContext(source, { document, window: { linkerSetup }, FormData: class { constructor() {} } });
+  const flush = () => new Promise((r) => setTimeout(r, 10));
+  await flush();
+
+  assert.equal(document.documentElement.lang, "en");
+  assert.equal(get("lang-en").attrs["aria-pressed"], "true");
+  assert.equal(get("shared-origin").placeholder, "https://team.example.com");
+  assert.equal(get("connection-state").textContent, "Current connection: local team");
+  assert.match(get("node-path").textContent, /No Node executable selected/);
+  for (const el of i18nElements) {
+    assert.ok(el.textContent.length > 0, el.dataset.i18n);
+    if (el.dataset.i18n !== "korean") assert.doesNotMatch(el.textContent, /[\uAC00-\uD7A3]/, el.dataset.i18n);
+  }
+
+  get("shared-form").listeners.submit({ preventDefault() {} });
+  await flush();
+  assert.match(get("status").textContent, /Quit Linker completely/);
+  await get("lang-ko").listeners.click();
+  await flush();
+  assert.equal(document.documentElement.lang, "ko");
+  assert.match(get("status").textContent, /연결 설정을 저장했습니다/);
+  assert.equal(get("connection-state").textContent, "현재 연결: 로컬 팀");
+
+  currentStatus = () => ({
+    lang: "en", sharedOrigin: "https://team.example.test", activeSharedOrigin: "https://team.example.test",
+    savedOriginInvalid: false, sharedUnavailable: true, localAvailable: false, needs_owner: false, accounts: [],
+    nodePath: "/usr/local/bin/node", userData: "/app/data",
+  });
+  get("use-local").listeners.click();
+  await flush();
+  assert.match(get("connection-state").textContent, /Couldn’t connect to the team server at https:\/\/team\.example\.test/);
+  assert.equal(get("node-path").textContent, "/usr/local/bin/node");
+
+  currentStatus = () => ({
+    lang: "en", sharedOrigin: "", activeSharedOrigin: null,
+    savedOriginInvalid: true, sharedUnavailable: false, localAvailable: false, needs_owner: false, accounts: [],
+    nodePath: null, userData: "/app/data",
+  });
+  get("use-local").listeners.click();
+  await flush();
+  assert.match(get("connection-state").textContent, /couldn’t read the saved server address/);
+});

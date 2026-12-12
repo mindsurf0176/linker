@@ -348,6 +348,7 @@ export const STORAGE_KEY = "linker-lang";
 export const COOKIE_NAME = "linker_lang";
 
 export function normalizeLang(value, fallback = "ko") {
+  if (typeof value !== "string") return fallback;
   if (/^en\b/i.test(value)) return "en";
   if (/^ko\b/i.test(value)) return "ko";
   return fallback;
@@ -358,6 +359,14 @@ function browserStorage() {
   try { return globalThis.localStorage; } catch { return undefined; }
 }
 
+function syncLangCookie(lang, doc = globalThis.document) {
+  if (!doc || !("cookie" in doc)) return;
+  const secure = globalThis.location?.protocol === "https:" ? "; Secure" : "";
+  try { doc.cookie = `${COOKIE_NAME}=${lang}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`; } catch {
+    // Some documents disallow cookies.
+  }
+}
+
 export function detectBrowserLang(nav = globalThis.navigator, storage = browserStorage()) {
   try {
     const saved = storage?.getItem(STORAGE_KEY);
@@ -366,8 +375,12 @@ export function detectBrowserLang(nav = globalThis.navigator, storage = browserS
     // Storage may be disabled for this origin.
   }
   if (!nav) return "ko";
-  const preferred = (Array.isArray(nav.languages) && nav.languages[0]) || nav.language || "";
-  return /^ko\b/i.test(preferred) ? "ko" : "en";
+  const candidates = Array.isArray(nav.languages) && nav.languages.length ? nav.languages : [nav.language];
+  for (const tag of candidates) {
+    const matched = normalizeLang(tag, null);
+    if (matched) return matched;
+  }
+  return "en";
 }
 
 export function createI18n(initialLang = detectBrowserLang()) {
@@ -385,12 +398,7 @@ export function createI18n(initialLang = detectBrowserLang()) {
       try { browserStorage()?.setItem(STORAGE_KEY, next); } catch {
         // The switch still works for the current page.
       }
-      if (doc && "cookie" in doc) {
-        const secure = globalThis.location?.protocol === "https:" ? "; Secure" : "";
-        try { doc.cookie = COOKIE_NAME + "=" + next + "; Path=/; SameSite=Lax" + secure; } catch {
-          // Some documents disallow cookies.
-        }
-      }
+      syncLangCookie(next, doc);
     }
     if (doc?.documentElement) doc.documentElement.lang = next;
     if (changed) for (const listener of listeners) listener(next);
@@ -409,6 +417,7 @@ export function createI18n(initialLang = detectBrowserLang()) {
 
   function applyStaticTranslations(root = globalThis.document) {
     if (!root) return;
+    syncLangCookie(currentLang, root);
     const actions = {
       "data-i18n": (node, copy) => { node.textContent = copy; },
       "data-i18n-aria": (node, copy) => node.setAttribute("aria-label", copy),

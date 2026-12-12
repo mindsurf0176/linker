@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { openStore } from "../src/store.js";
 import { hashPassword } from "../src/team-auth.js";
 import { teamBackup } from "../src/team-backup.js";
@@ -101,4 +103,45 @@ test("일반 SQLite, 손상된 파일, 참조가 깨진 팀 DB는 배포하지 �
   await assert.rejects(teamBackup("create", dbPath, dest), /무결성 검사에 실패/);
   assert.equal(existsSync(dest), false);
   assert.equal(readdirSync(dir).some(name => name.startsWith(".linker-backup-")), false);
+});
+
+test("LINKER_LANG=en 환경에서 백업 CLI는 영문 도움말, 성공 메시지, 오류를 출력한다", posix, (t) => {
+  const { dbPath, cleanup } = tempDbPath();
+  t.after(cleanup);
+  const dir = dirname(dbPath);
+  const store = openStore(dbPath, undefined, { mode: "team" });
+  store.createAccount({ username: "alice", passwordHash: "synthetic-hash" });
+  store.initializeOwner("alice");
+  store.close();
+
+  const cliPath = fileURLToPath(new URL("../src/team-backup.js", import.meta.url));
+  const runEn = (args) => spawnSync(process.execPath, [cliPath, ...args], {
+    env: { ...process.env, LINKER_LANG: "en" }, encoding: "utf8", timeout: 5000,
+  });
+
+  const help = runEn(["--help"]);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /Usage: npm run team:backup -- create/);
+
+  const snap = join(dir, "en-snap.db");
+  const restored = join(dir, "en-restored.db");
+  const created = runEn(["create", dbPath, snap]);
+  assert.equal(created.status, 0);
+  assert.match(created.stdout, /Created and verified the team database backup\./);
+
+  const verified = runEn(["verify", snap]);
+  assert.equal(verified.status, 0);
+  assert.match(verified.stdout, /Verified the team database backup\./);
+
+  const restoredOut = runEn(["restore", snap, restored]);
+  assert.equal(restoredOut.status, 0);
+  assert.match(restoredOut.stdout, /Restored the new team database and revoked 0 existing AI connections\./);
+
+  const other = join(dir, "other.db");
+  const sqlite = new DatabaseSync(other);
+  sqlite.exec("CREATE TABLE example (id INTEGER)");
+  sqlite.close();
+  const bad = runEn(["verify", other]);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /Not a Linker team database\./);
 });

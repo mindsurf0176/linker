@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { createI18n, detectBrowserLang } from "../public/i18n.js";
+import { createI18n, detectBrowserLang, normalizeLang } from "../public/i18n.js";
 
 // Exercise the real form handlers without a browser install or live credentials.
 class Node {
@@ -577,16 +577,25 @@ test("A language switch translates protected connection controls without replaci
   assert.doesNotMatch(panel.textContent, /[\uAC00-\uD7A3]/);
 });
 
-test("Browser language uses saved preference, then the primary browser language", () => {
+test("Browser language uses saved preference, then supported languages in order", () => {
   const emptyStorage = { getItem: () => null };
+  assert.equal(normalizeLang(null), "ko");
+  assert.equal(normalizeLang(123, "en"), "en");
   assert.equal(detectBrowserLang({ language: "en-US" }, emptyStorage), "en");
   assert.equal(detectBrowserLang({ language: "ko-KR" }, emptyStorage), "ko");
-  assert.equal(detectBrowserLang({ languages: ["fr-FR", "ko-KR"], language: "ko-KR" }, emptyStorage), "en");
+  assert.equal(detectBrowserLang({ languages: ["ja-JP", "ko-KR", "en-US"], language: "en-US" }, emptyStorage), "ko");
+  assert.equal(detectBrowserLang({ languages: ["fr-FR", "en-GB", "ko-KR"], language: "ko-KR" }, emptyStorage), "en");
+  assert.equal(detectBrowserLang({ languages: ["fr-FR"], language: "fr-FR" }, emptyStorage), "en");
   assert.equal(detectBrowserLang({ language: "en-US" }, { getItem: (key) => key === "linker-lang" ? "ko" : null }), "ko");
   assert.equal(detectBrowserLang({ language: "ko-KR" }, { getItem: () => "en" }), "en");
   assert.equal(detectBrowserLang({ language: "ko-KR" }, { getItem() { throw new Error("Disabled"); } }), "ko");
   assert.equal(detectBrowserLang(null, emptyStorage), "ko");
+  const mockDoc = { documentElement: { lang: "ko" }, title: "", cookie: "", querySelectorAll: () => [], getElementById: () => null };
   const en = createI18n("en-GB");
+  en.applyStaticTranslations(mockDoc);
+  assert.equal(mockDoc.documentElement.lang, "en");
+  assert.equal(mockDoc.title, "Linker");
+  assert.equal(mockDoc.cookie, "linker_lang=en; Path=/; Max-Age=31536000; SameSite=Lax");
   assert.equal(en.t("common.itemCount", { count: 1 }), "1 item");
   assert.equal(en.t("common.itemCount", { count: 2 }), "2 items");
 });

@@ -455,3 +455,39 @@ test("결정 담당자는 프로젝트 소속 사람만 지정하고 승인·교
   store.setChannelMembership(1, bob.id, false);
   denied(() => approve(stale), 409);
 });
+
+test("LINKER_LANG=en stdio MCP 프로세스는 영문 도구 9개와 영문 오류 메시지를 반환한다", { timeout: 15000 }, async (t) => {
+  const f = await fixture(t);
+  const base = await f.web();
+  const path = `${f.dbPath}.en-stdio.secret`;
+  writeFileSync(path, f.a.token, { mode: 0o600 });
+  const client = new Client({ name: "en-stdio-test", version: "1" });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: [fileURLToPath(new URL("../src/team-mcp.js", import.meta.url))],
+    env: { ...process.env, LINKER_TEAM_URL: base, LINKER_PROJECT_ID: "1", LINKER_TOKEN_FILE: path, LINKER_LANG: "en" },
+    stderr: "pipe",
+  }));
+  t.after(async () => { await client.close(); });
+
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 9);
+  for (const tool of tools) {
+    assert.match(tool.description, /Use only information authorized for this connection\./);
+    assert.doesNotMatch(tool.description, /[\uAC00-\uD7A3]/);
+  }
+  const ok = await client.callTool({ name: "get_project_context", arguments: {} });
+  assert.notEqual(ok.isError, true);
+  assert.equal(JSON.parse(ok.content[0].text).documents.length, 1);
+
+  const deniedDoc = await client.callTool({ name: "get_context_document", arguments: { id: f.hidden.id } });
+  assert.equal(deniedDoc.isError, true);
+  assert.equal(JSON.parse(deniedDoc.content[0].text).error, "This item is unavailable.");
+
+  const invalid = await client.callTool({
+    name: "create_task",
+    arguments: { request_key: "bad-path", title: "Bad task", resources: [{ repo_id: "app", kind: "file", path: "/abs/path" }] },
+  });
+  assert.equal(invalid.isError, true);
+  assert.match(invalid.content[0].text, /A relative POSIX path is required\./);
+});

@@ -110,13 +110,15 @@ export function openStore(dbPath = process.env.BOARD_DB || "./board.db", clock =
     },
     searchDecisions: (query, limit = 10) => q.search.all(query, query, query, query, limit).map(plain),
     resolveDecision,
-    resolveTeamDecision(id, status, accountId) {
+    resolveTeamDecision(id, status, accountId, lang = "ko") {
       return transaction(db, () => {
         const member = this.findChannelMember(accountId, 1);
         if (!member || !["owner", "approver"].includes(member.role)) return undefined;
         const updated = resolveDecision(id, status);
         if (updated) {
-          const text = `결정 #${id}을(를) ${status === "approved" ? "승인" : "반려"}했다.`;
+          const text = lang === "en"
+            ? `${status === "approved" ? "Approved" : "Rejected"} decision #${id}.`
+            : `결정 #${id}을(를) ${status === "approved" ? "승인" : "반려"}했다.`;
           db.prepare("INSERT INTO messages (author, kind, text, decision_id, created_at, account_id) VALUES (?, 'human', ?, ?, ?, ?)")
             .run(member.username, text, id, clock(), member.id);
         }

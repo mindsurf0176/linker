@@ -73,7 +73,7 @@ async function fixture(t) {
     next.close = () => reader.cancel();
     return next;
   }
-  return { store, alice, bob, get, post, login, events, expire: () => { now += 8 * 60 * 60 * 1000; } };
+  return { store, base, alice, bob, get, post, login, events, expire: () => { now += 8 * 60 * 60 * 1000; } };
 }
 
 test("두 로그인 세션이 양방향으로 대화하고 같은 전송 키는 한 번만 저장된다", { timeout: 10000 }, async (t) => {
@@ -451,4 +451,37 @@ test("계정과 채널 CLI는 합성 DB에서 생성·부여·철회를 지원�
   team = openStore(dbPath, undefined, teamMode);
   assert.deepEqual(team.listChannels(account.id).map((c) => c.id), [1]);
   team.close();
+});
+
+test("팀 모드 레거시 결정 승인과 계정 CLI는 요청 언어에 따라 영문/한국어를 출력한다", async (t) => {
+  const f = await fixture(t);
+  f.store.initializeOwner("alice");
+  const dEn = f.store.proposeDecision({ title: "EN Legacy", decision: "Use EN" }, { createdBy: "alice", source: "web" });
+  const dKo = f.store.proposeDecision({ title: "KO Legacy", decision: "Use KO" }, { createdBy: "alice", source: "web" });
+  const cookie = await f.login("alice");
+
+  const enRes = await postJson(`${f.base}/api/decisions/${dEn.id}/status`, { status: "approved" }, { Cookie: cookie, "X-Linker-Lang": "en" });
+  assert.equal(enRes.status, 200);
+  const koRes = await postJson(`${f.base}/api/decisions/${dKo.id}/status`, { status: "rejected" }, { Cookie: cookie });
+  assert.equal(koRes.status, 200);
+  const texts = f.store.readChannelMessages().map((row) => row.text);
+  assert.ok(texts.includes(`Approved decision #${dEn.id}.`));
+  assert.ok(texts.includes(`결정 #${dKo.id}을(를) 반려했다.`));
+
+  const { dbPath, cleanup } = tempDbPath();
+  t.after(cleanup);
+  const cliPath = fileURLToPath(new URL("../src/team-account.js", import.meta.url));
+  const runEn = (args, input) => spawnSync(process.execPath, [cliPath, ...args], {
+    env: { ...process.env, TEAM_DB: dbPath, LINKER_LANG: "en" }, input, encoding: "utf8", timeout: 5000,
+  });
+  const reg = runEn(["en-alice"], password);
+  assert.equal(reg.status, 0);
+  assert.match(reg.stdout, /Registered channel account\./);
+  assert.equal(runEn(["owner-init", "en-alice"]).status, 0);
+  const add = runEn(["channel-add", "1", "en-alice", "--owner", "en-alice"]);
+  assert.equal(add.status, 0);
+  assert.match(add.stdout, /Updated channel membership\./);
+  const dup = runEn(["en-alice"], password);
+  assert.equal(dup.status, 1);
+  assert.match(dup.stderr, /Account already exists\./);
 });

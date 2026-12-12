@@ -1,7 +1,11 @@
 import { agentNameSchema } from "./limits.js";
 import { openStore } from "./store.js";
 import { hashPassword } from "./team-auth.js";
+import { normalizeLang, translateServerMessage } from "./i18n.js";
 import { randomUUID } from "node:crypto";
+
+const cliLang = normalizeLang(process.env.LINKER_LANG, "ko");
+const msg = (text) => translateServerMessage(text, cliLang);
 
 async function registerAccount() {
   const [command, channelArg, accountName] = process.argv.slice(2);
@@ -34,7 +38,7 @@ async function registerAccount() {
       if (!account || !channel) throw new Error("없는 채널 또는 계정입니다.");
       store.teamAdminRequest(owner.id, "channel_membership", { request_key: randomUUID(), id,
         account_id: account.id, expected_revision: channel.revision, member: command === "channel-add" });
-      console.log("채널 소속을 바꿨습니다.");
+      console.log(msg("채널 소속을 바꿨습니다."));
       return;
     } finally {
       store.close();
@@ -64,12 +68,12 @@ async function registerAccount() {
   } finally {
     store.close();
   }
-  console.log("채널 계정을 등록했습니다.");
+  console.log(msg("채널 계정을 등록했습니다."));
 }
 
 try {
   await registerAccount();
 } catch (error) {
-  console.error(error.message);
+  console.error(msg(error.message));
   process.exitCode = 1;
 }
