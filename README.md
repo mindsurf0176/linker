@@ -20,6 +20,13 @@
   <img src="https://img.shields.io/badge/platforms-Web%20%C2%B7%20macOS%20%C2%B7%20Windows-475569?style=flat" alt="Platforms: Web, macOS, Windows">
 </p>
 
+<p>
+  <strong>Download Linker v0.1.0</strong><br>
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.1.0/Linker-0.1.0-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.1.0/Linker-Setup-0.1.0.exe">Windows x64 (EXE)</a><br>
+  Unsigned builds · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.1.0">Release notes and checksums</a>
+</p>
+
 <img src="docs/assets/overview-en.png" alt="Linker Overview Dashboard" width="900">
 
 </div>

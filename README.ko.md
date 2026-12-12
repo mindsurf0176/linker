@@ -20,6 +20,13 @@
   <img src="https://img.shields.io/badge/platforms-Web%20%C2%B7%20macOS%20%C2%B7%20Windows-475569?style=flat" alt="Platforms: Web, macOS, Windows">
 </p>
 
+<p>
+  <strong>링커 v0.1.0 다운로드</strong><br>
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.1.0/Linker-0.1.0-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.1.0/Linker-Setup-0.1.0.exe">Windows x64 (EXE)</a><br>
+  미서명 빌드 · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.1.0">릴리스 노트와 체크섬</a>
+</p>
+
 <img src="docs/assets/overview-ko.png" alt="링커 개요 대시보드" width="900">
 
 </div>
