@@ -113,7 +113,7 @@ npm run demo:en   # or `npm run demo` for the Korean sample dataset
 
 ## Team MCP (9 Tools)
 
-Connect Codex or Claude via [src/team-mcp.js](src/team-mcp.js) (stdio over loopback HTTP or shared HTTPS) or directly via Streamable HTTP at `https://<team-host>/mcp/projects/<project-id>` with `Authorization: Bearer <token>`. Full client setup examples are in [Connect Codex and Claude over MCP](docs/linker-dogfood.md#3-connect-codex-and-claude-over-mcp).
+Connect Codex or Claude with one command via `npm run team:connect` (reads the secret from a hidden prompt/stdin, verifies the live server, writes a `0600` token file, and registers MCP without putting secrets in CLI flags or config files), or configure [src/team-mcp.js](src/team-mcp.js) / Streamable HTTP at `https://<team-host>/mcp/projects/<project-id>` manually. Full setup and `verify` options are in [Connect Codex and Claude over MCP](docs/linker-dogfood.md#3-connect-codex-and-claude-over-mcp).
 
 | Tool | Access | Purpose |
 |---|---|---|
@@ -122,7 +122,7 @@ Connect Codex or Claude via [src/team-mcp.js](src/team-mcp.js) (stdio over loopb
 | `get_decision` | Read | Read one explicitly authorized decision and visible replacement chain |
 | `list_tasks` | Read | List shared tasks, entries, and structured handoffs |
 | `create_task` | Write | Register your own task or create a follow-up from `source_handoff_id` |
-| `update_task` | Write | Update a task created under the current account and connection |
+| `update_task` | Write | Update a task created under the current account and connection (omitted description, status and links are preserved) |
 | `append_task_entry` | Write | Append a result note, proposal link, or structured handoff |
 | `check_scope_overlap` | Read | Warn on overlapping `repo_id` + `file` / `dir` paths across active work |
 | `propose_change` | Write | Propose a goal, document, or decision change for human approval |
@@ -154,10 +154,12 @@ Connect Codex or Claude via [src/team-mcp.js](src/team-mcp.js) (stdio over loopb
 
 | Command | Purpose |
 |---|---|
-| `npm test` | Run the full automated test suite |
+| `npm test` | Run the Node test suite |
+| `npm run test:electron` | Check scope selection, token issuance and reconnection across desktop launches in an isolated profile |
 | `npm run demo:en` / `npm run demo` | Start the English or Korean in-memory demo |
 | `npm run web` | Start the web server (`http://127.0.0.1:4177` by default, or HTTPS via `LINKER_SHARED_ORIGIN`) |
 | `npm run team:mcp` | Run the Team MCP stdio adapter |
+| `npm run team:connect` | Save a `0600` token file from hidden input, probe the server, and register Codex/Claude MCP (`verify` re-checks later) |
 | `npm run team:backup` | Create, verify, or restore a team SQLite backup (`0600`) |
 | `npm run desktop` | Run the Electron desktop app from source |
 | `npm run desktop:mac` / `npm run desktop:win` | Package unsigned macOS (DMG/ZIP) or Windows x64 (NSIS) development builds |

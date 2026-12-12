@@ -71,7 +71,8 @@ test("공유 HTTPS: 두 세션의 채팅·보드, 비공유 권한, 원격 MCP",
   assert.equal(goal.status, 200);
   const context = await call("/api/projects/1/context", { cookie: b });
   assert.equal(context.body.goal.body, "공유 목표");
-  assert.deepEqual(context.body.connection_guide, { shared_origin: origin });
+  assert.equal(context.body.connection_guide.shared_origin, origin);
+  assert.match(context.body.connection_guide.server_key, /^[a-f0-9]{16}$/);
   const human = (action, args) => store.projectRequest({ accountId: alice.id }, 1, action, args);
   const decision = (name) => {
     const proposal = human("propose_change", { request_key: `proposal-${name}`, kind: "decision", title: name, body: `합성 결정: ${name}` });

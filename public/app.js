@@ -1,6 +1,10 @@
 // 사용자 문자열은 전부 textContent로만 넣는다.
 import { drafts } from "./drafts.js";
 import { applyStaticTranslations, getLang, onLangChange, setLang, t } from "./i18n.js";
+import { $, el, field, shortDate, setLocalizedText, localizedTextNode, localizedNode, refreshLocalizedText, decisionStatusLabel } from "./dom.js";
+import { renderConnections, clearConnections } from "./connections.js";
+import { renderDashboardCounts, taskState, renderOverview, indexFollowups, handoffFollowups } from "./overview.js";
+
 function boardColumns() {
   return [
     ["pending", t("board.pending")],
@@ -9,7 +13,6 @@ function boardColumns() {
   ];
 }
 
-const $ = (id) => document.getElementById(id);
 const CHAT_OPEN_KEY = "linker-chat-open";
 function readChatPref() {
   try {
@@ -58,14 +61,6 @@ let olderBusy = false;
 let searchVersion = 0;
 let navigationVersion = 0;
 let channelLoadVersion = 0;
-
-function el(tag, { className, text } = {}, children = []) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  for (const child of children) node.append(child);
-  return node;
-}
 
 function readName() {
   const saved = (localStorage.getItem("board-name") || "").trim();
@@ -810,33 +805,6 @@ $("input").addEventListener("keydown", (event) => {
   }
 });
 
-let connectionTimer;
-const liveTranslations = new WeakMap();
-
-function setLocalizedText(node, translate) {
-  let previous = translate();
-  node.textContent = previous;
-  liveTranslations.set(node, () => {
-    if (node.textContent === previous) {
-      previous = translate();
-      node.textContent = previous;
-    }
-  });
-  return node;
-}
-
-function localizedTextNode(translate) {
-  return setLocalizedText(document.createTextNode(""), translate);
-}
-
-function localizedNode(tag, translate) {
-  return setLocalizedText(el(tag), translate);
-}
-
-function refreshLocalizedText(root) {
-  liveTranslations.get(root)?.();
-  for (const child of root.childNodes ?? []) refreshLocalizedText(child);
-}
 let activeView = "overview";
 let projectReady = false;
 let taskStatus = "all";
@@ -887,16 +855,13 @@ function clearProject() {
   projectReady = false;
   taskStatus = "all";
   applyTaskStatus = undefined;
-  clearTimeout(connectionTimer);
-  $("work-connections").ontoggle = null;
+  clearConnections();
   $("project-panel").hidden = true;
   for (const part of ["context", "decisions", "tasks", "connections", "compose", "goal", "current-decisions", "team-status", "next-count", "incoming", "handoffs", "handoff-count"]) $(`project-${part}`).replaceChildren();
   $("project-title").textContent = "";
   renderDashboardCounts(0, 0, 0, 0);
   $("project-audit").textContent = "";
   $("project-error").textContent = "";
-  delete $("project-connections").dataset.protect;
-  delete $("project-connections").dataset.project;
 }
 
 function projectError(error) {
@@ -996,20 +961,6 @@ async function loadAdministration() {
 $("team-refresh").addEventListener("click", () => loadAdministration().catch(administrationError));
 $("channels-refresh").addEventListener("click", () => loadChannels().catch(reportBoardError));
 
-function field(label, value = "", { name: fieldName, multiline = false, type = "text", options } = {}) {
-  const input = el(options ? "select" : multiline ? "textarea" : "input");
-  input.name = fieldName;
-  if (!options && !multiline) input.type = type;
-  if (options) input.append(...options.map(([value, label]) => {
-    const option = el("option", { text: label }); option.value = value; return option;
-  }));
-  input.value = value;
-  input.required = true;
-  if (!options) input.maxLength = multiline ? 4000 : 200;
-  const caption = typeof label === "function" ? localizedTextNode(label) : document.createTextNode(label);
-  return el("label", {}, [caption, input]);
-}
-
 function projectForm(label, fields, endpoint, build, revisionValue, draftTarget) {
   const error = el("p", { className: "form-error" }); error.setAttribute("role", "status");
   const button = typeof label === "function" ? localizedNode("button", label) : el("button", { text: label });
@@ -1103,14 +1054,6 @@ function projectBody(d) {
       if (!match) throw new Error(t("source.evidenceFormat"));
       return match[1] === "pr" ? { kind: "pr", url: match[2] } : { kind: match[1], id: Number(match[2]) };
     }) };
-}
-
-function shortDate(value) {
-  const match = typeof value === "string" && value.match(/^\d{4}-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/);
-  const date = el(match ? "time" : "span", { text: match ? `${match[1]}/${match[2]} ${match[3]}` : value || t("common.unrecorded") });
-  if (value) date.setAttribute("title", value);
-  if (match) date.setAttribute("datetime", value.replace(" ", "T"));
-  return date;
 }
 
 function disclosure(label, children, create = false) {
@@ -1237,41 +1180,12 @@ function followupForm(entry, task) {
     (data) => ({ ...taskBody(data), source_handoff_id: entry.id }), undefined, `task-handoff:${entry.id}`);
 }
 
-function connectionInstructions(context, project) {
-  const guide = context.connection_guide;
-  if (guide.shared_origin) return localizedNode("p", () => t("connection.sharedOrigin", { origin: guide.shared_origin, project }));
-  if (!guide.node_path) return localizedNode("p", () => t("connection.nodeSetup"));
-  const address = new URL(location.href); address.hostname = "127.0.0.1";
-  const env = { ...(guide.runtime_file ? { LINKER_RUNTIME_FILE: guide.runtime_file } : { LINKER_TEAM_URL: address.origin }), LINKER_PROJECT_ID: String(project), LINKER_TOKEN_FILE: guide.token_file_example };
-  const codex = `[mcp_servers.linker_project_${project}]\ncommand = ${JSON.stringify(guide.node_path)}\nargs = [${JSON.stringify(guide.adapter_path)}]\n\n[mcp_servers.linker_project_${project}.env]\n${Object.entries(env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join("\n")}`;
-  const claude = JSON.stringify({ mcpServers: { [`linker-project-${project}`]: { command: guide.node_path, args: [guide.adapter_path], env } } }, null, 2);
-  const quote = (value) => `'${value.replaceAll("'", `'"'"'`)}'`;
-  const windows = guide.platform === "win32";
-  const fileExample = () => windows ? t("connection.windowsExample", { path: guide.token_file_example })
-    : t("connection.unixExample", { directory: quote(guide.token_directory_example), path: quote(guide.token_file_example) });
-  return el("details", {}, [localizedNode("summary", () => t("connection.guide")),
-    localizedNode("p", () => t("connection.paths", { project, node: guide.node_path, adapter: guide.adapter_path, path: guide.token_file_example })),
-    localizedNode("p", () => t("connection.fileNotice", { permissions: t(windows ? "connection.windowsAcl" : "connection.unixMode") })),
-    localizedNode("pre", fileExample),
-    localizedNode("h3", () => t("connection.codex")), localizedNode("p", () => t("connection.codexPath", { path: guide.codex_config_example })), el("pre", { text: codex }),
-    localizedNode("h3", () => t("connection.claude")), localizedNode("p", () => t("connection.claudePath", { path: guide.claude_config_example })), el("pre", { text: claude }),
-    localizedNode("p", () => t("connection.merge")),
-    localizedNode("p", () => t("connection.handoffs"))]);
-}
-
 function linkNode(url) {
   try {
     const parsed = new URL(url);
     if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error();
     const link = el("a", { text: url }); link.href = parsed.href; link.rel = "noreferrer noopener"; return link;
   } catch { return el("span", { text: url }); }
-}
-
-function connectionExpiry(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)) return NaN;
-  const day = new Date(`${value.slice(0, 10)}T00:00:00Z`);
-  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== value.slice(0, 10)) return NaN;
-  return Date.parse(value);
 }
 
 function decisionAssigneeField(members, value) {
@@ -1347,16 +1261,6 @@ function boardLink(id, text) {
   return link;
 }
 
-const STATUS_KEYS = ["blocked", "active", "planned", "done"];
-const statusLabel = (status) => STATUS_KEYS.includes(status) || status === "cancelled" ? t(`status.${status}`) : status;
-const decisionStatusLabel = (status) => ({ approved: t("common.approved"), rejected: t("common.rejected"), superseded: t("decision.superseded"), pending: t("proposal.pending") })[status] ?? status;
-const OPEN_STATUSES = ["blocked", "active", "planned"];
-const newestFirst = (a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")) || b.id - a.id;
-
-function taskState(status) {
-  return el("span", { className: `status-tag status-${status}`, text: statusLabel(status) });
-}
-
 function renderTasks(rows) {
   const create = disclosure(t("task.new"), [
     projectForm(t("task.create"), taskFields(), "tasks", taskBody),
@@ -1393,143 +1297,6 @@ function renderTasks(rows) {
   chips.setAttribute("aria-label", t("task.statusFilter"));
   $("project-tasks").replaceChildren(el("div", { className: "view-toolbar task-toolbar" }, [create, chips]),
     empty, ...rows.map(({ node }) => node));
-}
-
-function renderTeamStatus(context, tasks, assigneeName) {
-  const groups = new Map(context.members.map(({ id }) => [id, []]));
-  for (const task of tasks) {
-    if (!STATUS_KEYS.includes(task.status)) continue;
-    if (!groups.has(task.owner_account_id)) groups.set(task.owner_account_id, []);
-    groups.get(task.owner_account_id).push(task);
-  }
-  const members = [...groups].map(([id, assigned]) => {
-    const counts = STATUS_KEYS.flatMap((status) => {
-      const count = assigned.filter((task) => task.status === status).length;
-      return count ? [t("team.statusCount", { label: statusLabel(status), count })] : [];
-    });
-    const work = OPEN_STATUSES.flatMap((status) => assigned.filter((task) => task.status === status).sort(newestFirst));
-    const shared = assigned.flatMap((task) => task.entries.filter((entry) => entry.handoff || (entry.kind === "result" && entry.body))
-      .map((entry) => ({ task, entry }))).sort((a, b) => newestFirst(a.entry, b.entry))[0];
-    const completed = assigned.filter((task) => task.status === "done").sort(newestFirst)[0];
-    const recent = shared ? [boardLink(`handoff-${shared.entry.id}`, shared.task.title), el("p", { className: "shared-text",
-        text: shared.entry.handoff ? shared.entry.handoff.result : shared.entry.body }),
-      ...(shared.entry.handoff ? [el("p", { className: "meta", text: t("team.handoffRecipient", { name: assigneeName(shared.entry.handoff.next_account_id) }) })] : [])]
-      : completed ? [boardLink(`project-task-${completed.id}`, completed.title), el("p", { className: "meta", text: t("team.noResult") })] : [];
-    const name = assigneeName(id);
-    const initial = el("span", { className: "member-initial", text: Array.from(name)[0] });
-    initial.setAttribute("aria-hidden", "true");
-    return el("li", { className: "member-row" }, [
-      el("div", { className: counts.length ? "member-profile" : "member-profile member-idle" }, [initial, el("div", {}, [
-        el("h4", { className: "member-name", text: id === accountId ? t("team.you", { name }) : name }),
-        el("p", { className: "member-summary", text: counts.join(" · ") || t("team.noWork") }),
-      ])]),
-      ...(work.length ? [el("div", { className: "member-work" }, [el("h5", { text: t("team.assigned") }),
-        el("ul", {}, work.map((task) => el("li", {}, [
-          el("div", { className: "work-line" }, [taskState(task.status), boardLink(`project-task-${task.id}`, task.title)]),
-          ...(task.blocked_reason ? [el("p", { className: "shared-text", text: t("handoff.blockedLabel", { reason: task.blocked_reason }) })] : []),
-        ]))),
-      ])] : []),
-      ...(recent.length ? [el("div", { className: "member-recent" }, [el("h5", { text: t("team.recent") }), ...recent])] : []),
-    ]);
-  });
-  $("project-team-status").replaceChildren(members.length ? el("ul", { className: "team-list" }, members)
-    : el("p", { className: "empty", text: t("team.noMembers") }));
-}
-
-function indexFollowups(tasks) {
-  const byHandoff = new Map();
-  for (const task of tasks) {
-    if (task.source_handoff_id == null) continue;
-    if (!byHandoff.has(task.source_handoff_id)) byHandoff.set(task.source_handoff_id, []);
-    byHandoff.get(task.source_handoff_id).push(task);
-  }
-  for (const followups of byHandoff.values()) followups.sort(newestFirst);
-  return byHandoff;
-}
-
-const hasLiveFollowup = (followups) => Boolean(followups?.some((task) => task.status !== "cancelled"));
-
-function handoffFollowups(followups, assigneeName) {
-  return followups.length ? el("ul", { className: "handoff-followups" }, followups.map((task) => {
-    const link = boardLink(`project-task-${task.id}`, task.title);
-    return el("li", {}, [
-      link,
-      el("p", { className: "meta", text: `${assigneeName(task.owner_account_id)} · ${statusLabel(task.status)}` }),
-    ]);
-  })) : el("p", { className: "meta", text: t("handoff.noFollowup") });
-}
-
-function renderTeamHandoffs(handoffs, followupsByHandoff, assigneeName, waiting) {
-  $("project-handoff-count").textContent = handoffs.length ? ` · ${t("common.itemCount", { count: handoffs.length })}${waiting ? t("handoff.waitingCount", { count: waiting }) : ""}` : "";
-  const rows = handoffs.map(({ task, entry }) => {
-    const followups = followupsByHandoff.get(entry.id) ?? [];
-    const sender = assigneeName(entry.updated_by ?? task.owner_account_id);
-    const receiver = assigneeName(entry.handoff.next_account_id);
-    return el("li", {}, [
-      boardLink(`handoff-${entry.id}`, task.title),
-      el("p", { className: "meta" }, [
-        document.createTextNode(t("handoff.participants", { sender, receiver })),
-        ...(entry.updated_at ? [document.createTextNode(" · "), shortDate(entry.updated_at)] : []),
-      ]),
-      ...(entry.handoff.remaining_work ? [el("p", { className: "shared-text", text: t("handoff.remainingLabel", { work: entry.handoff.remaining_work }) })] : []),
-      hasLiveFollowup(followups) ? el("p", { text: t("handoff.followup") })
-        : el("span", { className: "status-tag status-pending", text: t("handoff.waiting") }),
-      ...(followups.length ? [handoffFollowups(followups, assigneeName)] : []),
-    ]);
-  });
-  $("project-handoffs").replaceChildren(rows.length ? el("ul", { className: "overview-list" }, rows)
-    : el("p", { className: "empty", text: t("handoff.empty") }));
-}
-
-function renderMyNext(tasks, handoffs, followupsByHandoff, assigneeName) {
-  const workRows = (statuses) => statuses.flatMap((status) => tasks.filter((task) => task.owner_account_id === accountId && task.status === status).sort(newestFirst)
-    .map((task) => el("li", {}, [taskState(task.status), boardLink(`project-task-${task.id}`, task.title),
-      ...(task.blocked_reason ? [el("p", { className: "shared-text", text: task.blocked_reason })] : []),
-    ])));
-  const incoming = handoffs.filter(({ entry }) => entry.handoff.next_account_id === accountId
-    && !hasLiveFollowup(followupsByHandoff.get(entry.id))).map(({ task, entry }) => el("li", {}, [
-      el("span", { className: "status-tag status-handoff", text: t("handoff.incoming") }),
-      boardLink(`handoff-${entry.id}`, entry.handoff.remaining_work?.trim() || task.title),
-      el("p", { className: "meta", text: t("handoff.sender", { name: assigneeName(entry.updated_by ?? task.owner_account_id) }) }),
-      ...(entry.handoff.remaining_work?.trim()
-        ? [el("p", { className: "meta shared-text", text: t("handoff.original", { title: task.title }) })]
-        : [el("p", { className: "shared-text", text: t("handoff.result", { result: entry.handoff.result }) })]),
-      ...(entry.handoff.blocked_points ? [el("p", { className: "shared-text", text: t("handoff.blockedLabel", { reason: entry.handoff.blocked_points }) })] : []),
-    ]));
-  const next = [...workRows(["blocked"]), ...incoming, ...workRows(["active", "planned"])];
-  $("project-next-count").textContent = t("common.itemCount", { count: next.length });
-  $("project-incoming").replaceChildren(next.length ? el("ul", { className: "next-list" }, next)
-    : el("p", { className: "empty", text: t("handoff.noNext") }));
-}
-
-function renderOverview(context, sortedDecisions, tasks, handoffs, followupsByHandoff, assigneeName) {
-  const activeCount = tasks.filter((task) => task.status === "active").length;
-  const blockedCount = tasks.filter((task) => task.status === "blocked").length;
-  const waitingHandoffs = handoffs.filter(({ entry }) => !hasLiveFollowup(followupsByHandoff.get(entry.id))).length;
-  const pendingProposals = (context.proposals ?? []).filter((proposal) => proposal.status === "pending").length;
-  renderDashboardCounts(activeCount, blockedCount, waitingHandoffs, pendingProposals);
-  const goal = context.goal?.body;
-  $("project-goal").replaceChildren(el("p", { className: "shared-text", text: goal ? goal : t("goal.empty") }),
-    boardLink("work-context", t("goal.view")));
-  const approved = sortedDecisions.filter((row) => row.status === "approved");
-  $("project-current-decisions").replaceChildren(approved.length ? el("ul", { className: "overview-list" }, approved.map((row) => el("li", {}, [
-    boardLink(`project-decision-${row.id}`, row.title), el("p", { className: "meta", text: t("decision.assigneeLabel", { name: assigneeName(row.assignee_account_id) }) }),
-  ]))) : el("p", { className: "empty", text: t("decision.noApproved") }), boardLink("work-decisions", t("decision.history")));
-  renderTeamStatus(context, tasks, assigneeName);
-  renderMyNext(tasks, handoffs, followupsByHandoff, assigneeName);
-  renderTeamHandoffs(handoffs, followupsByHandoff, assigneeName, waitingHandoffs);
-}
-
-function renderDashboardCounts(active, blocked, handoffs, proposals) {
-  for (const [key, count] of Object.entries({ active, blocked, handoffs, proposals })) {
-    $(`kpi-${key}`).textContent = String(count);
-    if (key !== "active") $(`kpi-btn-${key}`).dataset.alert = String(count > 0);
-  }
-  for (const [key, count] of Object.entries({ handoffs, tasks: active + blocked, decisions: proposals })) {
-    const badge = $(`nav-badge-${key}`);
-    badge.textContent = String(count);
-    badge.dataset.zero = String(count === 0);
-  }
 }
 
 async function loadProject({ preserveConnections = false } = {}) {
@@ -1649,8 +1416,6 @@ async function loadProject({ preserveConnections = false } = {}) {
     return messageComposer({ id: Number(source), channel_id: project }, kind.replace("-from", ""));
   }));
   const followupsByHandoff = indexFollowups(tasks);
-  const handoffs = tasks.flatMap((task) => task.entries.filter((entry) => entry.handoff)
-    .map((entry) => ({ task, entry }))).sort((a, b) => newestFirst(a.entry, b.entry));
   const taskRows = tasks.map((task) => {
     const summary = el("summary", { className: "task-summary" }, [
       taskState(task.status), el("span", { className: "task-title", text: task.title }),
@@ -1687,7 +1452,7 @@ async function loadProject({ preserveConnections = false } = {}) {
           ]))),
           provenanceNode({ updated_at: entry.updated_at, evidence: h.evidence }),
           el("div", { className: "actions" }, [boardLink(`project-task-${task.id}`, t("task.openOriginal", { id: task.id }))]),
-          el("h4", { text: t("handoff.followup") }), handoffFollowups(followupsByHandoff.get(entry.id) ?? [], assigneeName));
+          el("h4", { text: t("handoff.followup") }), handoffFollowups(followupsByHandoff.get(entry.id) ?? [], assigneeName, boardLink));
         if (h.next_account_id === accountId) {
           const form = followupForm(entry, task);
           form.id = `handoff-followup-${entry.id}`;
@@ -1714,147 +1479,12 @@ async function loadProject({ preserveConnections = false } = {}) {
     return { task, node };
   });
   renderTasks(taskRows);
-  renderOverview(context, sortedDecisions, tasks, handoffs, followupsByHandoff, assigneeName);
+  renderOverview({ context, sortedDecisions, tasks, followupsByHandoff, assigneeName, accountId, boardLink });
   const auditText = audit.map((r) => t("connection.auditLine", { date: r.created_at, action: r.action, outcome: r.outcome, account: r.account_id ?? "-", connection: r.connection_id ?? "-", refs: JSON.stringify(r.returned_refs ?? []) })).join("\n");
   $("project-audit").textContent = auditText;
-  const connectionPanel = $("project-connections");
-  if ((preserveConnections || connectionPanel.dataset.protect === "true") && connectionPanel.dataset.project === String(project)) return;
-  const connectionNodes = [localizedNode("p", () => t("connection.scope", { name, account: accountId, project, projectName: context.project.name })), connectionInstructions(context, project)];
-  const checks = (rows, kind) => rows.map((r) => {
-    const input = el("input"); input.type = "checkbox"; input.value = r.id; input.name = kind;
-    return el("label", { className: "check" }, [input, localizedTextNode(() => `#${r.id} ${r.title} · r${r.revision} · ${decisionStatusLabel(r.status) ?? t("kind.document")} · ${r.updated_at}`)]);
-  });
-  const form = el("form", { className: "connection-form" }, [
-    el("div", { className: "form-row-2" }, [
-      field(() => t("connection.label"), "", { name: "label" }),
-      field(() => t("connection.expiry"), new Date(Date.now() + 86400000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16), { name: "expires", type: "datetime-local" }),
-    ]),
-    localizedNode("p", () => t("connection.choose")),
-    ...checks(context.documents, "document"), ...checks(context.decisions, "decision")]);
-  const preview = el("pre", { className: "shared-text connection-preview" });
-  preview.setAttribute("tabindex", "0");
-  preview.dataset.i18nAria = "connection.preview";
-  preview.setAttribute("aria-label", t("connection.preview"));
-  const reviewed = el("input"); reviewed.type = "checkbox"; reviewed.required = true;
-  const reviewBox = el("label", { className: "check" }, [reviewed, localizedTextNode(() => t("connection.reviewed"))]);
-  const review = () => {
-    const controls = [...form.elements];
-    const checked = (kind, id) => controls.some((control) => control.name === kind && control.checked && String(control.value) === String(id));
-    const chosen = (kind, rows) => rows.filter((row) => checked(kind, row.id)).map((row) => `#${row.id} ${row.title} · r${row.revision} · ${decisionStatusLabel(row.status) ?? t("kind.document")}`).join("\n") || t("common.none");
-    setLocalizedText(preview, () => t("connection.previewText", {
-      name, account: accountId, projectName: context.project.name, project, expires: controls.find((control) => control.name === "expires").value,
-      documents: chosen("document", context.documents), decisions: chosen("decision", context.decisions),
-      goalRevision: context.goal?.revision ?? 0, goal: context.goal?.body ?? t("common.none"),
-      taskCount: t("task.count", { count: tasks.length }),
-      tasks: tasks.map((task) => `#${task.id} ${task.title} · ${statusLabel(task.status)} · r${task.revision}`).join("\n"),
-    }));
-  };
-  form.addEventListener("input", (event) => { if (event.target !== reviewed) reviewed.checked = false; review(); });
-  form.append(localizedNode("p", () => t("connection.taskAccess")), preview, reviewBox); review();
-  const issue = localizedNode("button", () => t("connection.issueReviewed")); issue.type = "submit";
-  const error = el("p", { className: "form-error" }); error.setAttribute("role", "status");
-  const secretBox = el("div");
-  form.dataset.i18nAria = "connection.issueAi";
-  form.setAttribute("aria-label", t("connection.issueAi"));
-  let pendingIssue;
-  let issueMayExist = false;
-  form.append(issue, error); connectionNodes.push(form, secretBox);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault(); if (issue.disabled) return;
-    $("project-connections").dataset.protect = "true";
-    issue.disabled = true; error.textContent = "";
-    try {
-      if (!pendingIssue) {
-        if (!reviewed.checked) throw new Error(t("connection.reviewRequired"));
-        const data = new FormData(form);
-        pendingIssue = {
-          request_key: crypto.randomUUID(),
-          label: data.get("label"),
-          expires_at: new Date(data.get("expires")).toISOString(),
-          document_ids: data.getAll("document").map(Number),
-          decision_ids: data.getAll("decision").map(Number),
-        };
-      }
-      [...form.elements].forEach((n) => { n.disabled = true; });
-      const result = await postJson(`${base}/connections`, pendingIssue);
-      issueMayExist = true;
-      if (project !== channelId || version !== viewVersion) return;
-      if (result.token === null) {
-        setLocalizedText(error, () => t("connection.alreadyIssued", { id: result.id }));
-        const revoke = localizedNode("button", () => t("connection.reissue")); revoke.type = "button";
-        const revokeKey = crypto.randomUUID();
-        revoke.addEventListener("click", async () => {
-          if (project !== channelId || version !== viewVersion || revoke.disabled) return;
-          revoke.disabled = true;
-          try {
-            await postJson(`${base}/connections/${result.id}/revoke`, { request_key: revokeKey, expected_revision: result.revision });
-            if (project === channelId && version === viewVersion) { delete $("project-connections").dataset.protect; await loadProject(); }
-          } catch (e) { error.textContent = e.message; revoke.disabled = false; }
-        });
-        secretBox.append(revoke);
-        return;
-      }
-      const notice = localizedNode("p", () => t("connection.secretNote", { file: t(context.connection_guide.platform === "win32" ? "connection.windowsFile" : "connection.unixFile") }));
-      const secret = field(() => t("connection.secret"), result.token, { multiline: true }); secret.lastChild.readOnly = true; secret.lastChild.autocomplete = "off";
-      const close = localizedNode("button", () => t("connection.closeSecret")); close.type = "button";
-      close.addEventListener("click", () => { secret.lastChild.value = ""; secretBox.replaceChildren(); delete $("project-connections").dataset.protect; loadProject().catch(projectError); });
-      secretBox.replaceChildren(notice, secret, close);
-      issue.disabled = true;
-    } catch (e) {
-      if (project === channelId && version === viewVersion) {
-        // Only a first, definite rejection proves that no connection was issued.
-        // A replay 403 can mean an earlier connection expired or was revoked.
-        if (!issueMayExist && (!pendingIssue || e.status === 400 || e.status === 403)) {
-          delete $("project-connections").dataset.protect;
-          pendingIssue = undefined;
-          [...form.elements].forEach((n) => { n.disabled = false; });
-          setLocalizedText(error, () => t("connection.fixInput", { message: e.message }));
-          setLocalizedText(issue, () => t("connection.issue"));
-        } else {
-          issueMayExist = true;
-          setLocalizedText(error, () => t("connection.unknownIssue", { message: e.message }));
-          setLocalizedText(issue, () => t("connection.retry")); issue.disabled = false;
-        }
-      }
-    }
-  });
-  const connectionStates = [];
-  for (const c of connections) {
-    const status = el("span");
-    const expiry = connectionExpiry(c.expires_at);
-    const statusKey = (now) => c.revoked_at ? "connection.revoked" : !Number.isFinite(expiry)
-      ? "connection.checkExpiration" : expiry <= now ? "connection.expired" : "connection.active";
-    const update = () => t(statusKey(Date.now()));
-    setLocalizedText(status, update);
-    connectionStates.push({ connection: c, status, expiry, update });
-    const box = el("div", { className: "card shared-text" }, [
-      localizedTextNode(() => t("connection.rowHeading", { id: c.id, label: c.label, expires: c.expires_at })), status,
-      localizedTextNode(() => t("connection.rowScope", { documents: c.document_ids.join(", "), decisions: c.decision_ids.join(", ") }))]);
-    if (!c.revoked_at) {
-      const revoke = projectForm(() => t("connection.revoke"), [], `connections/${c.id}/revoke`, () => ({}), c.revision);
-      revoke.dataset.i18nAria = "connection.revoke";
-      box.append(revoke);
-    }
-    connectionNodes.push(box);
-  }
-  $("project-connections").replaceChildren(...connectionNodes);
-  $("project-connections").dataset.project = String(project);
-  clearTimeout(connectionTimer);
-  const updateConnectionStates = () => {
-    clearTimeout(connectionTimer);
-    if (project !== channelId || version !== viewVersion || $("workspace").hidden || $("shared-column").hidden || $("project-panel").hidden || !$("work-connections").open) return;
-    const now = Date.now();
-    let delay = Infinity;
-    for (const { connection, status, expiry, update } of connectionStates) {
-      setLocalizedText(status, update);
-      if (!connection.revoked_at && expiry > now) delay = Math.min(delay, expiry - now);
-    }
-    // Recheck long waits for clock changes without replacing drafts or secrets.
-    if (Number.isFinite(delay)) connectionTimer = setTimeout(updateConnectionStates, Math.min(delay, 60000));
-  };
-  $("work-connections").ontoggle = updateConnectionStates;
-  updateConnectionStates();
-  $("project-audit").textContent = auditText;
+  renderConnections({ context, tasks, connections, project, accountId, name, preserveConnections,
+    isCurrent: () => project === channelId && version === viewVersion && epoch === sessionEpoch,
+    postJson, projectForm, loadProject, projectError });
 }
 
 $("project-refresh").addEventListener("click", () => {

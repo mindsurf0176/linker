@@ -4,6 +4,11 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createI18n, detectBrowserLang, normalizeLang } from "../public/i18n.js";
 
+// Load browser modules in the same VM as the DOM and fake clock. Electron tests use native ESM.
+const uiModules = ["dom","overview","connection-guide","connections"].map((name) =>
+  readFileSync(new URL(`../public/${name}.js`, import.meta.url), "utf8").replace(/^import .*;$/gm, "").replace(/^export /gm, "")
+).join("\n");
+
 // Exercise the real form handlers without a browser install or live credentials.
 class Node {
   constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.attrs = {}; this.dataset = {}; this.value = ""; this.text = ""; }
@@ -70,8 +75,7 @@ async function screen(post, {
     },
   };
   const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  runInNewContext(source.slice(source.indexOf("function el("), source.indexOf("function readName("))
-    + source.slice(source.indexOf("let connectionTimer;"), source.indexOf('$("project-refresh")')), context);
+  runInNewContext(uiModules + source.slice(source.indexOf("let activeView ="), source.indexOf('$("project-refresh")')), context);
   await context.loadProject();
   const forms = (part) => walk(get(`project-${part}`)).filter((n) => n.tag === "form");
   return { context, get, forms, timers, advance: (ms) => {
@@ -892,7 +896,7 @@ async function workspaceScreen({
   };
   const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   const script = source.slice(source.indexOf("function boardColumns("), source.lastIndexOf("applyStaticTranslations();"));
-  runInNewContext(script, context);
+  runInNewContext(uiModules + script, context);
   context.applyStaticTranslations();
   await context.start();
   return {
@@ -1126,4 +1130,116 @@ test("drafts.js는 빈 입력에서 idle 상태 속성을 표시하고 입력·�
   await context.drafts.flush();
   assert.equal(binding.status.dataset.draftState, "saved");
   assert.equal(binding.details.dataset.draftState, "saved");
+});
+
+test("연결 발급 폼 기간 프리셋·일괄 선택, 발급 후 2단계 빠른 연결 카드, 공유 HTTPS 가이드를 검증한다", async () => {
+  const copied = [];
+  const ui = await screen(async () => ({ id: 9, revision: 1, token: "a".repeat(64) }), {
+    lang: "ko",
+    decisions: [{ id: 10, title: "승인 결정", body: "내용", status: "approved", revision: 1, replacement_chain: [] }],
+    connectionGuide: { shared_origin: "https://team.example.test:8443", server_key: "0011223344556677" },
+  });
+  ui.context.navigator = { clipboard: { writeText: async (txt) => { copied.push(txt); } } };
+
+  const form = ui.forms("connections")[0];
+  const preset = form.elements.find((n) => n.tag === "select" && n.dataset.expiryPreset === "true");
+  const expires = form.elements.find((n) => n.name === "expires");
+  const selectAll = form.elements.find((n) => n.tag === "input" && n.dataset.selectAll === "true");
+  const docCheck = form.elements.find((n) => n.name === "document");
+  const decCheck = form.elements.find((n) => n.name === "decision");
+  assert.ok(preset && expires && selectAll && docCheck && decCheck);
+  assert.equal(preset.value, "1d");
+  const exp1d = Date.parse(expires.value);
+
+  preset.value = "7d";
+  form.listeners.input({ target: preset });
+  const exp7d = Date.parse(expires.value);
+  assert.ok(exp7d - exp1d >= 5 * 86400000);
+
+  preset.value = "30d";
+  form.listeners.input({ target: preset });
+  const exp30d = Date.parse(expires.value);
+  assert.ok(exp30d - exp7d >= 20 * 86400000);
+
+  form.listeners.input({ target: expires });
+  assert.equal(preset.value, "custom");
+
+  // Select all toggles documents & decisions without inserting extra FormData keys
+  selectAll.checked = true;
+  form.listeners.input({ target: selectAll });
+  assert.equal(docCheck.checked, true);
+  assert.equal(decCheck.checked, true);
+  const fd = new ui.context.FormData(form);
+  assert.deepEqual(fd.getAll("document"), [1]);
+  assert.deepEqual(fd.getAll("decision"), [10]);
+  docCheck.checked = false;
+  form.listeners.input({ target: docCheck });
+  assert.equal(selectAll.checked, false);
+  assert.equal(selectAll.indeterminate, true);
+  selectAll.checked = true;
+  form.listeners.input({ target: selectAll });
+  assert.equal(selectAll.indeterminate, false);
+  assert.equal(docCheck.checked, true);
+
+  // Shared HTTPS guide contains team:connect, verify, codex/claude manual commands, and Streamable HTTP
+  const guideText = ui.get("project-connections").textContent;
+  assert.match(guideText, /npm run team:connect -- --url https:\/\/team\.example\.test:8443 --project 1 --client both/);
+  assert.match(guideText, /npm run team:connect -- verify --url https:\/\/team\.example\.test:8443 --project 1/);
+  assert.match(guideText, /https:\/\/team\.example\.test:8443\/mcp\/projects\/1/);
+  assert.match(guideText, /codex mcp add linker-project-1-0011223344556677 /);
+  assert.match(guideText, /claude mcp add --transport stdio --scope local linker-project-1-0011223344556677 /);
+  assert.match(guideText, /linker\/0011223344556677\/project-1\.token/);
+
+  await submit(form);
+  const panel = ui.get("project-connections");
+  const secret = walk(panel).find((n) => n.readOnly);
+  assert.equal(secret.value, "a".repeat(64));
+
+  const copyTokenBtn = walk(panel).find((n) => n.tag === "button" && n.textContent === "토큰 복사");
+  const copyCmdBtn = walk(panel).find((n) => n.tag === "button" && n.textContent === "명령 복사" && walk(panel).some((p) => p.children.includes(n)));
+  const codexTab = walk(panel).find((n) => n.tag === "button" && n.dataset.clientOption === "codex");
+  const claudeTab = walk(panel).find((n) => n.tag === "button" && n.dataset.clientOption === "claude");
+  assert.ok(copyTokenBtn && copyCmdBtn && codexTab && claudeTab);
+
+  // Switch client selector and copy command (verify token is NEVER present in command)
+  await claudeTab.listeners.click();
+  assert.equal(claudeTab.attrs["aria-pressed"], "true");
+  assert.equal(codexTab.attrs["aria-pressed"], "false");
+  const quickPre = walk(panel).find((n) => n.tag === "pre" && n.textContent.includes("--client claude"));
+  assert.ok(quickPre, "quick CLI command must update to --client claude");
+  assert.equal(quickPre.textContent.includes(secret.value), false);
+
+  await copyTokenBtn.listeners.click();
+  assert.equal(copied.at(-1), secret.value);
+
+  // Quick setup card translates cleanly to English without Hangul or wiping secret
+  ui.context.setLang("en", { persist: false });
+  ui.context.refreshLocalizedText(panel);
+  assert.equal(secret.value, "a".repeat(64));
+  const enCard = walk(panel).find((n) => n.className === "secret-card");
+  assert.ok(enCard);
+  const enCardText = walk(enCard).flatMap((n) => [n.text, n.value, ...Object.values(n.attrs)]).join("\n");
+  assert.doesNotMatch(enCardText, /[\uAC00-\uD7A3]/);
+  assert.match(enCardText, /2-Step Quick Setup \(Recommended\)/);
+});
+
+test("데스크톱 명령과 수동 설정은 앱 포트 대신 런타임 파일을 사용한다", async () => {
+  for (const [platform, runtime, escaped] of [
+    ["darwin", "/Home A/O'Brien/runtime.json", "'/Home A/O'\"'\"'Brien/runtime.json'"],
+    ["win32", "C:\\Home A\\O'Brien\\runtime.json", "'C:\\Home A\\O''Brien\\runtime.json'"],
+  ]) {
+    const ui = await screen(async () => ({ token: "temporary" }), {
+      connectionGuide: { runtime_file: runtime, platform, server_key: "1122334455667788",
+        node_path: "node", adapter_path: "team-mcp.js", token_directory_example: "dir", token_file_example: "dir/example.token" },
+    });
+    await submit(ui.forms("connections")[0]);
+    const panel = ui.get("project-connections");
+    const commands = walk(panel).filter(n => n.tag === "pre" && n.textContent.startsWith("npm run"));
+    assert.equal(commands.length, 2);
+    for (const command of commands) assert.equal(command.textContent,
+      `npm run team:connect -- --runtime-file ${escaped} --project 1 --client both`);
+    assert.match(panel.textContent, /mcp_servers\.linker-project-1-1122334455667788/);
+    assert.match(panel.textContent, /LINKER_RUNTIME_FILE/);
+    assert.doesNotMatch(panel.textContent, /--url|LINKER_TEAM_URL|127\.0\.0\.1/);
+  }
 });

@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld("linkerSetup", Object.freeze({
   register: ({ username, password, makeOwner }) => ipcRenderer.invoke("linker:register", { username, password, makeOwner }),
   initializeOwner: (username) => ipcRenderer.invoke("linker:initialize-owner", username),
   chooseNode: () => ipcRenderer.invoke("linker:choose-node"),
+  detectNode: () => ipcRenderer.invoke("linker:detect-node"),
   saveConnection: (origin) => ipcRenderer.invoke("linker:save-connection", origin),
+  testConnection: (origin) => ipcRenderer.invoke("linker:test-connection", origin),
+  relaunch: () => ipcRenderer.invoke("linker:relaunch"),
   finish: () => ipcRenderer.invoke("linker:finish-setup")
 }));

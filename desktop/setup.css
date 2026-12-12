@@ -42,3 +42,13 @@
 form, label, input, select {
   min-width: 0;
 }
+
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#status[data-tone="ok"] {
+  color: #166534;
+}

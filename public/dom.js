@@ -1,0 +1,64 @@
+import { t } from "./i18n.js";
+
+export const $ = (id) => document.getElementById(id);
+
+export function el(tag, { className, text } = {}, children = []) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  for (const child of children) node.append(child);
+  return node;
+}
+
+const liveTranslations = new WeakMap();
+
+export function setLocalizedText(node, translate) {
+  let previous = translate();
+  node.textContent = previous;
+  liveTranslations.set(node, () => {
+    if (node.textContent === previous) {
+      previous = translate();
+      node.textContent = previous;
+    }
+  });
+  return node;
+}
+
+export function localizedTextNode(translate) {
+  return setLocalizedText(document.createTextNode(""), translate);
+}
+
+export function localizedNode(tag, translate) {
+  return setLocalizedText(el(tag), translate);
+}
+
+export function refreshLocalizedText(root) {
+  liveTranslations.get(root)?.();
+  for (const child of root.childNodes ?? []) refreshLocalizedText(child);
+}
+
+export function field(label, value = "", { name: fieldName, multiline = false, type = "text", options } = {}) {
+  const input = el(options ? "select" : multiline ? "textarea" : "input");
+  input.name = fieldName;
+  if (!options && !multiline) input.type = type;
+  if (options) input.append(...options.map(([value, label]) => {
+    const option = el("option", { text: label }); option.value = value; return option;
+  }));
+  input.value = value;
+  input.required = true;
+  if (!options) input.maxLength = multiline ? 4000 : 200;
+  const caption = typeof label === "function" ? localizedTextNode(label) : document.createTextNode(label);
+  return el("label", {}, [caption, input]);
+}
+
+export function shortDate(value) {
+  const match = typeof value === "string" && value.match(/^\d{4}-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/);
+  const date = el(match ? "time" : "span", { text: match ? `${match[1]}/${match[2]} ${match[3]}` : value || t("common.unrecorded") });
+  if (value) date.setAttribute("title", value);
+  if (match) date.setAttribute("datetime", value.replace(" ", "T"));
+  return date;
+}
+
+export const STATUS_KEYS = ["blocked", "active", "planned", "done"];
+export const statusLabel = (status) => STATUS_KEYS.includes(status) || status === "cancelled" ? t(`status.${status}`) : status;
+export const decisionStatusLabel = (status) => ({ approved: t("common.approved"), rejected: t("common.rejected"), superseded: t("decision.superseded"), pending: t("proposal.pending") })[status] ?? status;

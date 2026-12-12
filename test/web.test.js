@@ -149,16 +149,14 @@ test("SSE로 새 메시지를 받는다(웹이 아닌 경로로 넣은 것도)",
 test("화면 파일에 innerHTML이 없고 정적 파일만 제공한다", () =>
   withWeb(async ({ base }) => {
     const html = await (await fetch(base)).text();
-    const js = await (await fetch(`${base}/app.js`)).text();
-    const i18nRes = await fetch(`${base}/i18n.js`);
-    assert.equal(i18nRes.status, 200);
-    assert.equal(i18nRes.headers.get("content-type"), "text/javascript; charset=utf-8");
-    const i18nJs = await i18nRes.text();
-    const draftsRes = await fetch(`${base}/drafts.js`);
-    assert.equal(draftsRes.status, 200);
-    assert.equal(draftsRes.headers.get("content-type"), "text/javascript; charset=utf-8");
-    const draftsJs = await draftsRes.text();
-    assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(html + js + i18nJs + draftsJs));
+    const unsafe = /innerHTML|outerHTML|insertAdjacentHTML|document\.write/;
+    assert.doesNotMatch(html, unsafe);
+    for (const module of ["app", "dom", "i18n", "drafts", "overview", "connection-guide", "connections"]) {
+      const res = await fetch(`${base}/${module}.js`);
+      assert.equal(res.status, 200, module);
+      assert.equal(res.headers.get("content-type"), "text/javascript; charset=utf-8");
+      assert.doesNotMatch(await res.text(), unsafe, module);
+    }
     assert.match(html, /white-space:\s*pre-wrap/);
     assert.equal((await fetch(`${base}/src/store.js`)).status, 404);
   }));

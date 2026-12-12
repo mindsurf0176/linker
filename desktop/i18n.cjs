@@ -53,6 +53,10 @@ const messages = {
     languageErrorDetail: "앱 데이터 폴더의 권한을 확인해 주세요.",
     invalidLanguage: "한국어 또는 English를 선택해 주세요.",
     invalidOrigin: "팀 서버의 HTTPS 주소만 입력하세요. 예: {example}",
+    testTlsError: "TLS 인증서를 확인하지 못했습니다. 기기에 팀 서버 인증서(CA)가 신뢰되어 있는지 확인하세요.",
+    testNetworkError: "팀 서버({origin})에 연결할 수 없습니다. 주소·포트·네트워크를 확인하세요.",
+    testUnexpectedStatus: "팀 서버가 예상하지 못한 응답(HTTP {status})을 반환했습니다. 주소를 확인하세요.",
+    detectNodeNotFound: "지원하는 Node 실행 파일(24.22.3 이상 또는 26 계열)을 찾지 못했습니다. 직접 선택해 주세요.",
     accountExists: "이미 있는 계정입니다. 기존 계정 지정 영역을 사용하세요.",
     ownerRequired: "계정을 만들고 최초 소유자를 직접 지정해 주세요."
   },
@@ -93,6 +97,10 @@ const messages = {
     languageErrorDetail: "Check the permissions on the app data folder.",
     invalidLanguage: "Select 한국어 or English.",
     invalidOrigin: "Enter your team server’s HTTPS address, such as {example}.",
+    testTlsError: "TLS certificate verification failed. Ensure the server CA certificate is trusted on this device.",
+    testNetworkError: "Could not reach the team server at {origin}. Check the address, port, and network.",
+    testUnexpectedStatus: "The team server returned an unexpected status (HTTP {status}). Verify the URL.",
+    detectNodeNotFound: "No supported Node executable (24.22.3+ or 26.x) was found automatically. Choose one manually.",
     accountExists: "That account already exists. Use the existing account section.",
     ownerRequired: "Create an account and assign the first owner."
   }

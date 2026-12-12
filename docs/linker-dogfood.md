@@ -79,9 +79,9 @@ node node_modules/electron/install.js
 npm run desktop:win
 ```
 
-1. Open connection setup in the installed app. Enter the administrator's HTTPS origin and save the team server address. If the local team is already open, open connection and local account settings from the Linker menu.
-2. Quit and reopen the app, then sign in with your shared-server account. If the server connection fails, check the address and certificate trust in setup. To return to the local team, explicitly select the local-team option for the next launch, then restart. The modes use separate databases. Accounts and conversations stay in their original DB.
-3. The team UI uses Electron's built-in Node. Project MCP requires a separate Node executable in the range `^24.22.3 || ^26.0.0`. For shared mode, register the teammate device's absolute Node path with the commands below. For local desktop MCP, choose `node` or `node.exe` in the app's Node setup for AI connections and use the displayed local connection configuration.
+1. Open connection setup in the installed app. Enter the administrator's HTTPS origin and click **Test connection** to verify TLS and server reachability before saving, then save the team server address. After saving, click **Restart now** (or quit and reopen the app). If the local team is already open, open connection and local account settings from the Linker menu.
+2. Sign in with your shared-server account. If the server connection fails, check the address and certificate trust in setup. To return to the local team, explicitly select the local-team option for the next launch, then restart. The modes use separate databases. Accounts and conversations stay in their original DB.
+3. The team UI uses Electron's built-in Node. Project MCP requires a separate Node executable in the range `^24.22.3 || ^26.0.0`. For shared mode, `npm run team:connect` (or the commands below) registers your supported Node executable. For local desktop MCP, keep the app open and run the copied command with `--runtime-file`. For manual configuration, use **Find Node automatically** or choose the Node executable in setup.
 
 The desktop menu and setup window default to Korean if the OS/Electron locale begins with `ko` and in English otherwise. Select **한국어** (KO) or **English** (EN) in the **Language / 언어** menu or setup window.
 
@@ -91,7 +91,28 @@ v1 provides unsigned development builds. Apple notarization, Windows code signin
 
 Each teammate needs a supported Node executable and a checkout of this repository. Run `npm ci` at the repository root. In the shared board's project settings, open your AI connections. Enter a name and expiration time (up to 30 days) and select the documents and decisions the AI may read. Before issuing the connection, check the project ID and access to the shared goal, tasks, and handoffs. Confirm the reviewed scope and issue the connection.
 
-The raw token appears once. Store each connection's token in a separate file you own. On macOS or Linux, create the file as shown below and paste the raw token on one line in an editor. Confirm the saved file is a regular file you own with mode `0600`. Keep the raw token out of command arguments, environment variables, configuration text, chat, and repositories.
+The token appears once. Run the command from **2-Step Quick Setup** at the repository root and paste the token at the hidden prompt. The CLI checks access and item counts through `GET /api/projects/<id>/connection-summary`. Update older servers if this endpoint returns 404. Use `--ca <cert.pem>` for a private CA.
+
+The default registration name is `linker-project-<id>-<key>`. The key is the first 16 hex digits of the SHA-256 digest of the server origin or absolute desktop runtime path. The local desktop command uses `--runtime-file` instead of `--url` because ports can change on restart. The adapter rereads the file and verifies the running app on each call.
+
+The default token file is `~/.local/share/linker/<key>/project-<id>.token` (POSIX `0600`) or `%LOCALAPPDATA%\Linker\<key>\project-<id>.token` (Windows user-only ACL). Existing paths and registrations are left in place.
+
+- Use `--force` to rotate the token for a matching configuration. Choose another `--name` and `--token-file` if a different server already uses that name.
+- On registration errors the original token stays in place. The CLI rolls back only newly created registrations whose settings still match. Check the named client if rollback fails.
+- `--print-only` saves the token and prints commands without registering clients. On first setup a missing client CLI also produces manual instructions.
+
+```bash
+# Quick setup (prompts for hidden token input; never pass --token)
+npm run team:connect -- --url https://linker.example.test:8443 --project 2 --client both
+
+# Verify an existing token file and live server permissions later
+npm run team:connect -- verify \
+  --url https://linker.example.test:8443 \
+  --project 2 \
+  --token-file "$HOME/.local/share/linker/35edc51673ee11db/project-2.token"
+```
+
+To configure files and MCP clients manually instead, store each connection's token in a separate file you own. On macOS or Linux, create the file as shown below and paste the raw token on one line in an editor. Confirm the saved file is a regular file you own with mode `0600`. Keep the raw token out of command arguments, environment variables, configuration text, chat, and repositories.
 
 ```bash
 umask 077

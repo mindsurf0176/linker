@@ -1,12 +1,9 @@
 const { createHash } = require("node:crypto");
 
+const { serverOrigin } = require("../src/connection-policy.cjs");
+
 function parseSharedOrigin(input) {
-  if (typeof input !== "string" || input.length > 512) throw new Error("origin");
-  const value = input.trim();
-  if (!/^https:\/\/[^\s/\\?#@%]+\/?$/i.test(value)) throw new Error("origin");
-  const url = new URL(value);
-  if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/") throw new Error("origin");
-  return url.origin;
+  return serverOrigin(input, { local: false });
 }
 
 function isSharedURL(value, origin) {

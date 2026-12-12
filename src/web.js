@@ -1,3 +1,6 @@
+import policy from "./connection-policy.cjs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
@@ -21,6 +24,10 @@ const STATIC = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
+  ["/dom.js", ["dom.js", "text/javascript; charset=utf-8"]],
+  ["/overview.js", ["overview.js", "text/javascript; charset=utf-8"]],
+  ["/connection-guide.js", ["connection-guide.js", "text/javascript; charset=utf-8"]],
+  ["/connections.js", ["connections.js", "text/javascript; charset=utf-8"]],
   ["/drafts.js", ["drafts.js", "text/javascript; charset=utf-8"]],
   ["/i18n.js", ["i18n.js", "text/javascript; charset=utf-8"]],
 ]);
@@ -114,6 +121,21 @@ function sharedSettings(shared) {
     throw new Error("공유 모드는 정확한 HTTPS origin, IP 바인드 주소와 TLS 인증서·키가 필요합니다.");
   }
   return { url, bind, key, cert };
+}
+
+function connectionGuide(sharedOrigin, port, projectId) {
+  if (sharedOrigin) return { shared_origin: sharedOrigin, server_key: policy.serverKey(sharedOrigin) };
+  const runtime = process.versions.electron ? process.env.LINKER_RUNTIME_FILE || null : null;
+  const key = policy.serverKey(runtime || new URL(`http://127.0.0.1:${port}`).origin);
+  const tokenFile = policy.defaultTokenFile(projectId, { key });
+  return {
+    server_key: key, runtime_file: runtime, platform: process.platform,
+    node_path: process.versions.electron ? process.env.LINKER_MCP_NODE || null : process.execPath,
+    adapter_path: fileURLToPath(new URL("./team-mcp.js", import.meta.url)),
+    codex_config_example: join(homedir(), ".codex", "config.toml"),
+    claude_config_example: fileURLToPath(new URL("../.mcp.json", import.meta.url)),
+    token_directory_example: dirname(tokenFile), token_file_example: tokenFile,
+  };
 }
 
 export function createWebServer(store, { sessionNow, runtimeVerifier, shared } = {}) {
@@ -280,11 +302,12 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
       return res.end(markdown ? decisionMarkdown(bundle, langFromRequest(req)) : `${JSON.stringify(bundle, null, 2)}\n`);
     }
 
-    const projectRoute = url.pathname.match(/^\/api\/projects\/(\d+)\/(context|documents|decisions|tasks|overlaps|proposals|goal|connections|audit)(?:\/(\d+))?(?:\/(entries|resolve|revoke|history|restore))?$/);
+    const projectRoute = url.pathname.match(/^\/api\/projects\/(\d+)\/(context|connection-summary|documents|decisions|tasks|overlaps|proposals|goal|connections|audit)(?:\/(\d+))?(?:\/(entries|resolve|revoke|history|restore))?$/);
     if (team && projectRoute) {
       if (url.search) throw new HttpError(400, "지원하지 않는 필터");
       const [, project, resource, item, suffix] = projectRoute;
       const actions = {
+        "GET:connection-summary": "get_connection_summary",
         "GET:context": "get_project_context", "GET:documents:item": "get_context_document", "GET:decisions:item": "get_decision",
         "GET:tasks": "list_tasks", "POST:tasks": "create_task", "POST:tasks:item": "update_task",
         "POST:tasks:item:entries": "append_task_entry", "POST:overlaps": "check_scope_overlap",
@@ -303,8 +326,8 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
       const auth = authorization !== undefined ? { bearer: authorization.startsWith("Bearer ") ? authorization.slice(7) : "" }
         : { accountId: requireMember(sessionFrom(req)).id };
       const result = store.projectRequest(auth, parseId(project), action, { ...body, ...(item ? { id: parseId(item) } : {}) });
-      if (settings && action === "get_project_context" && auth.accountId !== undefined) {
-        result.connection_guide = { shared_origin: settings.url.origin };
+      if (action === "get_project_context" && auth.accountId !== undefined) {
+        result.connection_guide = connectionGuide(settings?.url.origin, req.socket.localPort, Number(project));
       }
       return sendJson(res, 200, result);
     }

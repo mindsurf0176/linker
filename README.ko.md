@@ -113,7 +113,7 @@ npm run demo      # 영어 체험은 `npm run demo:en`
 
 ## 팀 MCP 도구 9개
 
-[src/team-mcp.js](src/team-mcp.js)(로컬 HTTP 또는 공유 HTTPS 대상 stdio 어댑터) 또는 `https://<팀 서버>/mcp/projects/<프로젝트 번호>`(Streamable HTTP + `Authorization: Bearer <토큰>`)로 Codex·Claude를 연결할 수 있습니다. 상세 설정은 [Codex · Claude MCP 연결](docs/linker-dogfood.ko.md#3-codex--claude-mcp-연결)을 참고하세요.
+`npm run team:connect` 한 줄 명령(숨김 입력/stdin으로 토큰을 받아 라이브 서버 확인·`0600` 토큰 파일 저장·Codex/Claude MCP 등록까지 한 번에 처리, 명령 인수·설정 파일에 토큰 미포함)이나 수동 [src/team-mcp.js](src/team-mcp.js) · Streamable HTTP(`https://<팀 서버>/mcp/projects/<프로젝트 번호>`, `Authorization: Bearer <토큰>`)로 연결할 수 있습니다. 상세 설정과 `verify` 점검은 [Codex · Claude MCP 연결](docs/linker-dogfood.ko.md#3-codex--claude-mcp-연결)을 참고하세요.
 
 | 도구 | 성격 | 설명 |
 |---|---|---|
@@ -122,7 +122,7 @@ npm run demo      # 영어 체험은 `npm run demo:en`
 | `get_decision` | 읽기 | 허가된 프로젝트 결정 한 건과 교체 사슬 조회 |
 | `list_tasks` | 읽기 | 공유 작업·기록·구조화 인계 조회 |
 | `create_task` | 쓰기 | 자기 작업 또는 `source_handoff_id` 후속 작업 등록 |
-| `update_task` | 쓰기 | 현재 계정·연결 소유 작업 수정 |
+| `update_task` | 쓰기 | 현재 계정·연결 소유 작업 수정 (생략한 설명·상태·링크 유지) |
 | `append_task_entry` | 쓰기 | 작업 결과·제안·구조화 인계 추가 |
 | `check_scope_overlap` | 읽기 | 진행 중 작업의 `repo_id` + `file`/`dir` 범위 겹침 경고 조회 |
 | `propose_change` | 쓰기 | 목표·문서·결정 변경 제안 등록 |
@@ -154,10 +154,12 @@ npm run demo      # 영어 체험은 `npm run demo:en`
 
 | 명령 | 용도 |
 |---|---|
-| `npm test` | 전체 자동화 테스트 실행 |
+| `npm test` | Node 자동 테스트 실행 |
+| `npm run test:electron` | 격리 프로필에서 전체 선택·발급과 앱 재실행 후 연결 확인 |
 | `npm run demo` / `npm run demo:en` | 한국어 또는 영어 인메모리 체험 서버 실행 |
 | `npm run web` | 웹 서버 시작 (기본 `http://127.0.0.1:4177`, `LINKER_SHARED_ORIGIN`으로 HTTPS 공유) |
 | `npm run team:mcp` | 팀 MCP stdio 어댑터 실행 |
+| `npm run team:connect` | 숨김 입력 토큰으로 서버 확인·`0600` 파일 저장·Codex/Claude MCP 등록 (`verify`로 재확인) |
 | `npm run team:backup` | 팀 SQLite DB 백업 생성·무결성 검사·복원 (`0600`) |
 | `npm run desktop` | 소스에서 Electron 데스크톱 앱 실행 |
 | `npm run desktop:mac` / `npm run desktop:win` | 미서명 macOS(DMG/ZIP) 또는 Windows x64(NSIS) 개발 빌드 생성 |

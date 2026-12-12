@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -77,6 +78,35 @@ test("context・ID・新文書は明示許可のみ、会話・全体ボード�
   assert.ok(f.db.prepare("SELECT outcome FROM project_audit WHERE outcome='denied:404'").all().length >= 4);
 });
 
+test("연결 확인은 1MiB 초과 프로젝트에서도 인증한 범위의 요약만 반환한다", async (t) => {
+  const f = await fixture(t);
+  const document_ids = Array.from({ length: 100 }, (_, i) => f.human("save_document", {
+    request_key: requestKey(), title: `문서 ${i}`, body: "한".repeat(4000),
+  }).id);
+  const c = f.human("issue_connection", { request_key: requestKey(), label: "large", document_ids,
+    decision_ids: [f.decision.id, f.decision.id], expires_at: "2026-12-02T00:00:00.000Z" });
+  assert.ok(Buffer.byteLength(JSON.stringify(f.ai("get_project_context", {}, c))) > 1024 * 1024);
+  const base = await f.web();
+  const url = `${base}/api/projects/1/connection-summary`;
+  const headers = { Authorization: `Bearer ${c.token}` };
+  const response = await fetch(url, { headers });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    project: { id: 1, name: "general" },
+    access: { account_id: f.alice.id, connection_id: c.id },
+    documentCount: 100, decisionCount: 1,
+  });
+  const audit = f.db.prepare("SELECT * FROM project_audit ORDER BY id DESC LIMIT 1").get();
+  assert.equal(audit.action, "get_connection_summary");
+  assert.equal(audit.returned_refs, "[]");
+  const login = await postJson(`${base}/api/login`, { username: "alice", password });
+  const Cookie = login.headers.get("set-cookie").split(";")[0];
+  assert.equal((await fetch(url, { headers: { Cookie } })).status, 403);
+  assert.equal((await fetch(`${base}/api/projects/${f.other.id}/connection-summary`, { headers })).status, 403);
+  f.human("revoke_connection", { request_key: requestKey(), id: c.id, expected_revision: 1 });
+  assert.equal((await fetch(url, { headers })).status, 403);
+});
+
 test("발급 응답 유실은 같은 연결과 비밀 없는 영수증만 재전송한다", async (t) => {
   const f = await fixture(t);
   const args = { request_key: requestKey(), label: "lost-response", document_ids: [f.doc.id], decision_ids: [], expires_at: "2026-12-02T00:00:00.000Z" };
@@ -132,6 +162,39 @@ test("AIは自分の接続作業だけ変更し、本人・revision・担当は�
   denied(() => f.ai("update_task", task({ id: created.task.id, expected_revision: 4 })), 403);
 });
 
+test("작업을 수정할 때 생략한 필드는 보존하고 명시한 빈 값은 반영한다", async (t) => {
+  const f = await fixture(t);
+  const fields = { description: "진행 중", links: ["https://example.test/pr/5"], status: "active" };
+  const { task: created } = f.ai("create_task", task(fields));
+  const edit = task({ id: created.id, expected_revision: 1, title: "새 제목" });
+  const { task: updated } = f.ai("update_task", edit);
+  assert.equal(updated.title, edit.title);
+  for (const [field, value] of Object.entries(fields)) assert.deepEqual(updated[field], value);
+  assert.deepEqual(f.ai("update_task", edit).task, updated);
+  denied(() => f.ai("update_task", { ...edit, links: [] }), 409);
+  const reset = { description: "", links: [], status: "planned" };
+  const resetEdit = task({ id: created.id, expected_revision: 2 });
+  const { task: cleared } = f.ai("update_task", { ...resetEdit, ...reset });
+  for (const [field, value] of Object.entries(reset)) assert.deepEqual(cleared[field], value);
+  denied(() => f.ai("update_task", resetEdit), 409);
+});
+
+test("구버전에서 기본값을 넣어 저장한 작업 수정 영수증도 같은 키로 재조회한다", async (t) => {
+  const f = await fixture(t);
+  const { task: created } = f.ai("create_task", task());
+  const edit = task({ id: created.id, expected_revision: 1 });
+  const result = f.ai("update_task", edit);
+  const oldPayload = {
+    a: { description: "", expected_revision: 1, id: created.id, links: [], request_key: edit.request_key,
+      resources: [{ kind: "file", path: "src/a", repo_id: "app" }], status: "planned", title: edit.title },
+    action: "update_task", projectId: 1,
+  };
+  const oldHash = createHash("sha256").update(JSON.stringify(oldPayload)).digest("hex");
+  f.db.prepare("UPDATE project_requests SET fingerprint=? WHERE request_key=?").run(oldHash, edit.request_key);
+  assert.deepEqual(f.ai("update_task", edit), result);
+  denied(() => f.ai("update_task", { ...edit, status: "done" }), 409);
+});
+
 test("人だけが目標・文書・決定を変更し、提案承認は同じtransaction", async (t) => {
   const f = await fixture(t);
   const goal = f.human("save_goal", { request_key: requestKey(), expected_revision: 0, body: "目標" });
@@ -182,6 +245,39 @@ test("チャネル撤回・再加入とチーム撤回・再加入は旧接続�
   f.store.setMembership("bob", false); f.store.setMembership("bob", true);
   denied(() => f.ai("get_project_context", {}, f.b), 403);
   assert.equal(f.db.prepare("SELECT count(*) AS n FROM ai_connections WHERE revoked_at IS NOT NULL").get().n, 2);
+});
+
+test("기존 팀 DB를 다시 열면 소속 철회로 실제 폐기된 연결만 한 번씩 감사한다", async (t) => {
+  const f = await fixture(t);
+  const old = f.human("issue_connection", { request_key: requestKey(), label: "old",
+    document_ids: [], decision_ids: [], expires_at: "2026-12-02T00:00:00.000Z" });
+  f.human("revoke_connection", { request_key: requestKey(), id: old.id, expected_revision: 1 });
+  f.db.exec(`
+    DROP TRIGGER revoke_team_connections_v2;
+    DROP TRIGGER revoke_channel_connections_v2;
+    CREATE TRIGGER revoke_team_connections AFTER UPDATE OF is_member ON team_accounts
+      BEGIN SELECT RAISE(ABORT, 'legacy team trigger'); END;
+    CREATE TRIGGER revoke_channel_connections AFTER DELETE ON channel_members
+      BEGIN SELECT RAISE(ABORT, 'legacy channel trigger'); END;
+  `);
+  const migrated = openStore(f.dbPath, undefined, { mode: "team" });
+  try {
+    for (let i = 0; i < 2; i++) {
+      migrated.setChannelMembership(1, f.alice.id, false);
+      migrated.setChannelMembership(1, f.alice.id, true);
+      migrated.setMembership("bob", false);
+      migrated.setMembership("bob", true);
+    }
+    migrated.setChannelMembership(1, f.bob.id, false);
+  } finally { migrated.close(); }
+  const events = f.db.prepare(`SELECT a.connection_id,a.created_at,c.revoked_at,c.revision
+    FROM project_audit a JOIN ai_connections c ON c.id=a.connection_id
+    WHERE a.action='membership_revoke' ORDER BY a.id`).all();
+  assert.deepEqual(events.map((e) => e.connection_id), [f.a.id, f.b.id]);
+  for (const event of events) {
+    assert.equal(event.created_at, event.revoked_at);
+    assert.equal(event.revision, 2);
+  }
 });
 
 test("期限切れは照会と再送を拒否する", async (t) => {
@@ -390,7 +486,7 @@ test("SDKクライアント2個が実stdio→HTTPで照会→作業→重複→�
     assert.equal(context.error, false); assert.equal(context.data.documents.length, 1);
     assert.equal((await call(client, "get_context_document", { id: f.hidden.id })).error, true);
   }
-  const first = await call(clients[0], "create_task", task({ status: "active" }));
+  const first = await call(clients[0], "create_task", task({ status: "active", description: "SDK", links: ["https://example.test/1"] }));
   assert.equal(first.error, false);
   assert.equal(first.data.task.owner_account_id, f.alice.id);
   const second = await call(clients[1], "create_task", task());
@@ -401,6 +497,8 @@ test("SDKクライアント2個が実stdio→HTTPで照会→作業→重複→�
   assert.equal((await call(clients[1], "list_tasks")).data.tasks[0].entries[0].body, "合成引継ぎ");
   const update = await call(clients[0], "update_task", task({ id: first.data.task.id, expected_revision: 2, status: "done" }));
   assert.equal(update.error, false);
+  assert.equal(update.data.task.description, "SDK");
+  assert.deepEqual(update.data.task.links, ["https://example.test/1"]);
   const proposal = await call(clients[1], "propose_change", { request_key: requestKey(), kind: "document", target_id: f.doc.id, expected_revision: 1, title: "合成提案", body: "提案内容" });
   assert.equal(proposal.error, false);
   assert.equal((await call(clients[0], "get_decision", { id: f.decision.id })).error, false);

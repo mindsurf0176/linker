@@ -10,6 +10,8 @@ const messages = {
     sharedAddress: "팀 서버 HTTPS 주소",
     sharedPlaceholder: "https://team.example.com",
     saveAddress: "팀 서버 주소 저장",
+    testConnection: "연결 테스트",
+    restartApp: "지금 다시 시작",
     useLocal: "다시 열 때 로컬 팀 사용",
     localHelp: "이 앱의 로컬 팀 DB를 사용합니다. 기존 DB는 자동으로 가져오지 않습니다.",
     createAccount: "계정 만들기",
@@ -22,6 +24,7 @@ const messages = {
     nodeHeading: "AI 연결용 Node",
     nodeHelp: "팀 앱은 Electron의 Node를 사용합니다. MCP는 별도 Node 24.22.3 이상(24 계열) 또는 26 계열을 직접 선택합니다. Electron 실행 파일은 받지 않습니다.",
     chooseNode: "Node 실행 파일 직접 선택",
+    detectNode: "Node 자동 찾기",
     secretsHelp: "연결 비밀과 Codex/Claude 설정은 자동 저장하지 않습니다.",
     finish: "로컬 팀 열기",
     invalidAddress: "저장된 연결 주소를 읽지 못했습니다. 주소를 다시 저장하거나 로컬 팀을 선택하세요.",
@@ -31,6 +34,8 @@ const messages = {
     dataPath: "앱 데이터 폴더: {path}",
     noNode: "Node를 고르지 않았습니다. 팀 앱은 사용할 수 있으며 MCP 연결은 설정 후 사용할 수 있습니다.",
     connectionSaved: "연결 설정을 저장했습니다. 앱을 완전히 종료한 뒤 다시 여세요.",
+    testSuccess: "서버 응답을 확인했습니다.",
+    nodeDetected: "지원하는 Node 실행 파일을 찾아 저장했습니다.",
     setupError: "설정을 마치지 못했습니다. 앱을 다시 실행한 뒤 다시 시도해 주세요."
   },
   en: {
@@ -43,6 +48,8 @@ const messages = {
     sharedAddress: "Team server HTTPS address",
     sharedPlaceholder: "https://team.example.com",
     saveAddress: "Save team server address",
+    testConnection: "Test connection",
+    restartApp: "Restart now",
     useLocal: "Use the local team on next launch",
     localHelp: "This app uses a local team database. Linker does not automatically import existing databases.",
     createAccount: "Create an account",
@@ -55,6 +62,7 @@ const messages = {
     nodeHeading: "Node for AI connections",
     nodeHelp: "The team app uses Electron’s built-in Node. To use MCP, select a separate Node executable from the 24.x series (24.22.3 or later) or the 26.x series. Electron executables are unsupported.",
     chooseNode: "Choose Node executable",
+    detectNode: "Find Node automatically",
     secretsHelp: "Linker does not automatically save connection secrets or Codex and Claude settings.",
     finish: "Open local team",
     invalidAddress: "Linker couldn’t read the saved server address. Save the address again or choose the local team.",
@@ -64,6 +72,8 @@ const messages = {
     dataPath: "App data folder: {path}",
     noNode: "No Node executable selected. The team app is available. Choose Node to enable MCP connections.",
     connectionSaved: "Connection settings saved. Quit Linker completely, then open it again.",
+    testSuccess: "Verified connection to the team server.",
+    nodeDetected: "Found and saved a supported Node executable.",
     setupError: "Couldn’t complete setup. Restart Linker and try again."
   }
 };
@@ -72,7 +82,17 @@ let busy = false;
 let currentLang = "ko";
 let latestState;
 let statusKey;
+let statusTone = "";
 const t = (key, vars = {}) => messages[currentLang][key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+
+function setStatus(key, text, tone = "") {
+  statusKey = key;
+  statusTone = tone;
+  const el = $("status");
+  if (tone) el.dataset.tone = tone;
+  else delete el.dataset.tone;
+  el.textContent = text;
+}
 
 function renderLanguage(lang) {
   currentLang = lang === "en" ? "en" : "ko";
@@ -117,8 +137,7 @@ async function act(callback, { languageOnly = false } = {}) {
   if (busy) return;
   busy = true;
   if (!languageOnly) {
-    statusKey = undefined;
-    $("status").textContent = "";
+    setStatus(undefined, "", "");
   }
   const controls = [...document.querySelectorAll("button,input,select")];
   const disabled = controls.map((control) => control.disabled);
@@ -127,20 +146,26 @@ async function act(callback, { languageOnly = false } = {}) {
     const state = await callback();
     controls.forEach((control, index) => { control.disabled = disabled[index]; });
     if (state.error) {
-      statusKey = undefined;
-      $("status").textContent = state.error;
+      setStatus(undefined, state.error, "error");
+      return;
+    }
+    if (state.ok && state.origin) {
+      setStatus("testSuccess", t("testSuccess"), "ok");
+      $("status").focus();
       return;
     }
     if (!state.ok) render(state, languageOnly);
     if (state.connectionSaved) {
-      statusKey = "connectionSaved";
-      $("status").textContent = t(statusKey);
+      setStatus("connectionSaved", t("connectionSaved"), "ok");
+      $("restart-app").hidden = false;
+      $("status").focus();
+    } else if (state.nodeDetected) {
+      setStatus("nodeDetected", t("nodeDetected"), "ok");
       $("status").focus();
     }
   } catch {
     controls.forEach((control, index) => { control.disabled = disabled[index]; });
-    statusKey = "setupError";
-    $("status").textContent = t(statusKey);
+    setStatus("setupError", t("setupError"), "error");
   } finally { busy = false; }
 }
 for (const lang of ["ko", "en"]) {
@@ -155,6 +180,13 @@ $("shared-form").addEventListener("submit", (event) => {
   const origin = $("shared-origin").value;
   act(() => window.linkerSetup.saveConnection(origin));
 });
+$("test-connection").addEventListener("click", () => {
+  const origin = $("shared-origin").value;
+  act(() => window.linkerSetup.testConnection(origin));
+});
+$("restart-app").addEventListener("click", () => {
+  act(() => window.linkerSetup.relaunch());
+});
 $("use-local").addEventListener("click", () => act(() => window.linkerSetup.saveConnection(null)));
 $("register").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -165,6 +197,7 @@ $("register").addEventListener("submit", (event) => {
 });
 $("owner").addEventListener("submit", (event) => { event.preventDefault(); const name = $("owner-name").value; act(() => window.linkerSetup.initializeOwner(name)); });
 $("choose-node").addEventListener("click", () => act(() => window.linkerSetup.chooseNode()));
+$("detect-node").addEventListener("click", () => act(() => window.linkerSetup.detectNode()));
 $("finish").addEventListener("click", () => act(() => window.linkerSetup.finish()));
 window.linkerSetup.onLangChanged(renderLanguage);
 act(() => window.linkerSetup.status());

@@ -198,7 +198,8 @@ test("setup renderer translates every setup.html key and switches state messages
   });
   const ownerSubmit = makeNode("owner-submit");
   const i18nElements = [...html.matchAll(/data-i18n="([^"]+)"/g)].map((m, index) => {
-    const snippet = html.slice(Math.max(0, m.index - 80), m.index + 40);
+    const tagStart = html.lastIndexOf("<", m.index);
+    const snippet = html.slice(tagStart >= 0 ? tagStart : Math.max(0, m.index - 80), m.index + 40);
     const idMatch = snippet.match(/\bid="([^"]+)"/);
     const n = idMatch && nodes.has(idMatch[1]) ? nodes.get(idMatch[1]) : makeNode(idMatch?.[1] ?? `anon-${index}`);
     n.dataset.i18n = m[1];
@@ -274,4 +275,236 @@ test("setup renderer translates every setup.html key and switches state messages
   get("use-local").listeners.click();
   await flush();
   assert.match(get("connection-state").textContent, /couldn’t read the saved server address/);
+});
+
+test("linker:test-connection, linker:relaunch, and linker:detect-node enforce trusted setup frame and work cleanly", async (t) => {
+  const { mkdtempSync, rmSync } = realRequire("node:fs");
+  const { join, dirname } = realRequire("node:path");
+  const { tmpdir } = realRequire("node:os");
+  const realDesktopDir = dirname(realRequire.resolve("../desktop/main.cjs"));
+
+  async function customStartup({ mode = "shared", httpsImpl, execFileImpl } = {}) {
+    const profileDir = mkdtempSync(join(tmpdir(), "linker-desktop-test-"));
+    t.after(() => rmSync(profileDir, { recursive: true, force: true }));
+    const app = new EventEmitter();
+    let relaunched = 0;
+    let exitedCode = null;
+    const windows = [];
+    const writes = [];
+    const handlers = new Map();
+    Object.assign(app, {
+      getPath: () => profileDir,
+      setName() {},
+      requestSingleInstanceLock: () => true,
+      whenReady: () => new Promise(() => {}),
+      relaunch: () => { relaunched++; },
+      exit: (code) => { exitedCode = code; },
+      quit() {},
+    });
+    class BrowserWindow extends EventEmitter {
+      constructor(options) {
+        super(); this.options = options;
+        const session = new EventEmitter();
+        Object.assign(session, { webRequest: { onBeforeRequest() {} }, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} });
+        const contents = new EventEmitter();
+        Object.assign(contents, { session, getURL: () => this.url, setWindowOpenHandler() {}, isDestroyed: () => this.closed, mainFrame: {}, send() {} });
+        this.webContents = contents;
+        windows.push(this);
+      }
+      async loadURL(url) {
+        this.url = url; this.webContents.mainFrame.url = url;
+        if (url.startsWith("https:")) this.webContents.emit("did-navigate", {}, url, 200);
+      }
+      close() { this.destroy(); }
+      destroy() { this.closed = true; this.emit("closed"); }
+      isDestroyed() { return Boolean(this.closed); }
+      show() { this.shown = true; }
+    }
+    const noop = async () => {};
+    const fsPromises = {
+      mkdir: noop, unlink: noop, chmod: noop,
+      realpath: async (p) => p,
+      stat: async () => ({ isFile: () => true }),
+      readFile: async () => mode === "shared" ? JSON.stringify({ sharedOrigin: origin }) : "{invalid-json",
+      writeFile: async (_p, c) => writes.push(JSON.parse(c)),
+      rename: noop,
+    };
+    const electron = {
+      app, BrowserWindow,
+      ipcMain: { handle: (k, fn) => handlers.set(k, fn) },
+      Menu: { buildFromTemplate: (items) => items, setApplicationMenu: (items) => { app.menu = items; } },
+      dialog: { showErrorBox() {} },
+    };
+    const context = {
+      require: (id) => {
+        if (id === "electron") return electron;
+        if (id === "node:fs/promises") return fsPromises;
+        if (id === "node:https" && httpsImpl) return httpsImpl;
+        if (id === "node:child_process" && execFileImpl) return { execFile: execFileImpl };
+        return realRequire(id);
+      },
+      __dirname: realDesktopDir, URL,
+      process: {
+        env: { PATH: "/bad/bin:/opt/homebrew/bin", LANG: "en_US.UTF-8" },
+        platform: "darwin",
+      },
+      setTimeout, clearTimeout, queueMicrotask,
+    };
+    const ctx = await runInNewContext(
+      `${source}\nlaunch().then(() => ({ setLocalStore: (s) => { store = s; } }))`,
+      context,
+    );
+    const bootstrap = await ctx;
+    return { app, windows, handlers, writes, context, setLocalStore: bootstrap.setLocalStore, getRelaunched: () => relaunched, getExited: () => exitedCode };
+  }
+
+  let nextOutcome = { statusCode: 401 };
+  const httpsImpl = {
+    request(_url, _opts, cb) {
+      const listeners = {};
+      return {
+        on(ev, fn) { listeners[ev] = fn; return this; },
+        destroy(err) { listeners.error?.(err); },
+        end() {
+          queueMicrotask(() => {
+            if (nextOutcome.err) listeners.error?.(nextOutcome.err);
+            else cb({ statusCode: nextOutcome.statusCode, resume() {} });
+          });
+        },
+      };
+    },
+  };
+  const sharedEnv = await customStartup({ mode: "shared", httpsImpl });
+  await sharedEnv.app.menu[0].submenu[0].click();
+  const setupEvt = setupEvent(sharedEnv.windows[1]);
+  const untrustedEvt = setupEvent(sharedEnv.windows[0]);
+  const testConn = sharedEnv.handlers.get("linker:test-connection");
+  assert.ok((await testConn(untrustedEvt, origin)).error);
+  assert.equal((await testConn(setupEvt, "http://plain.example")).ok, false);
+
+  nextOutcome = { statusCode: 401 };
+  const connOk = await testConn(setupEvt, `${origin}/`);
+  assert.equal(connOk.ok, true);
+  assert.equal(connOk.origin, origin);
+  assert.equal(connOk.statusCode, 401);
+  nextOutcome = { statusCode: 302 };
+  const redirectRes = await testConn(setupEvt, origin);
+  assert.equal(redirectRes.ok, false);
+  assert.match(redirectRes.error, /HTTP 302/);
+  nextOutcome = { err: Object.assign(new Error("self signed"), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" }) };
+  const tlsRes = await testConn(setupEvt, origin);
+  assert.equal(tlsRes.ok, false);
+  assert.match(tlsRes.error, /TLS certificate/i);
+  assert.equal(sharedEnv.writes.length, 0);
+
+  // linker:detect-node & linker:relaunch in local mode
+  const triedPaths = [];
+  const execFileImpl = (candidate, _args, _opts, cb) => {
+    triedPaths.push(candidate);
+    let closeCb;
+    queueMicrotask(() => {
+      if (candidate === "/opt/homebrew/bin/node") cb(null, JSON.stringify({ version: "24.22.3" }));
+      else cb(new Error("unsupported"));
+      closeCb?.();
+    });
+    return { once(ev, fn) { if (ev === "close") closeCb = fn; }, kill() {} };
+  };
+  const localEnv = await customStartup({ mode: "local", execFileImpl });
+  const localSetupEvt = setupEvent(localEnv.windows[0]);
+  const detectNode = localEnv.handlers.get("linker:detect-node");
+  assert.ok((await detectNode(localSetupEvt)).error); // no local store -> denied
+  localEnv.setLocalStore({ localSetupStatus: () => ({ needs_owner: false, accounts: [] }), close() {} });
+  assert.ok((await detectNode({ sender: {}, senderFrame: {} })).error);
+  const detectState = await detectNode(localSetupEvt);
+  assert.equal(detectState.nodeDetected, true);
+  assert.equal(detectState.nodePath, "/opt/homebrew/bin/node");
+  assert.equal(triedPaths[0], "/bad/bin/node");
+  assert.equal(localEnv.context.process.env.LINKER_MCP_NODE, "/opt/homebrew/bin/node");
+  assert.deepEqual(JSON.parse(JSON.stringify(localEnv.writes.at(-1))), { nodePath: "/opt/homebrew/bin/node" });
+
+  // Relaunch must invoke app.relaunch and exit(0) after closing
+  const relaunch = localEnv.handlers.get("linker:relaunch");
+  assert.ok((await relaunch({ sender: {}, senderFrame: {} })).error);
+  const r = await relaunch(localSetupEvt);
+  assert.equal(r.ok, true);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(localEnv.getRelaunched(), 1);
+  assert.equal(localEnv.getExited(), 0);
+});
+
+test("setup renderer wires test-connection, restart-app, and detect-node in KO and EN", async () => {
+  const html = readFileSync(new URL("../desktop/setup.html", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../desktop/setup.js", import.meta.url), "utf8");
+  const nodes = new Map();
+  const ownerSubmit = { id: "owner-submit", disabled: false, attrs: {}, dataset: {}, listeners: {} };
+  const makeNode = (id, attrs = {}) => ({
+    id, attrs: { ...attrs }, dataset: {}, listeners: {}, children: [], textContent: "", value: "", placeholder: "", disabled: false, hidden: id === "restart-app",
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    replaceChildren(...items) { this.children = items; },
+    focus() { document.activeElement = this; },
+    querySelector: (sel) => id === "owner" && sel === "button" ? ownerSubmit : null,
+  });
+  const i18nElements = [...html.matchAll(/data-i18n="([^"]+)"/g)].map((m, index) => {
+    const tagStart = html.lastIndexOf("<", m.index);
+    const snippet = html.slice(tagStart >= 0 ? tagStart : Math.max(0, m.index - 80), m.index + 40);
+    const idMatch = snippet.match(/\bid="([^"]+)"/);
+    const n = idMatch && nodes.has(idMatch[1]) ? nodes.get(idMatch[1]) : makeNode(idMatch?.[1] ?? `anon-${index}`);
+    n.dataset.i18n = m[1];
+    if (idMatch) nodes.set(idMatch[1], n);
+    return n;
+  });
+  const get = (id) => { if (!nodes.has(id)) nodes.set(id, makeNode(id)); return nodes.get(id); };
+  get("lang-switch").dataset.i18nLabel = "language";
+  get("shared-origin").dataset.i18nPlaceholder = "sharedPlaceholder";
+  const document = {
+    documentElement: { lang: "en" }, body: {}, activeElement: null,
+    getElementById: get,
+    createElement: (tag) => makeNode(tag),
+    querySelectorAll: (sel) => sel === "[data-i18n]" ? i18nElements : [ownerSubmit, get("lang-ko"), get("lang-en"), get("finish")],
+  };
+  document.activeElement = document.body;
+
+  let relaunched = 0;
+  let currentLang = "en";
+  const baseStatus = () => ({
+    lang: currentLang, sharedOrigin: "", activeSharedOrigin: null, savedOriginInvalid: false,
+    sharedUnavailable: false, localAvailable: true, needs_owner: false, accounts: [{ username: "alice", is_member: true }],
+    nodePath: null, userData: "/app/data",
+  });
+  const linkerSetup = {
+    status: async () => baseStatus(),
+    setLang: async (l) => { currentLang = l; return baseStatus(); },
+    saveConnection: async () => ({ ...baseStatus(), connectionSaved: true }),
+    testConnection: async () => ({ ok: true, origin: "https://team.example.test", statusCode: 401 }),
+    relaunch: async () => { relaunched++; return { ok: true }; },
+    detectNode: async () => ({ ...baseStatus(), nodePath: "/opt/homebrew/bin/node", nodeDetected: true }),
+    register: async () => baseStatus(),
+    initializeOwner: async () => baseStatus(),
+    chooseNode: async () => baseStatus(),
+    finish: async () => ({ ok: true }),
+    onLangChanged() {},
+  };
+  runInNewContext(source, { document, window: { linkerSetup }, FormData: class { constructor() {} } });
+  const flush = () => new Promise((r) => setTimeout(r, 10));
+  await flush();
+
+  assert.equal(get("restart-app").hidden, true);
+  await get("test-connection").listeners.click();
+  await flush();
+  assert.equal(get("status").dataset.tone, "ok");
+  assert.match(get("status").textContent, /Verified connection/);
+
+  await get("shared-form").listeners.submit({ preventDefault() {} });
+  await flush();
+  assert.equal(get("restart-app").hidden, false);
+
+  await get("detect-node").listeners.click();
+  await flush();
+  assert.equal(get("node-path").textContent, "/opt/homebrew/bin/node");
+  assert.match(get("status").textContent, /Found and saved/);
+
+  await get("restart-app").listeners.click();
+  await flush();
+  assert.equal(relaunched, 1);
 });

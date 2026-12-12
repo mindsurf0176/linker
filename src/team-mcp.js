@@ -1,3 +1,4 @@
+import policy from "./connection-policy.cjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { open, lstat, realpath, readFile } from "node:fs/promises";
@@ -68,6 +69,10 @@ class TeamMcpServer extends McpServer {
   }
 }
 
+export async function restrictNewWindowsToken(path, lang) {
+  return checkWindowsAcl(path, "new-token", lang);
+}
+
 async function checkWindowsAcl(path, policy, lang) {
   const aclError = translateServerMessage("Windows ACL을 확인할 수 없습니다.", lang);
   const systemRoot = process.env.SystemRoot;
@@ -76,7 +81,7 @@ async function checkWindowsAcl(path, policy, lang) {
   const script = fileURLToPath(new URL("./windows-token-acl.ps1", import.meta.url));
   const command = await readFile(script, "utf8");
   await new Promise((resolve, reject) => {
-    // Fixed read-only commands; the user path is data in the environment, never PowerShell code.
+    // Fixed commands; the user path is data in the environment, never PowerShell code.
     // No ExecutionPolicy, profile or approval settings are changed.
     execFile(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
       shell: false, windowsHide: true, timeout: 5000, maxBuffer: 1024,
@@ -114,10 +119,21 @@ export async function readConnectionSecret(path, { lang = normalizeLang(process.
 }
 
 function teamBase(baseUrl, allowHttps, lang) {
-  const base = URL.parse(baseUrl);
-  if (!base || !(base.protocol === "http:" && base.hostname === "127.0.0.1" || allowHttps && base.protocol === "https:") || base.username || base.password
-    || base.pathname !== "/" || base.search || base.hash) throw new Error(translateServerMessage("로컬 HTTP 또는 공유 HTTPS 주소를 확인하세요.", lang));
-  return base;
+  try { return new URL(policy.serverOrigin(baseUrl, { shared: allowHttps })); }
+  catch { throw new Error(translateServerMessage("로컬 HTTP 또는 공유 HTTPS 주소를 확인하세요.", lang)); }
+}
+
+export async function resolveRuntime(runtimeFile, lang) {
+  const runtime = JSON.parse(await readProtectedFile(runtimeFile, "runtime", lang));
+  const target = teamBase(runtime.base_url, false, lang);
+  if (!/^[a-f0-9]{64}$/.test(runtime.verifier ?? "")) throw new Error();
+  const challenge = randomBytes(32).toString("hex");
+  const response = await fetch(new URL(`/api/runtime-proof?challenge=${challenge}`, target), {
+    redirect: "error", signal: AbortSignal.timeout(5000), headers: { "X-Linker-Lang": lang },
+  });
+  const proof = (await response.json()).proof;
+  if (!response.ok || !/^[a-f0-9]{64}$/.test(proof ?? "") || !timingSafeEqual(Buffer.from(proof, "hex"), createHmac("sha256", runtime.verifier).update(challenge).digest())) throw new Error();
+  return target;
 }
 
 export function createTeamMcp({ baseUrl, projectId, tokenFile, runtimeFile, lang }) {
@@ -131,15 +147,7 @@ export function createTeamMcp({ baseUrl, projectId, tokenFile, runtimeFile, lang
         const token = await readConnectionSecret(tokenFile, { lang: activeLang });
         let target = base;
         if (runtimeFile) {
-          const runtime = JSON.parse(await readProtectedFile(runtimeFile, "runtime", activeLang));
-          target = teamBase(runtime.base_url, false, activeLang);
-          if (!/^[a-f0-9]{64}$/.test(runtime.verifier ?? "")) throw new Error();
-          const challenge = randomBytes(32).toString("hex");
-          const response = await fetch(new URL(`/api/runtime-proof?challenge=${challenge}`, target), {
-            redirect: "error", signal: AbortSignal.timeout(5000), headers: { "X-Linker-Lang": activeLang },
-          });
-          const proof = (await response.json()).proof;
-          if (!response.ok || !/^[a-f0-9]{64}$/.test(proof ?? "") || !timingSafeEqual(Buffer.from(proof, "hex"), createHmac("sha256", runtime.verifier).update(challenge).digest())) throw new Error();
+          target = await resolveRuntime(runtimeFile, activeLang);
         }
         const { id, ...rest } = args;
         const path = `/api/projects/${projectId}/${resource}${hasId ? `/${id}` : ""}${suffix ? `/${suffix}` : ""}`;

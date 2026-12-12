@@ -2,12 +2,23 @@ $ErrorActionPreference = 'Stop'
 try {
     $path = $env:LINKER_ACL_FILE
     $policy = $env:LINKER_ACL_POLICY
-    if ([string]::IsNullOrWhiteSpace($path) -or $policy -notin @('token','runtime')) { throw 'invalid' }
+    if ([string]::IsNullOrWhiteSpace($path) -or $policy -notin @('token','runtime','new-token')) { throw 'invalid' }
     $item = Get-Item -LiteralPath $path -Force
     if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid' }
     $acl = Get-Acl -LiteralPath $path
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $me) { throw 'owner' }
+    if ($policy -eq 'new-token') {
+        if ($item.Length -ne 0 -or $item.Name -notmatch '\.[a-f0-9]{24}\.tmp$') { throw 'staging' }
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $restricted = [Security.AccessControl.FileSecurity]::new()
+        $restricted.SetOwner($sid)
+        $restricted.SetAccessRuleProtection($true, $false)
+        $restricted.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
+        Set-Acl -LiteralPath $path -AclObject $restricted
+        $acl = Get-Acl -LiteralPath $path
+        $policy = 'token'
+    }
     $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
     if ($null -eq $descriptor.DiscretionaryAcl) { throw 'null-dacl' }
     if ($policy -eq 'token' -and -not $acl.AreAccessRulesProtected) { throw 'inheritance' }

@@ -1,0 +1,179 @@
+import { t } from "./i18n.js";
+import { el, field, localizedNode, setLocalizedText } from "./dom.js";
+
+function isWindows(guide) {
+  return guide.platform ? guide.platform === "win32" : /^win/i.test(globalThis.navigator?.platform ?? "");
+}
+
+function quote(value, windows = false) {
+  return "'" + value.replaceAll("'", windows ? "''" : "'\"'\"'") + "'";
+}
+
+function localOrigin() {
+  const address = new URL(location.href);
+  address.hostname = "127.0.0.1";
+  return address.origin;
+}
+
+function shellOrigin(guide) {
+  const origin = guide.shared_origin || localOrigin();
+  return /^[a-z0-9.:/-]+$/i.test(origin) ? origin : quote(origin, isWindows(guide));
+}
+
+function buildConnectCommand(guide, projectId, client = "both") {
+  const activeClient = ["codex", "claude", "both"].includes(client) ? client : "both";
+  const target = guide.runtime_file ? `--runtime-file ${quote(guide.runtime_file, isWindows(guide))}` : `--url ${shellOrigin(guide)}`;
+  return `npm run team:connect -- ${target} --project ${projectId} --client ${activeClient}`;
+}
+
+function copyActionButton(labelKey, getText, onError) {
+  let copyTimer;
+  let copied = false;
+  const button = localizedNode("button", () => t(copied ? "connection.copied" : labelKey));
+  button.type = "button";
+  button.className = "copy-btn";
+  button.addEventListener("click", async () => {
+    try {
+      const writer = globalThis.navigator?.clipboard?.writeText;
+      if (typeof writer !== "function") throw new Error("clipboard");
+      await writer.call(globalThis.navigator.clipboard, getText());
+      copied = true;
+      button.dataset.copied = "true";
+      setLocalizedText(button, () => t("connection.copied"));
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copied = false;
+        delete button.dataset.copied;
+        setLocalizedText(button, () => t(labelKey));
+      }, 2000);
+    } catch {
+      if (typeof onError === "function") onError(t("connection.copyFailed"));
+    }
+  });
+  return button;
+}
+
+function copyCodeBlock(titleKey, getText, { labelKey = "connection.copy", onError } = {}) {
+  const pre = el("pre", { text: getText() });
+  const button = copyActionButton(labelKey, () => pre.textContent, onError);
+  const head = el("div", { className: "code-block-head" }, [
+    localizedNode("span", () => t(titleKey), { className: "code-block-title" }),
+    button,
+  ]);
+  const block = el("div", { className: "code-block" }, [head, pre]);
+  return {
+    block,
+    refresh() { pre.textContent = getText(); },
+  };
+}
+
+export function connectionInstructions(context, project, onCopyError) {
+  const guide = context.connection_guide;
+  const windows = isWindows(guide);
+  const key = guide.server_key;
+  const serverName = `linker-project-${project}-${key}`;
+  const quickCliNode = copyCodeBlock("connection.quickCliHeading", () => buildConnectCommand(guide, project), {
+    labelKey: "connection.copyCommand", onError: onCopyError,
+  }).block;
+  if (guide.shared_origin) {
+    const tokenPath = windows
+      ? `"$env:LOCALAPPDATA\\Linker\\${key}\\project-${project}.token"`
+      : `"\${XDG_DATA_HOME:-$HOME/.local/share}/linker/${key}/project-${project}.token"`;
+    const adapter = windows ? '"$PWD\\src\\team-mcp.js"' : '"$PWD/src/team-mcp.js"';
+    const args = `${serverName} --env LINKER_TEAM_URL=${shellOrigin(guide)} --env LINKER_PROJECT_ID=${project} --env LINKER_TOKEN_FILE=${tokenPath} -- node ${adapter}`;
+    const codexCli = `codex mcp add ${args}`;
+    const claudeCli = `claude mcp add --transport stdio --scope local ${args}`;
+    const verifyCli = `npm run team:connect -- verify --url ${shellOrigin(guide)} --project ${project} --token-file ${tokenPath}`;
+    return el("div", {}, [
+      localizedNode("p", () => t("connection.sharedOrigin", { origin: guide.shared_origin, project })),
+      el("details", { className: "connection-guide" }, [
+        localizedNode("summary", () => t("connection.guide")),
+        quickCliNode,
+        copyCodeBlock("connection.verifyHint", () => verifyCli, { labelKey: "connection.copyCommand", onError: onCopyError }).block,
+        localizedNode("h3", () => t("connection.codex")),
+        copyCodeBlock("connection.manualCliHeading", () => codexCli, { labelKey: "connection.copyCommand", onError: onCopyError }).block,
+        localizedNode("h3", () => t("connection.claude")),
+        copyCodeBlock("connection.manualCliHeading", () => claudeCli, { labelKey: "connection.copyCommand", onError: onCopyError }).block,
+        localizedNode("h3", () => t("connection.streamableHeading")),
+        localizedNode("p", () => t("connection.streamableNote")),
+        copyCodeBlock("connection.streamableHeading", () => `${guide.shared_origin}/mcp/projects/${project}`, { onError: onCopyError }).block,
+        localizedNode("p", () => t("connection.merge")),
+        localizedNode("p", () => t("connection.handoffs")),
+      ]),
+    ]);
+  }
+  if (!guide.node_path) return el("div", {}, [quickCliNode, localizedNode("p", () => t("connection.nodeSetup"))]);
+  const env = { ...(guide.runtime_file ? { LINKER_RUNTIME_FILE: guide.runtime_file } : { LINKER_TEAM_URL: localOrigin() }), LINKER_PROJECT_ID: String(project), LINKER_TOKEN_FILE: guide.token_file_example };
+  const codex = `[mcp_servers.${serverName}]\ncommand = ${JSON.stringify(guide.node_path)}\nargs = [${JSON.stringify(guide.adapter_path)}]\n\n[mcp_servers.${serverName}.env]\n${Object.entries(env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join("\n")}`;
+  const claude = JSON.stringify({ mcpServers: { [serverName]: { command: guide.node_path, args: [guide.adapter_path], env } } }, null, 2);
+  const fileExample = () => windows ? t("connection.windowsExample", { path: guide.token_file_example })
+    : t("connection.unixExample", { directory: quote(guide.token_directory_example), path: quote(guide.token_file_example) });
+  const filePre = localizedNode("pre", fileExample);
+  const fileCopy = copyActionButton("connection.copy", () => filePre.textContent, onCopyError);
+  const fileBlock = el("div", { className: "code-block" }, [
+    el("div", { className: "code-block-head" }, [
+      localizedNode("span", () => t(windows ? "connection.windowsAcl" : "connection.unixMode"), { className: "code-block-title" }),
+      fileCopy,
+    ]),
+    filePre,
+  ]);
+  return el("details", { className: "connection-guide" }, [localizedNode("summary", () => t("connection.guide")),
+    quickCliNode,
+    localizedNode("p", () => t("connection.paths", { project, node: guide.node_path, adapter: guide.adapter_path, path: guide.token_file_example })),
+    localizedNode("p", () => t("connection.fileNotice", { permissions: t(windows ? "connection.windowsAcl" : "connection.unixMode") })),
+    fileBlock,
+    localizedNode("h3", () => t("connection.codex")), localizedNode("p", () => t("connection.codexPath", { path: guide.codex_config_example })),
+    copyCodeBlock("connection.codex", () => codex, { onError: onCopyError }).block,
+    localizedNode("h3", () => t("connection.claude")), localizedNode("p", () => t("connection.claudePath", { path: guide.claude_config_example })),
+    copyCodeBlock("connection.claude", () => claude, { onError: onCopyError }).block,
+    localizedNode("p", () => t("connection.merge")),
+    localizedNode("p", () => t("connection.handoffs"))]);
+}
+
+export function secretCard(guide, project, token, onClose) {
+  const notice = localizedNode("p", () => t("connection.secretNote", { file: t(isWindows(guide) ? "connection.windowsFile" : "connection.unixFile") }));
+  const secret = field(() => t("connection.secret"), token, { multiline: true }); secret.lastChild.readOnly = true; secret.lastChild.autocomplete = "off";
+  const copyFeedback = el("p", { className: "form-error" }); copyFeedback.setAttribute("role", "status");
+  const showCopyError = (text) => { copyFeedback.textContent = text; };
+  const copyTokenBtn = copyActionButton("connection.copyToken", () => secret.lastChild.value, showCopyError);
+  const close = localizedNode("button", () => t("connection.closeSecret")); close.type = "button";
+  close.addEventListener("click", () => { secret.lastChild.value = ""; onClose(); });
+
+  let selectedClient = "both";
+  const clientButtons = new Map();
+  const cmdBlock = copyCodeBlock("connection.quickCliHeading", () => buildConnectCommand(guide, project, selectedClient), {
+    labelKey: "connection.copyCommand",
+    onError: showCopyError,
+  });
+  const selectClient = (clientKey) => {
+    selectedClient = clientKey;
+    for (const [k, btn] of clientButtons) btn.setAttribute("aria-pressed", String(k === selectedClient));
+    cmdBlock.refresh();
+  };
+  for (const [key, i18nKey] of [["both", "connection.clientBoth"], ["codex", "connection.clientCodex"], ["claude", "connection.clientClaude"]]) {
+    const btn = localizedNode("button", () => t(i18nKey));
+    btn.type = "button";
+    btn.dataset.clientOption = key;
+    btn.setAttribute("aria-pressed", String(key === selectedClient));
+    btn.addEventListener("click", () => selectClient(key));
+    clientButtons.set(key, btn);
+  }
+  const clientTabs = el("div", { className: "client-tabs" }, [...clientButtons.values()]);
+  clientTabs.setAttribute("role", "group");
+  const quickSteps = el("section", { className: "quick-steps" }, [
+    localizedNode("h3", () => t("connection.quickSetupTitle")),
+    localizedNode("p", () => t("connection.quickStep1")),
+    localizedNode("p", () => t("connection.quickStep2")),
+    clientTabs,
+    cmdBlock.block,
+    localizedNode("p", () => t(guide.runtime_file ? "connection.localRuntimeCliNote" : "connection.quickHint")),
+  ]);
+  const card = el("div", { className: "secret-card" }, [
+    notice,
+    secret,
+    el("div", { className: "actions" }, [copyTokenBtn, close]),
+    copyFeedback,
+    quickSteps,
+  ]);
+  return card;
+}

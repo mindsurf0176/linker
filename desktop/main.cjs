@@ -1,5 +1,7 @@
+const { isTlsError, isSupportedNodeVersion } = require("../src/connection-policy.cjs");
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
 const fs = require("node:fs/promises");
+const https = require("node:https");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { execFile } = require("node:child_process");
@@ -265,6 +267,17 @@ function installSetupHandlers() {
     });
     return { ...status(), connectionSaved: true };
   });
+  handler("linker:test-connection", async (input) => {
+    let sharedOrigin;
+    try { sharedOrigin = parseSharedOrigin(input); }
+    catch { return { ok: false, error: t("invalidOrigin", { example: "https://team.example.com:4177" }) }; }
+    return probeSharedServer(sharedOrigin);
+  });
+  handler("linker:relaunch", async () => {
+    if (typeof app.relaunch === "function") app.relaunch();
+    queueMicrotask(() => shutdown(0));
+    return { ok: true };
+  });
   handler("linker:register", async (input) => {
     if (!store) throw new Error();
     const { agentNameSchema } = await import(pathToFileURL(path.join(root, "src/limits.js")));
@@ -291,6 +304,31 @@ function installSetupHandlers() {
     process.env.LINKER_MCP_NODE = nodePath;
     return status();
   });
+  handler("linker:detect-node", async () => {
+    if (!store) throw new Error();
+    const binName = process.platform === "win32" ? "node.exe" : "node";
+    const envPaths = (process.env.PATH || "").split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, binName));
+    const defaults = process.platform === "win32"
+      ? [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LocalAppData, "C:\\Program Files"]
+          .filter(Boolean)
+          .map((dir) => path.join(dir, "nodejs", "node.exe"))
+      : process.platform === "darwin"
+        ? ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]
+        : ["/usr/local/bin/node", "/usr/bin/node"];
+    const candidates = [...new Set([...envPaths, ...defaults])];
+    let detected = null;
+    for (const candidate of candidates) {
+      try {
+        detected = await validateNode(candidate);
+        break;
+      } catch {}
+    }
+    if (!detected) throw setupError(t("detectNodeNotFound"));
+    if (stopping) throw new Error();
+    await saveSettings((previous) => ({ ...previous, nodePath: detected }));
+    process.env.LINKER_MCP_NODE = detected;
+    return { ...status(), nodeDetected: true };
+  });
   handler("linker:finish-setup", async () => {
     if (!store) throw new Error();
     if (store.localSetupStatus().needs_owner) throw setupError(t("ownerRequired"));
@@ -298,16 +336,53 @@ function installSetupHandlers() {
   });
 }
 
+async function probeSharedServer(sharedOrigin) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (payload) => { if (!settled) { settled = true; resolve(payload); } };
+    try {
+      const req = https.request(new URL("/api/session", sharedOrigin), {
+        method: "GET",
+        agent: false,
+        timeout: 6000,
+        minVersion: "TLSv1.2",
+        rejectUnauthorized: true,
+        headers: { "X-Linker-Lang": currentLang() },
+      }, (res) => {
+        res.resume();
+        const code = res.statusCode ?? 0;
+        if (code === 200 || code === 401) done({ ok: true, origin: sharedOrigin, statusCode: code });
+        else done({ ok: false, error: t("testUnexpectedStatus", { status: code }) });
+      });
+      req.on("timeout", () => { req.destroy(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })); });
+      req.on("error", (err) => {
+        const code = String(err?.code || "");
+        if (isTlsError(code)) {
+          done({ ok: false, error: t("testTlsError") });
+          return;
+        }
+        done({ ok: false, error: t("testNetworkError", { origin: sharedOrigin }) });
+      });
+      req.end();
+    } catch {
+      done({ ok: false, error: t("invalidOrigin", { example: "https://team.example.com:4177" }) });
+    }
+  });
+}
+
 async function validateNode(candidate) {
   const executable = await fs.realpath(candidate);
   if (!path.isAbsolute(executable) || !["node", "node.exe"].includes(path.basename(executable).toLowerCase()) || !(await fs.stat(executable)).isFile()) throw new Error();
-  const probe = "import { DatabaseSync } from 'node:sqlite'; const [m,n,p]=process.versions.node.split('.').map(Number); const ok=process.release.name==='node'&&!process.versions.electron&&((m===24&&(n>22||(n===22&&p>=3)))||m===26)&&typeof DatabaseSync==='function'; if(!ok)process.exit(1); console.log(JSON.stringify({ok:true}));";
+  const probe = "import { DatabaseSync } from 'node:sqlite'; const ok=process.release.name==='node'&&!process.versions.electron&&typeof DatabaseSync==='function'; if(!ok)process.exit(1); console.log(JSON.stringify({version:process.versions.node}));";
   const env = Object.fromEntries(["PATH", "SystemRoot", "WINDIR", "HOME", "USERPROFILE", "TEMP", "TMP", "LANG", "LC_ALL", "SystemDrive"].filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]));
   await new Promise((resolve, reject) => {
     const child = execFile(executable, ["--input-type=module", "-e", probe], { env, shell: false, windowsHide: true, timeout: 5000, maxBuffer: 4096 }, (error, stdout) => {
-      try { if (error || JSON.parse(stdout).ok !== true) throw new Error(); resolve(); } catch { reject(new Error()); }
+      try { if (error || !isSupportedNodeVersion(JSON.parse(stdout).version)) throw new Error(); resolve(); } catch { reject(new Error()); }
     });
-    ownedChildren.add(child); child.once("close", () => ownedChildren.delete(child));
+    if (child) {
+      ownedChildren.add(child);
+      child.once?.("close", () => ownedChildren.delete(child));
+    }
   });
   return executable;
 }
