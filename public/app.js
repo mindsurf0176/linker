@@ -10,15 +10,43 @@ function boardColumns() {
 }
 
 const $ = (id) => document.getElementById(id);
+const CHAT_OPEN_KEY = "linker-chat-open";
+function readChatPref() {
+  try {
+    const saved = localStorage.getItem(CHAT_OPEN_KEY);
+    if (saved === "false") return false;
+    if (saved === "true") return true;
+  } catch {
+    // Storage may be disabled for this origin.
+  }
+  return true;
+}
+function writeChatPref(open) {
+  try {
+    localStorage.setItem(CHAT_OPEN_KEY, String(Boolean(open)));
+  } catch {
+    // Storage may be disabled for this origin.
+  }
+}
+const splitQuery = typeof window.matchMedia === "function" ? window.matchMedia("(min-width: 1081px)") : null;
+const isWideSplit = () => Boolean(team && (splitQuery ? splitQuery.matches : (globalThis.innerWidth ?? 0) >= 1081));
 let name;
 let team;
 let events;
 let lastMessageId = 0;
 let pendingMessage;
 let channelId;
+let availableChannels = [];
+let chatChannelId;
+let activeChatStreamChannel;
+let chatFollowsProject = true;
+let chatOpen = readChatPref();
+let chatVisible = false;
+let searchOpen = false;
 let threadId = null;
 let viewVersion = 0; // Project bindings
 let chatVersion = 0;
+let chatIntentVersion = 0;
 let accountId;
 let role;
 let administrationVersion = 0;
@@ -71,16 +99,33 @@ const accessLost = (error) => error.status === 401 || error.status === 403;
 function showLogin(message = "", key) {
   viewVersion++;
   chatVersion++;
+  chatIntentVersion++;
   sessionEpoch++;
   searchVersion++;
   navigationVersion++;
   drafts.reset();
   administrationVersion++;
   events?.close();
+  events = undefined;
   clearProject();
   activeView = "overview";
   $("app-sidebar").hidden = true;
   channelId = undefined;
+  availableChannels = [];
+  chatChannelId = undefined;
+  activeChatStreamChannel = undefined;
+  chatFollowsProject = true;
+  chatVisible = false;
+  searchOpen = false;
+  $("toggle-chat").hidden = true;
+  $("toggle-chat").setAttribute("aria-pressed", "false");
+  $("chat-channel-bar").hidden = true;
+  $("chat-channel-tabs").replaceChildren();
+  $("chat-channel-context").hidden = true;
+  $("chat-channel-context-text").textContent = "";
+  $("chat-channel-badge").hidden = true;
+  $("chat-channel-badge").textContent = "";
+  delete $("workspace").dataset.chatOpen;
   $("project-status").textContent = "";
   $("team-panel").hidden = true;
   $("team-management").replaceChildren();
@@ -94,11 +139,13 @@ function showLogin(message = "", key) {
   $("thread-actions").replaceChildren();
   $("password").value = "";
   $("input").value = "";
+  resizeChatInput();
   $("chat-status").textContent = "";
   $("chat-draft").replaceChildren();
   $("form").privateDraft?.cleanup(); $("form").privateDraft = null;
   pendingMessage = undefined;
   $("who").textContent = "";
+  $("account").removeAttribute?.("title");
   $("logout").hidden = true;
   $("page-error").textContent = "";
   if (key) setLocalizedText($("login-error"), () => t(key));
@@ -151,34 +198,113 @@ async function loadBoard() {
   $("page-error").textContent = "";
 }
 
+function resizeChatInput() {
+  const input = $("input");
+  if (!input?.style) return;
+  input.style.height = "";
+  if (!input.value) return;
+  const height = input.scrollHeight;
+  if (height) input.style.height = `${Math.min(height, 120)}px`;
+}
+
 function messageNode(message) {
+  const avatar = el("span", { className: "msg-avatar", text: Array.from(message.author || "?")[0] });
+  avatar.setAttribute("aria-hidden", "true");
   const head = el("div", { className: "head" });
   if (message.kind === "ai") head.append(el("span", { className: "badge", text: t("common.ai") }));
-  head.append(localizedTextNode(() => `${message.author} · ${message.created_at ? new Date(message.created_at).toLocaleTimeString(getLang()) : ""}`));
-  const children = [head, el("div", { className: "text", text: message.text })];
+  head.append(el("span", { className: "msg-author", text: message.author }));
+  head.append(localizedTextNode(() => ` · ${message.created_at ? new Date(message.created_at).toLocaleTimeString(getLang()) : ""}`));
+  const body = [head, el("div", { className: "text", text: message.text })];
+  const actions = [];
   if (team && threadId === null) {
     const reply = localizedNode("button", () => t("chat.thread"));
     reply.type = "button";
-    reply.addEventListener("click", () => openConversation(message.channel_id, message));
-    children.push(reply);
+    reply.addEventListener("click", () => openChat(message.channel_id, message, null, { ensureOpen: true }));
+    actions.push(reply);
   }
   if (team) for (const [kind, key] of [["task", "chat.makeTask"], ["decision", "chat.makeDecision"]]) {
     const action = localizedNode("button", () => t(key)); action.type = "button";
-    action.addEventListener("click", () => composeFromMessage(message, kind).catch(projectError)); children.push(action);
+    action.addEventListener("click", () => composeFromMessage(message, kind).catch(projectError)); actions.push(action);
   }
-  const row = el("div", { className: "msg" }, children); row.dataset.messageId = message.id;
+  if (actions.length) body.push(el("div", { className: "msg-actions" }, actions));
+  const row = el("div", { className: "msg" }, [avatar, el("div", { className: "msg-body" }, body)]);
+  row.dataset.messageId = message.id;
   return row;
 }
 
 function appendMessage(message) {
-  if (team && (message.channel_id !== channelId || message.thread_id !== threadId)) return;
+  if (team && (message.channel_id !== chatChannelId || message.thread_id !== threadId)) return;
   if (message.id <= lastMessageId) return;
   lastMessageId = message.id;
   oldestMessageId ??= message.id;
   const log = $("log");
+  log.querySelector(".chat-empty")?.remove();
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   if (!log.querySelector(`[data-message-id="${message.id}"]`)) log.append(messageNode(message));
   if (nearBottom) log.scrollTop = log.scrollHeight;
+}
+
+function renderChatChannelBar() {
+  if (!team) {
+    $("chat-channel-bar").hidden = true;
+    $("chat-channel-tabs").replaceChildren();
+    $("chat-channel-context").hidden = true;
+    $("chat-channel-context-text").textContent = "";
+    $("chat-channel-badge").hidden = true;
+    $("chat-channel-badge").textContent = "";
+    return;
+  }
+  const chips = availableChannels.map(({ id, name: channelName }) => {
+    const button = el("button", { className: "chat-channel-chip" });
+    button.type = "button";
+    button.dataset.channelId = String(id);
+    button.setAttribute("aria-pressed", String(id === chatChannelId));
+    if (id === channelId) {
+      const dot = el("span", { className: "chip-dot" });
+      dot.setAttribute("aria-hidden", "true");
+      button.title = t("chat.currentProjectTag");
+      button.append(dot);
+    }
+    button.append(el("span", { text: `#${channelName}` }));
+    button.addEventListener("click", () => switchChatChannel(id));
+    return button;
+  });
+  $("chat-channel-tabs").replaceChildren(...chips);
+  $("chat-channel-bar").hidden = availableChannels.length === 0 || channelId === undefined;
+  const activeChatChannel = availableChannels.find((c) => c.id === chatChannelId);
+  $("chat-channel-badge").textContent = activeChatChannel ? `#${activeChatChannel.name}` : "";
+  $("chat-channel-badge").hidden = !activeChatChannel;
+  const activeProject = availableChannels.find((c) => c.id === channelId);
+  const diverged = Boolean(activeProject && activeChatChannel && activeChatChannel.id !== activeProject.id);
+  $("chat-channel-context").hidden = !diverged;
+  if (diverged) {
+    $("chat-channel-context-text").textContent = t("chat.contextDiff", { project: activeProject.name, chat: activeChatChannel.name });
+  } else {
+    $("chat-channel-context-text").textContent = "";
+  }
+}
+
+function syncWorkspaceChrome() {
+  if (!team) return;
+  const wide = isWideSplit();
+  const hasChannels = availableChannels.length > 0 && channelId !== undefined;
+  const showChat = hasChannels && (wide ? chatOpen : chatVisible);
+  const showBoard = wide || !showChat;
+  $("workspace").dataset.chatOpen = String(Boolean(wide && showChat));
+  $("chat").hidden = !showChat;
+  $("shared-column").hidden = !showBoard;
+  $("toggle-chat").hidden = !hasChannels;
+  $("toggle-chat").setAttribute("aria-pressed", String(showChat));
+  $("toggle-chat").setAttribute("aria-label", t(showChat ? "chat.hide" : "chat.show"));
+  $("nav-chat").disabled = !hasChannels;
+  $("chat-close").hidden = !showChat;
+  $("chat-search-toggle").hidden = !showChat;
+  $("chat-search-toggle").setAttribute("aria-expanded", String(searchOpen));
+  $("message-search").hidden = !showChat || !searchOpen;
+  $("open-chat").hidden = true;
+  $("return-board").hidden = true;
+  updateDashboardNavigation(!showBoard ? "chat" : activeView);
+  $("work-connections").ontoggle?.();
 }
 
 async function start() {
@@ -191,24 +317,41 @@ async function start() {
   drafts.reset(team ? accountId : undefined);
   role = session.role;
   name = team ? session.username : readName();
-  $("who").textContent = t("account.signedIn", { name });
+  const signedInText = t("account.signedIn", { name });
+  $("who").textContent = signedInText;
+  $("account").title = signedInText;
   $("logout").hidden = !team;
   $("workspace").hidden = false;
   $("workspace").classList.toggle("team-workspace", team);
   $("app-sidebar").hidden = !team;
   $("channel-picker").hidden = !team;
-  $("chat").hidden = team;
   $("shared-column").hidden = false;
+  availableChannels = [];
+  chatChannelId = undefined;
+  activeChatStreamChannel = undefined;
+  chatFollowsProject = true;
+  chatOpen = readChatPref();
+  chatVisible = false;
+  searchOpen = false;
   if (team) {
-    $("nav-chat").disabled = true;
+    renderChatChannelBar();
+    syncWorkspaceChrome();
     setDashboardView("overview");
   } else {
+    $("chat").hidden = false;
+    $("toggle-chat").hidden = true;
+    $("chat-channel-bar").hidden = true;
+    $("chat-channel-context").hidden = true;
+    $("chat-close").hidden = true;
+    $("chat-search-toggle").hidden = true;
+    $("chat-channel-badge").hidden = true;
+    delete $("workspace").dataset.chatOpen;
     $("legacy-board").hidden = false;
     $("legacy-board").open = true;
   }
   if (team && role === "owner") loadAdministration().catch(administrationError);
   if (team) await loadChannels();
-  else await openConversation();
+  else await openChat();
 }
 
 function boardUrl(project) {
@@ -225,6 +368,7 @@ async function loadChannels() {
   const epoch = sessionEpoch;
   const { channels } = await request("/api/channels");
   if (load !== channelLoadVersion || intent !== navigationVersion || epoch !== sessionEpoch || $("workspace").hidden) return;
+  availableChannels = channels;
   const requested = boardUrlFromLocation();
   const selected = requested === null ? channels[0] : channels.find((c) => String(c.id) === requested);
   const options = channels.map(({ id, name }) => {
@@ -238,57 +382,169 @@ async function loadChannels() {
   $("channel").value = selected?.id ?? "";
   $("channel").disabled = channels.length === 0;
   if (!selected) {
-    await openConversation(undefined, null, null, { board: true, preserveUrl: true });
+    await selectProject(undefined, { preserveUrl: true });
     if (load !== channelLoadVersion || epoch !== sessionEpoch || channelId !== undefined) return;
     setLocalizedText($("project-status"), () => t(requested !== null ? "project.unavailable" : "project.noMembership"));
     return;
   }
-  if (selected.id === channelId && projectReady) return loadProject().catch((error) => currentProjectError(error, selected.id, version, epoch));
-  await openConversation(selected.id, null, null, { board: true });
+  if (chatChannelId !== undefined && !channels.some((c) => c.id === chatChannelId)) {
+    chatChannelId = selected.id;
+    chatFollowsProject = true;
+    if (isWideSplit() ? chatOpen : chatVisible) await openChat(chatChannelId, null, null, { skipFlush: true });
+  }
+  if (selected.id === channelId && projectReady) {
+    renderChatChannelBar();
+    syncWorkspaceChrome();
+    return loadProject().catch((error) => currentProjectError(error, selected.id, version, epoch));
+  }
+  await selectProject(selected.id);
 }
 
 function boardUrlFromLocation() { return new URL(location.href).searchParams.get("project"); }
 
-async function openConversation(nextChannelId, parent = null, focusMessage = null, { board = false, preserveUrl = false } = {}) {
+async function selectProject(nextProjectId, { preserveUrl = false, syncChat = true } = {}) {
   const intent = ++navigationVersion;
   if (!(await drafts.flush())) {
-    if (intent !== navigationVersion) return;
+    if (intent !== navigationVersion) return false;
     $("channel").value = channelId ?? "";
-    setLocalizedText($(board ? "project-status" : "chat-status"), () => t("draft.flushBlocked"));
-    return;
+    setLocalizedText($("project-status"), () => t("draft.flushBlocked"));
+    return false;
   }
-  if (intent !== navigationVersion || $("workspace").hidden) return;
-  const projectChanged = nextChannelId !== channelId;
-  const chatWasHidden = $("chat").hidden;
+  if (intent !== navigationVersion || $("workspace").hidden) return false;
+  const projectChanged = nextProjectId !== channelId;
+  if (team && !preserveUrl) history.replaceState(null, "", boardUrl(nextProjectId));
+  if (projectChanged) viewVersion++;
+  channelId = nextProjectId;
   if (team) {
-    $("chat").hidden = board;
-    $("shared-column").hidden = !board;
-    $("nav-chat").disabled = nextChannelId === undefined;
-    $("open-chat").hidden = !board || nextChannelId === undefined;
-    $("return-board").hidden = board;
-    if (!preserveUrl) history.replaceState(null, "", boardUrl(nextChannelId));
+    if (projectChanged) clearProject();
+    setDashboardView(activeView, { restore: true });
+    if (nextProjectId !== undefined && !projectReady) setLocalizedText($("project-status"), () => t("project.loading"));
+    else $("project-status").textContent = "";
+    $("channel").value = channelId ?? "";
   }
-  if (nextChannelId !== channelId) {
+  if (nextProjectId === undefined) {
+    chatChannelId = undefined;
+    chatFollowsProject = true;
+    renderChatChannelBar();
+    await closeChat({ force: true, updatePref: false });
+    return true;
+  }
+  const shouldSyncChat = syncChat && (chatChannelId === undefined || chatFollowsProject);
+  if (shouldSyncChat) {
+    chatChannelId = nextProjectId;
+    chatFollowsProject = true;
+  } else {
+    chatFollowsProject = (chatChannelId === channelId);
+  }
+  if (shouldSyncChat && projectChanged && !(isWideSplit() ? chatOpen : chatVisible)) {
+    chatVersion++;
+    events?.close();
+    events = undefined;
+    activeChatStreamChannel = undefined;
+    $("form").privateDraft?.cleanup(); $("form").privateDraft = null;
+    $("chat-draft").replaceChildren();
+    $("log").replaceChildren();
+  }
+  renderChatChannelBar();
+  syncWorkspaceChrome();
+  const epoch = sessionEpoch;
+  const current = viewVersion;
+  const projectPromise = loadProject()
+    .then(() => projectReady && channelId === nextProjectId && viewVersion === current && sessionEpoch === epoch)
+    .catch((error) => {
+      currentProjectError(error, nextProjectId, current, epoch);
+      return false;
+    });
+  if (shouldSyncChat && (isWideSplit() ? chatOpen : chatVisible)) {
+    const chatPromise = openChat(nextProjectId, null, null, { skipFlush: true });
+    const [loaded] = await Promise.all([projectPromise, chatPromise]);
+    return loaded;
+  }
+  return await projectPromise;
+}
+
+async function closeChat({ force = false, updatePref = true } = {}) {
+  const chatIntent = ++chatIntentVersion;
+  if (!force && !(await drafts.flush())) {
+    if (chatIntent !== chatIntentVersion) return false;
+    setLocalizedText($("chat-status"), () => t("draft.flushBlocked"));
+    return false;
+  }
+  if (chatIntent !== chatIntentVersion || $("workspace").hidden) return false;
+  chatVersion++;
+  events?.close();
+  events = undefined;
+  activeChatStreamChannel = undefined;
+  $("form").privateDraft?.cleanup(); $("form").privateDraft = null;
+  $("chat-draft").replaceChildren();
+  pendingMessage = undefined;
+  $("input").value = "";
+  resizeChatInput();
+  $("chat-status").textContent = "";
+  if (team) {
+    if (isWideSplit()) {
+      if (updatePref) { chatOpen = false; writeChatPref(false); }
+    } else {
+      chatVisible = false;
+    }
+    renderChatChannelBar();
+    syncWorkspaceChrome();
+  }
+  return true;
+}
+
+async function switchChatChannel(nextId) {
+  if (!team || nextId === undefined || !availableChannels.some((c) => c.id === nextId)) return false;
+  if (nextId === chatChannelId && threadId === null && !$("chat").hidden && events) return true;
+  return openChat(nextId, null, null, { userSelectedChannel: true, ensureOpen: true });
+}
+
+async function toggleChat() {
+  if (!team || channelId === undefined) return false;
+  if (!$("chat").hidden) {
+    const closed = await closeChat({ updatePref: isWideSplit() });
+    if (closed) {
+      if (isWideSplit()) $("toggle-chat").focus();
+      else $(`nav-${activeView}`)?.focus();
+    }
+    return closed;
+  }
+  return openChat(chatChannelId ?? channelId, null, null, { focusTitle: true, ensureOpen: true });
+}
+
+async function openChat(nextChatChannelId, parent = null, focusMessage = null, { focusTitle = false, userSelectedChannel = false, skipFlush = false, ensureOpen = false } = {}) {
+  const chatIntent = ++chatIntentVersion;
+  if (!skipFlush && !(await drafts.flush())) {
+    if (chatIntent !== chatIntentVersion) return false;
+    setLocalizedText($("chat-status"), () => t("draft.flushBlocked"));
+    return false;
+  }
+  if (chatIntent !== chatIntentVersion || $("workspace").hidden) return false;
+  const targetChannel = team ? (nextChatChannelId ?? channelId) : undefined;
+  if (team && targetChannel === undefined) return false;
+  const channelChanged = targetChannel !== activeChatStreamChannel;
+  const wasHidden = $("chat").hidden;
+  if (team) {
+    chatChannelId = targetChannel;
+    if (ensureOpen) {
+      if (isWideSplit()) { chatOpen = true; writeChatPref(true); }
+      else chatVisible = true;
+    }
+    if (userSelectedChannel || ensureOpen) chatFollowsProject = (chatChannelId === channelId);
+  }
+  if (channelChanged) {
     searchVersion++; searchBefore = null; $("search-results").replaceChildren();
     $("search-more").hidden = true; $("search-status").textContent = "";
   }
   const version = ++chatVersion;
-  if (projectChanged) viewVersion++;
   events?.close();
+  events = undefined;
+  activeChatStreamChannel = undefined;
   $("form").privateDraft?.cleanup(); $("form").privateDraft = null;
   $("chat-draft").replaceChildren();
-  channelId = nextChannelId;
   if (team) {
-    // Chat and project bindings have independent lifetimes.
-    if (projectChanged) clearProject();
-    if (board) setDashboardView(activeView, { restore: true });
-    else {
-      updateDashboardNavigation("chat");
-      $("work-connections").ontoggle?.();
-    }
-    if (nextChannelId !== undefined && !projectReady) setLocalizedText($("project-status"), () => t("project.loading"));
-    else $("project-status").textContent = "";
-    $("channel").value = channelId ?? "";
+    renderChatChannelBar();
+    syncWorkspaceChrome();
   }
   threadId = parent?.id ?? null;
   lastMessageId = 0;
@@ -297,8 +553,9 @@ async function openConversation(nextChannelId, parent = null, focusMessage = nul
   pendingMessage = undefined;
   $("log").replaceChildren();
   $("input").value = "";
+  resizeChatInput();
   $("input").readOnly = true;
-  $("form").querySelector("button").disabled = true;
+  $("form").querySelector("button.send").disabled = true;
   $("thread-back").hidden = parent === null;
   $("thread-parent").textContent = parent ? `${parent.author}\n${parent.text}` : "";
   $("thread-actions").replaceChildren();
@@ -309,42 +566,35 @@ async function openConversation(nextChannelId, parent = null, focusMessage = nul
   $("chat-status").textContent = "";
   $("older-messages").hidden = !team;
   $("older-messages").disabled = false;
-  $("message-search").hidden = !team;
-  if (team && nextChannelId !== undefined) $("channel").value = nextChannelId;
-  if (team && channelId === undefined) {
-    $("chat-status").textContent = "";
-    return;
-  }
-  if (team) {
-    const epoch = sessionEpoch;
-    const current = viewVersion;
-    const loading = !projectReady
-      ? loadProject().catch((error) => currentProjectError(error, nextChannelId, current, epoch)) : undefined;
-    if (board) return loading;
-    if (chatWasHidden || projectChanged) $("chat-title").focus();
-  }
-  const query = team ? `channel_id=${channelId}${threadId === null ? "" : `&thread_id=${threadId}`}` : "";
+  if (!team) $("message-search").hidden = true;
+  if (team && focusTitle && (wasHidden || channelChanged)) $("chat-title").focus();
+  const query = team ? `channel_id=${chatChannelId}${threadId === null ? "" : `&thread_id=${threadId}`}` : "";
   const path = (endpoint, after = "") => `/api/${endpoint}?${query}${query && after ? "&" : ""}${after}`;
   try {
     const { messages: newest } = await request(path("messages"));
-    if (version !== chatVersion) return;
+    if (version !== chatVersion) return false;
     const liveCursor = newest.at(-1)?.id ?? 0;
     let messages = newest;
     const historical = focusMessage && !newest.some((r) => r.id === focusMessage.id);
     if (historical) {
       const previous = await request(path("messages", `before_id=${focusMessage.id}`));
-      if (version !== chatVersion) return;
+      if (version !== chatVersion) return false;
       messages = [...previous.messages, focusMessage];
     }
     if (team) {
-      await drafts.load(channelId);
-      if (version !== chatVersion) return;
+      await drafts.load(chatChannelId);
+      if (version !== chatVersion) return false;
       $("chat-draft").replaceChildren();
-      drafts.bind($("form"), channelId, `chat:${threadId ?? "root"}`);
+      drafts.bind($("form"), chatChannelId, `chat:${threadId ?? "root"}`);
       // The draft helpers live outside the compact chat composer.
-      for (const child of [...$("form").children]) if (child.tagName !== "TEXTAREA" && child.tagName !== "BUTTON") $("chat-draft").append(child);
+      for (const child of [...$("form").children]) if (!child.classList?.contains("composer-box") && child.tagName !== "TEXTAREA" && child.tagName !== "BUTTON") $("chat-draft").append(child);
     }
-    messages.forEach(appendMessage);
+    if (messages.length) messages.forEach(appendMessage);
+    else {
+      const empty = localizedNode("p", () => t("chat.empty"));
+      empty.className = "empty chat-empty";
+      $("log").replaceChildren(empty);
+    }
     $("input").readOnly = false;
     lastMessageId = liveCursor;
     $("log").scrollTop = $("log").scrollHeight;
@@ -353,13 +603,14 @@ async function openConversation(nextChannelId, parent = null, focusMessage = nul
     $("history-notice").hidden = !historical;
     if (focusMessage) $("log").querySelector(`[data-message-id="${focusMessage.id}"]`)?.scrollIntoView({ block: "center" });
   } catch (error) {
-    if (version !== chatVersion) return;
-    if (team && error.status === 401) return showLogin(error.message);
+    if (version !== chatVersion) return false;
+    if (team && error.status === 401) { showLogin(error.message); return false; }
     $("chat-status").textContent = error.message;
-    return;
+    return false;
   }
 
   // 첫 연결은 조회한 마지막 ID부터, 재접속은 EventSource의 Last-Event-ID부터 받는다.
+  activeChatStreamChannel = team ? chatChannelId : 1;
   events = new EventSource(path("events", `after_id=${lastMessageId}`));
   events.addEventListener("message", (event) => {
     if (version === chatVersion) appendMessage(JSON.parse(event.data));
@@ -374,44 +625,76 @@ async function openConversation(nextChannelId, parent = null, focusMessage = nul
       if (version !== chatVersion) return;
       if (current.account_id !== accountId) return showLogin("", "account.changed");
       const { channels } = await request("/api/channels");
-      if (version === chatVersion && !channels.some((channel) => channel.id === channelId)) await loadChannels();
+      if (version !== chatVersion) return;
+      availableChannels = channels;
+      if (!channels.some((channel) => channel.id === chatChannelId)) await loadChannels();
+      else renderChatChannelBar();
     } catch (error) {
       if (version === chatVersion && accessLost(error)) showLogin(error.message);
     }
   });
   refreshBoard();
+  return true;
 }
 
-$("channel").addEventListener("change", () => openConversation(Number($("channel").value), null, null, { board: true }));
-$("open-chat").addEventListener("click", () => openConversation(channelId));
+$("channel").addEventListener("change", () => selectProject(Number($("channel").value)));
+$("toggle-chat").addEventListener("click", () => toggleChat());
+$("chat-close").addEventListener("click", () => toggleChat());
+$("chat-search-toggle").addEventListener("click", () => {
+  if (!team || $("chat").hidden) return;
+  searchOpen = !searchOpen;
+  syncWorkspaceChrome();
+  if (searchOpen) $("message-search-query").focus();
+});
+$("chat").addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !event.isComposing && searchOpen) {
+    event.preventDefault();
+    searchOpen = false;
+    syncWorkspaceChrome();
+    $("chat-search-toggle").focus();
+  }
+});
+$("chat-sync-project").addEventListener("click", () => {
+  if (channelId !== undefined) return switchChatChannel(channelId);
+});
+$("chat-open-board").addEventListener("click", async () => {
+  if (chatChannelId === undefined) return;
+  if (await selectProject(chatChannelId, { syncChat: false })) {
+    chatFollowsProject = true;
+    renderChatChannelBar();
+    syncWorkspaceChrome();
+  }
+});
+$("open-chat").addEventListener("click", () => openChat(chatChannelId ?? channelId, null, null, { ensureOpen: true, focusTitle: true }));
 $("return-board").addEventListener("click", async () => {
-  const project = channelId; const epoch = sessionEpoch;
-  await openConversation(project, null, null, { board: true });
-  if (epoch === sessionEpoch && project === channelId && $("chat").hidden) $(`nav-${activeView}`).focus();
+  if (await closeChat({ updatePref: isWideSplit() })) $(`nav-${activeView}`)?.focus();
 });
 $("legacy-board").addEventListener("toggle", () => {
   if (team && $("legacy-board").open && !$("legacy-board").hidden && !$("workspace").hidden) loadBoard().catch(reportBoardError);
 });
-$("thread-back").addEventListener("click", () => openConversation(channelId));
+$("thread-back").addEventListener("click", () => openChat(chatChannelId));
 $("latest-messages").addEventListener("click", async () => {
-  const version = chatVersion; const project = channelId;
+  const version = chatVersion; const targetChannel = chatChannelId;
   const parent = threadId === null ? null : (await request(`/api/messages/${threadId}`)).parent;
-  if (version === chatVersion) await openConversation(project, parent);
+  if (version === chatVersion) await openChat(targetChannel, parent, null, { ensureOpen: true });
 });
 
 async function openSourceMessage(id) {
   const epoch = sessionEpoch; const version = chatVersion;
   const { message, parent } = await request(`/api/messages/${id}`);
   if (epoch !== sessionEpoch || version !== chatVersion) return;
-  await openConversation(message.channel_id, parent, message.thread_id === null ? null : message);
+  await openChat(message.channel_id, parent, message.thread_id === null ? null : message, {
+    ensureOpen: true,
+    userSelectedChannel: true,
+  });
 }
 
 $("older-messages").addEventListener("click", async () => {
   if (olderBusy || !oldestMessageId) return;
-  const version = chatVersion; const first = oldestMessageId;
+  const version = chatVersion; const first = oldestMessageId; const targetChannel = chatChannelId;
   olderBusy = true; $("older-messages").disabled = true;
   try {
-    const { messages } = await request(`/api/messages?channel_id=${channelId}${threadId === null ? "" : `&thread_id=${threadId}`}&before_id=${first}`);
+    const { messages } = await request(`/api/messages?channel_id=${targetChannel}${threadId === null ? "" : `&thread_id=${threadId}`}&before_id=${first}`);
     if (version !== chatVersion) return;
     const log = $("log"); const height = log.scrollHeight; const top = log.scrollTop;
     const nodes = messages.filter((r) => !log.querySelector(`[data-message-id="${r.id}"]`)).map(messageNode);
@@ -424,13 +707,13 @@ $("older-messages").addEventListener("click", async () => {
 
 let searchBefore;
 async function searchMessages(more = false) {
-  const version = ++searchVersion; const view = chatVersion; const project = channelId;
+  const version = ++searchVersion; const view = chatVersion; const targetChannel = chatChannelId;
   const query = $("message-search-query").value.trim();
-  if (!query || query.length > 200 || !project) return;
+  if (!query || query.length > 200 || !targetChannel) return;
   const button = $("search-more"); button.disabled = true;
   try {
-    const result = await request(`/api/messages/search?channel_id=${project}&query=${encodeURIComponent(query)}${more && searchBefore ? `&before_id=${searchBefore}` : ""}&limit=30`);
-    if (version !== searchVersion || view !== chatVersion || project !== channelId) return;
+    const result = await request(`/api/messages/search?channel_id=${targetChannel}&query=${encodeURIComponent(query)}${more && searchBefore ? `&before_id=${searchBefore}` : ""}&limit=30`);
+    if (version !== searchVersion || view !== chatVersion || targetChannel !== chatChannelId) return;
     const nodes = result.messages.map((message) => {
       const open = localizedNode("button", () => t("chat.openResult", { id: message.id })); open.type = "button";
       open.addEventListener("click", () => openSourceMessage(message.id).catch(projectError));
@@ -493,13 +776,16 @@ async function send() {
   try {
     const key = team ? await drafts.prepare($("form")) : null;
     if (version !== chatVersion) return;
-    if (team && pendingMessage?.text !== text) pendingMessage = { text, channelId, threadId, requestKey: key ?? crypto.randomUUID() };
+    if (team && (pendingMessage?.text !== text || pendingMessage?.channelId !== chatChannelId || pendingMessage?.threadId !== threadId)) {
+      pendingMessage = { text, channelId: chatChannelId, threadId, requestKey: key ?? crypto.randomUUID() };
+    }
     await postJson("/api/messages", team ? pendingMessage : { author: name, text });
     if (version !== chatVersion) return;
     if (team) await drafts.clear($("form"), key);
     if (version !== chatVersion) return;
     pendingMessage = undefined;
     input.value = "";
+    resizeChatInput();
   } catch (error) {
     if (version !== chatVersion) return;
     if (team && error.status === 401) return showLogin(error.message);
@@ -516,6 +802,7 @@ $("form").addEventListener("submit", (event) => {
   event.preventDefault();
   send();
 });
+$("input").addEventListener("input", resizeChatInput);
 $("input").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -625,15 +912,21 @@ function currentProjectError(error, project, version, epoch) {
     // Invalidate any successful project response still in flight.
     projectLoadVersion++;
     viewVersion++;
-    $("open-chat").hidden = true;
-    $("nav-chat").disabled = true;
-    $("chat").hidden = true;
-    $("shared-column").hidden = false;
-    renderDashboardView();
-    $("return-board").hidden = true;
-    chatVersion++;
-    events?.close();
-    $("log").replaceChildren();
+    if (typeof closeChat === "function") {
+      if (typeof chatChannelId !== "undefined" && chatChannelId === project) closeChat({ force: true, updatePref: false });
+      renderChatChannelBar();
+      syncWorkspaceChrome();
+    } else {
+      $("open-chat").hidden = true;
+      $("nav-chat").disabled = true;
+      $("chat").hidden = true;
+      $("shared-column").hidden = false;
+      renderDashboardView();
+      $("return-board").hidden = true;
+      chatVersion++;
+      events?.close();
+      $("log").replaceChildren();
+    }
     setLocalizedText($("project-status"), () => t("project.accessLost"));
   } else projectError(error);
 }
@@ -885,8 +1178,9 @@ function documentHistory(doc) {
 }
 
 function messageComposer(message, kind) {
+  const originChannel = message.channel_id ?? channelId;
   const target = `${kind}-from:${message.id}`;
-  const origin = { origin_channel_id: channelId, origin_message_id: message.id, origin_thread_id: message.thread_id ?? message.id,
+  const origin = { origin_channel_id: originChannel, origin_message_id: message.id, origin_thread_id: message.thread_id ?? message.id,
     evidence: [{ kind: "thread", id: message.thread_id ?? message.id }] };
   const source = el("p", { text: t(kind === "task" ? "chat.prepareTask" : "chat.prepareDecision", { id: message.id }) });
   const title = message.text?.slice(0, 60) ?? "";
@@ -897,19 +1191,25 @@ function messageComposer(message, kind) {
 }
 
 async function composeFromMessage(message, kind) {
+  const epoch = sessionEpoch;
+  if (message.channel_id !== channelId) {
+    if (typeof selectProject !== "function") return;
+    const switched = await selectProject(message.channel_id, { syncChat: false });
+    if (!switched || epoch !== sessionEpoch || message.channel_id !== channelId) return;
+  }
   const version = viewVersion;
-  if (message.channel_id !== channelId) return;
   if (!projectMembers.some((member) => member.id === accountId)) await loadProject();
-  if (version !== viewVersion) return;
-  if (!(await drafts.flush()) || version !== viewVersion) return;
-  if (!$("chat").hidden) await openConversation(channelId, null, null, { board: true });
-  if (version !== viewVersion || !$("chat").hidden) return;
+  if (epoch !== sessionEpoch || version !== viewVersion) return;
+  if (!(await drafts.flush()) || epoch !== sessionEpoch || version !== viewVersion) return;
+  const wide = typeof isWideSplit === "function" && isWideSplit();
+  if (!wide && !$("chat").hidden && typeof closeChat === "function") await closeChat({ updatePref: false });
+  if (epoch !== sessionEpoch || version !== viewVersion || (!wide && !$("chat").hidden)) return;
   setDashboardView(kind === "task" ? "tasks" : "decisions");
   const target = `${kind}-from:${message.id}`;
   let form = $("project-compose").querySelector(`[data-draft-target="${target}"]`);
   if (!form) { $("project-compose").append(messageComposer(message, kind)); form = $("project-compose").querySelector(`[data-draft-target="${target}"]`); }
   await drafts.prepare(form);
-  if (version !== viewVersion) return;
+  if (epoch !== sessionEpoch || version !== viewVersion) return;
   form.scrollIntoView({ block: "center" });
   form.querySelector("input")?.focus();
 }
@@ -1565,15 +1865,41 @@ $("project-refresh").addEventListener("click", () => {
 for (const view of VIEW_KEYS) {
   $(`nav-${view}`).addEventListener("click", async () => {
     const project = channelId; const epoch = sessionEpoch;
-    if (!$("chat").hidden) await openConversation(project, null, null, { board: true });
-    if (epoch !== sessionEpoch || project !== channelId || !$("chat").hidden) return;
+    if (!isWideSplit() && !$("chat").hidden) {
+      if (!(await closeChat({ updatePref: false }))) return;
+    }
+    if (epoch !== sessionEpoch || project !== channelId) return;
     if (view === "legacy" && $("legacy-board").open) loadBoard().catch(reportBoardError);
     setDashboardView(view);
     $("shared-column").scrollTop = 0;
     $("shared-column").scrollIntoView({ block: "start" });
   });
 }
-$("nav-chat").addEventListener("click", () => $("open-chat").click());
+$("nav-chat").addEventListener("click", () => toggleChat());
+splitQuery?.addEventListener("change", async () => {
+  if (!team || $("workspace").hidden || channelId === undefined) return;
+  if (isWideSplit()) {
+    chatVisible = false;
+    if (chatOpen) {
+      const target = chatChannelId ?? channelId;
+      if (!events || activeChatStreamChannel !== target) await openChat(target, null, null, { skipFlush: true });
+      else syncWorkspaceChrome();
+    } else if (!$("chat").hidden) {
+      await closeChat({ updatePref: false });
+    } else {
+      syncWorkspaceChrome();
+    }
+  } else if (chatVisible) {
+    syncWorkspaceChrome();
+  } else if (!$("chat").hidden) {
+    if (!(await closeChat({ updatePref: false }))) {
+      chatVisible = true;
+      syncWorkspaceChrome();
+    }
+  } else {
+    syncWorkspaceChrome();
+  }
+});
 for (const [key, view] of Object.entries({ active: "tasks", blocked: "tasks", handoffs: "handoffs", proposals: "decisions" })) {
   $(`kpi-btn-${key}`).addEventListener("click", () => {
     setDashboardView(view);
@@ -1601,8 +1927,16 @@ onLangChange(() => {
     refreshLocalizedText($(id));
   }
   if ($("workspace").hidden) return;
-  if (name) $("who").textContent = t("account.signedIn", { name });
+  if (name) {
+    const signedInText = t("account.signedIn", { name });
+    $("who").textContent = signedInText;
+    $("account").title = signedInText;
+  }
   $("dashboard-view-title").textContent = viewLabel(activeView);
+  if (team) {
+    renderChatChannelBar();
+    syncWorkspaceChrome();
+  }
   if (team && projectReady) {
     const project = channelId; const version = viewVersion; const epoch = sessionEpoch;
     loadProject({ preserveConnections: true }).catch((error) => currentProjectError(error, project, version, epoch));

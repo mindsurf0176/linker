@@ -18,7 +18,7 @@ Start with one project, one board, and two AI connections.
 
 | Area | First release |
 |---|---|
-| Project board | After signing in, see each teammate's status and your next follow-up work first. Find the goal and current decisions below, with chat available as a secondary view. |
+| Project board | After signing in, see each teammate's status and your next follow-up work first. Find the goal and current decisions alongside, with split team chat (`> 1080px`) and independent channel switching as a secondary workspace. |
 | Decisions | People and AI can propose decisions. Only authorized people approve or replace them. Current decisions and replacement history are shown separately. Drafts stay private. |
 | Task scope | See the owner account, status, repository, and files or directories for a task. Overlapping work in progress shows the relevant task and evidence as a warning. The check does not lock files or detect actual code conflicts. |
 | Handoffs | Record the result, remaining work, blockers, evidence, and next assignee. The assignee creates their own follow-up task. The original task and its assignee are preserved. |
@@ -43,11 +43,11 @@ Linker provides document version history and decision exports in Markdown and JS
 | Step | Work | Acceptance criteria |
 |---|---|---|
 | 1. Open the board first | After login in the existing web app, open the project board with current decisions, active tasks, and incoming handoffs. Documents, project chat, and connection management remain secondary. | Two accounts can open the project without going through chat and use a keyboard to reach an incoming handoff and its task evidence. Empty and access-denied states are distinct. |
-| 2. Verify with two live AI clients | Reuse shared HTTPS, MCP, and the current permission model. Keep the synthetic SDK integration checks and run the core scenario with real Codex and Claude clients in an authorized environment. | The record shows both clients reading the same approved decision, checking overlap, handing off, and creating follow-up work. Unauthorized decisions, private drafts, and raw chat remain private. Revocation and retries cannot bypass access checks or create duplicate records. Verification includes the actual clients used by teammates. |
+| 2. Verify with two live AI clients | Reuse shared HTTPS, MCP, and the current permission model. Keep the synthetic SDK integration checks and run the core scenario with real Codex and Claude clients in an authorized environment. | Verified over local self-signed shared HTTPS + `src/team-mcp.js` with native Codex and Claude Code (via local OpenCodex): both read authorized decisions/docs, catch scope overlaps, hand off to linked follow-up work, preserve unauthorized docs/decisions/chat/drafts, withhold ungranted replacement decisions, and block revoked connections. Direct non-OpenCodex Anthropic Claude sessions remain pending. |
 | 3. Pilot with a small team | Set up one project on an approved private team server and have two or three people use it for real work. Verify connection revocation, backup and restoration, and what data carries over. | After the demo, observe whether teammates return on their own when starting the next task or handing off work. If they do not, investigate friction in that workflow before extending chat or adding Slack. |
 
 ## Implementation status and authorization
 
 - Only people resolve decisions and manage access. AI connections read explicitly authorized documents and decisions, along with the project goal, shared tasks, and handoffs. The shared AI context excludes raw chat, private drafts, and the team-wide board.
 - The [setup and operations runbook](linker-dogfood.md) covers team installation and operation.
-- The pilot still needs to verify end-to-end collaboration in live Codex and Claude sessions with real model calls, shared access from teammate devices, and repeat use for later tasks and handoffs. Real Windows device and ACL execution also remains unverified.
+- Live 2-client MCP collaboration has been verified on local shared HTTPS using native Codex and Claude Code (via local OpenCodex). Direct Anthropic-API Claude Code sessions, shared access from teammate devices in a multi-person pilot, repeat use for later tasks and handoffs, and real Windows device/ACL execution remain unverified.

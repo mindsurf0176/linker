@@ -81,7 +81,7 @@ npm run demo      # 영어 체험은 `npm run demo:en`
 ```
 
 1. 터미널에 나온 주소(`http://127.0.0.1:<포트>/?project=1`)를 브라우저 시크릿 창으로 엽니다.
-2. **`demo-receiver`** 계정으로 로그인해 **팀원별 현황**과 **내가 볼 다음 일**의 샘플 인계를 확인합니다.
+2. **`demo-receiver`** 계정으로 로그인해 **팀원별 현황**과 **내가 볼 다음 일**의 샘플 인계를 확인하고, 우측 분할 **팀 채팅**에서 `#general`·`#결제-화면` 채널을 전환해 봅니다.
 3. 로그아웃 후 **`demo-sender`**로 다시 로그인해 소유자 관리 화면과 보낸 인계를 확인할 수 있습니다. `Ctrl+C`로 종료하면 체험 데이터는 모두 삭제됩니다.
 
 ---
@@ -91,14 +91,14 @@ npm run demo      # 영어 체험은 `npm run demo:en`
 <table>
   <tr>
     <td width="50%">
-      <strong>작업 보드 &amp; 상태 필터</strong><br>
-      <sub>상태 칩으로 작업을 걸러 보고 파일 범위 겹침과 구조화 인계를 관리합니다.</sub><br><br>
+      <strong>작업 보드 · 상태 필터 · 구조화 인계</strong><br>
+      <sub>상태 칩 필터, 파일·디렉터리 범위, 구조화 인계 상세를 우측 분할 채팅과 함께 확인합니다.</sub><br><br>
       <img src="docs/assets/tasks-en.png" alt="링커 작업 화면">
     </td>
     <td width="50%">
-      <strong>프로젝트 채팅 &amp; 비공유 초안</strong><br>
-      <sub>SSE 실시간 대화, 스레드 답글, 채널 검색, 계정별 서버 초안을 제공합니다.</sub><br><br>
-      <img src="docs/assets/chat-en.png" alt="링커 프로젝트 채팅 화면">
+      <strong>독립 팀 채팅 전환 · 비공유 초안</strong><br>
+      <sub>대시보드 프로젝트를 유지한 채 다른 팀 채널 채팅을 나란히 전환해 확인하고, SSE·스레드·초안을 다룹니다.</sub><br><br>
+      <img src="docs/assets/chat-en.png" alt="링커 독립 채널 채팅 화면">
     </td>
   </tr>
 </table>
@@ -106,7 +106,7 @@ npm run demo      # 영어 체험은 `npm run demo:en`
 <details>
 <summary>모바일 반응형 화면 (390×844)</summary>
 <br>
-<img src="docs/assets/mobile-en.png" alt="링커 모바일 결정 화면" width="390">
+<img src="docs/assets/mobile-en.png" alt="링커 모바일 개요 화면" width="390">
 </details>
 
 ---
@@ -167,8 +167,9 @@ npm run demo      # 영어 체험은 `npm run demo:en`
 
 ## v0.1.0 범위 및 검증 현황
 
-- **포함 범위:** 팀 웹 보드, 구조화 인계·범위 겹침 경고, 계정별 서버 비공유 초안, 범위 제한 팀 MCP(stdio · Streamable HTTP), 백업·복원 CLI, KO/EN 양언어 지원, 미서명 Electron 개발 빌드(기본 출력 `./dist/desktop`, `LINKER_BUILD_ROOT`로 변경 가능).
-- **제외 및 미검증 항목:** Apple 공증, Windows 코드 서명, 사내 SSO, 클라우드 LLM DLP 필터, 로컬 파일 샌드박싱은 v1 범위 밖이며, Windows 실기기 설치·ACL 실행 및 실제 Codex·Claude 모델 세션을 통한 종단 협업은 아직 검증되지 않았습니다.
+- **포함 범위:** 분할 팀 채팅이 통합된 웹 보드, 구조화 인계·범위 겹침 경고, 계정별 서버 비공유 초안, 범위 제한 팀 MCP(stdio · Streamable HTTP), 백업·복원 CLI, KO/EN 양언어 지원, 미서명 Electron 개발 빌드(기본 출력 `./dist/desktop`, `LINKER_BUILD_ROOT`로 변경 가능).
+- **실제 MCP 종단 검증:** 자체 서명 TLS CA(`NODE_EXTRA_CA_CERTS`) 환경의 로컬 공유 HTTPS와 `src/team-mcp.js`로 **네이티브 Codex** 및 **Claude Code(로컬 OpenCodex 경유)** 두 클라이언트 협업을 검증했습니다(허가 문서·결정 조회, 비허가 항목·원채팅·비공유 초안 차단, 범위 겹침 경고, 구조화 인계와 `source_handoff_id` 후속 작업, 사람 전용 승인, 교체 결정 자동 비노출, 연결 폐기 즉시 거부).
+- **제외 및 미검증 항목:** OpenCodex 미경유 직접 Anthropic API Claude Code 세션, 팀원 다중 기기 실팀 파일럿, Windows 실기기 설치·PowerShell ACL 실행은 미검증이며, Apple 공증, Windows 코드 서명, 사내 SSO, 클라우드 LLM DLP 필터, 로컬 파일 샌드박싱은 v1 범위 밖입니다.
 
 ---
 

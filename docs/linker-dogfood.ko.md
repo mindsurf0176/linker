@@ -57,7 +57,7 @@ PORT=8443 npm run web
 
 - `LINKER_SHARED_ORIGIN`은 경로나 끝 슬래시가 없는 정확한 HTTPS origin이다. `PORT`의 기본값은 4177이므로 예시처럼 origin의 포트와 함께 지정한다. `LINKER_BIND`에는 실제 바인드 IP를 넣는다. 생략하면 `127.0.0.1`이라 다른 기기에서 접속할 수 없다.
 - 서버는 인증서와 키를 직접 읽고 TLS 1.2 이상을 사용한다. 공유 모드에서는 `Host`가 설정된 호스트·포트여야 하며, 브라우저 쓰기 요청의 `Origin`도 공유 origin과 일치해야 한다. 팀원에게 설정된 주소를 그대로 전달한다.
-- 팀원 각자가 자신의 계정으로 로그인해서 같은 프로젝트를 연다. 기본 프로젝트에 바로 접속하려면 공유 주소에 `/?project=1`을 붙인다. 다른 채널에 추가된 뒤에는 **목록 갱신**에서 프로젝트를 확인한다.
+- 팀원 각자가 자신의 계정으로 로그인해서 같은 프로젝트를 연다. 기본 프로젝트에 바로 접속하려면 공유 주소에 `/?project=1`을 붙인다. 넓은 데스크톱(`> 1080px`)에서는 보드 오른쪽의 **팀 채팅** 분할 패널을 열어 두고 현재 보드 프로젝트를 바꾸지 않은 채 다른 채널 채팅을 독립적으로 전환해 확인할 수 있다. 다른 채널에 추가된 뒤에는 **목록 갱신**에서 프로젝트를 확인한다.
 
 ## 2. Electron 데스크톱 앱 패키징과 연결
 
@@ -156,7 +156,7 @@ claude mcp add --transport stdio --scope local linker-team @linkerOptions
 
 stdio 어댑터의 도구 설명과 오류 언어는 `LINKER_LANG=ko` 또는 `LINKER_LANG=en`으로 선택한다. 클라이언트가 직접 연결을 지원하면 공유 서버의 `/mcp/projects/:id`에 Streamable HTTP로 연결할 수 있다. 프로젝트 연결 토큰을 `Authorization: Bearer …` 헤더로 보내고 `X-Linker-Lang` 또는 `Accept-Language`로 언어를 선택한다.
 
-실제 Windows 기기·ACL 실행과 실제 모델 호출을 포함한 Codex·Claude 종단 세션은 검증이 남아 있다.
+자체 서명 로컬 공유 HTTPS(`NODE_EXTRA_CA_CERTS`)와 `src/team-mcp.js`를 이용한 네이티브 Codex·Claude Code(로컬 OpenCodex 경유) 종단 협업은 검증을 마쳤다. 다만 OpenCodex를 거치지 않는 직접 Anthropic API Claude Code 세션, 다중 기기 실팀 파일럿, 실제 Windows 기기·PowerShell ACL 실행은 검증이 남아 있다.
 
 연결을 바로 끊으려면 같은 화면에서 **연결 폐기**를 누른다. 다음 요청부터 거부된다. 원문을 잃었거나 만료된 연결을 교체할 때는 새 연결을 발급하고 해당 로컬 파일과 등록 경로를 갱신한다.
 

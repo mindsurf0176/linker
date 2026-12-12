@@ -66,6 +66,12 @@ test("체험 보드: 두 계정으로 로그인하고 인계에서 별도 후속
   assert.deepEqual(after.find((row) => row.id === original.id), original);
   assert.deepEqual(after.filter((row) => row.source_handoff_id === entry.id).map((row) => [row.id, row.owner_account_id]),
     [[task.id, session.account_id]]);
+  const { channels } = await json(await receiver.read("/api/channels"));
+  assert.deepEqual(channels.map((c) => c.name), ["general", "결제-화면"]);
+  const ch1Msgs = (await json(await receiver.read("/api/messages?channel_id=1"))).messages;
+  const ch2Msgs = (await json(await receiver.read("/api/messages?channel_id=2"))).messages;
+  assert.equal(ch1Msgs.length, 2);
+  assert.equal(ch2Msgs.length, 2);
   const stop = demo.stop();
   assert.equal(demo.stop(), stop);
   await stop;
@@ -90,6 +96,15 @@ test("English demo seeds the goal, approved decision, tasks, and handoff", { tim
   assert.match(entry.handoff.remaining_work, /narrow mobile screens/);
   assert.equal(entry.handoff.next_account_id, demo.accounts.receiver.id);
   assert.deepEqual(entry.handoff.evidence, [{ kind: "decision", id: decision.id }]);
+  const { channels } = await json(await receiver.read("/api/channels"));
+  assert.deepEqual(channels.map((c) => c.name), ["general", "checkout-ui"]);
+  const ch2Context = await json(await receiver.read("/api/projects/2/context"));
+  const ch1Msgs = (await json(await receiver.read("/api/messages?channel_id=1"))).messages;
+  const ch2Msgs = (await json(await receiver.read("/api/messages?channel_id=2"))).messages;
+  assert.equal(ch1Msgs.length, 2);
+  assert.equal(ch2Msgs.length, 2);
+  const enCopy = [ch2Context.project.name, ch2Context.goal.body, ...ch1Msgs.map((m) => m.text), ...ch2Msgs.map((m) => m.text)].join("\n");
+  assert.doesNotMatch(enCopy, /[\uAC00-\uD7A3]/);
 });
 
 async function runDemoCli(dbPath, { signal = "SIGTERM", args = [], envLang = "ko" } = {}, check) {

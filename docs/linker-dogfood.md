@@ -57,7 +57,7 @@ PORT=8443 npm run web
 
 - Set `LINKER_SHARED_ORIGIN` to the exact HTTPS origin, without a path or trailing slash. `PORT` defaults to 4177. Set it to the port in the origin, as in the example. Set `LINKER_BIND` to the actual bind address. The default is `127.0.0.1`, which only allows local connections.
 - The server reads the certificate and key directly and requires TLS 1.2 or later. In shared mode, the `Host` header must match the configured host and port. Browser writes must also have the configured `Origin`. Give teammates the exact configured URL.
-- Each teammate signs in with their own account and opens the same project. Append `/?project=1` to open the default project directly. After joining another channel, refresh the channel list to find the project.
+- Each teammate signs in with their own account and opens the same project. Append `/?project=1` to open the default project directly. On wide desktop screens (`> 1080px`), teammates can keep the split **Team chat** panel open alongside the dashboard and switch chat channels independently without changing the active board. After joining another channel, refresh the channel list to find the project.
 
 ## 2. Package and connect the Electron desktop app
 
@@ -156,7 +156,7 @@ Open a new client session and call `get_project_context` to check that the conne
 
 Set `LINKER_LANG=ko` or `LINKER_LANG=en` in the stdio adapter's environment to select the language for tool descriptions and errors. If the client supports a direct connection, use Streamable HTTP at `/mcp/projects/:id` on the shared server. Send the project connection token as `Authorization: Bearer …` and choose the language with `X-Linker-Lang` or `Accept-Language`.
 
-Real Windows device and ACL execution, and end-to-end Codex and Claude sessions with live model calls, remain unverified.
+End-to-end collaboration over local self-signed shared HTTPS (`NODE_EXTRA_CA_CERTS`) and `src/team-mcp.js` has been verified with native Codex and Claude Code (via local OpenCodex). Direct Anthropic-API Claude Code sessions, teammate multi-device pilots, and real Windows device and ACL execution remain unverified.
 
 To disconnect immediately, revoke the connection on the same screen. Its next request is denied. If the secret is lost or the connection expires, issue a replacement and update the local token file and registered path.
 

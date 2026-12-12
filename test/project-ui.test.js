@@ -599,3 +599,531 @@ test("Browser language uses saved preference, then supported languages in order"
   assert.equal(en.t("common.itemCount", { count: 1 }), "1 item");
   assert.equal(en.t("common.itemCount", { count: 2 }), "2 items");
 });
+
+class WorkspaceNode {
+  constructor(tag = "div") {
+    this.tag = tag.toUpperCase();
+    this.tagName = this.tag;
+    this.children = [];
+    this.listeners = new Map();
+    this.attrs = {};
+    this.dataset = {};
+    this._value = "";
+    this.text = "";
+    this.hidden = false;
+    this.disabled = false;
+    this.readOnly = false;
+    this.required = false;
+    this.checked = false;
+    this.open = false;
+    this.id = "";
+    this.style = {};
+    this.parentNode = null;
+    this._classes = new Set();
+    const classes = this._classes;
+    this.classList = {
+      add: (...names) => names.forEach((n) => n && classes.add(n)),
+      remove: (...names) => names.forEach((n) => classes.delete(n)),
+      contains: (name) => classes.has(name),
+      toggle: (name, force) => {
+        const next = force === undefined ? !classes.has(name) : Boolean(force);
+        if (next) classes.add(name); else classes.delete(name);
+        return next;
+      },
+    };
+  }
+  set className(value) {
+    this._classes.clear();
+    String(value ?? "").split(/\s+/).filter(Boolean).forEach((name) => this._classes.add(name));
+  }
+  get className() { return [...this._classes].join(" "); }
+  get isConnected() { return true; }
+  get parentElement() { return this.parentNode; }
+  get firstElementChild() { return this.children.find((c) => c.tag !== "TEXT"); }
+  get lastChild() { return this.children.at(-1); }
+  get childNodes() { return this.children; }
+  get elements() { return walk(this).filter((n) => ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(n.tag)); }
+  get options() { return this.children.filter((n) => n.tag === "OPTION"); }
+  set value(v) { this._value = v == null ? "" : String(v); }
+  get value() { return this._value; }
+  set innerHTML(_) { throw new Error("HTML rendering is forbidden"); }
+  set textContent(value) { this.text = String(value); this.children = []; }
+  get textContent() { return this.text + this.children.map((n) => n.textContent).join(""); }
+  _attach(nodes) {
+    for (const n of nodes) {
+      if (n.parentNode && n.parentNode !== this) n.parentNode.children = n.parentNode.children.filter((c) => c !== n);
+      n.parentNode = this;
+    }
+  }
+  append(...nodes) { this._attach(nodes); this.children.push(...nodes); }
+  prepend(...nodes) { this._attach(nodes); this.children.unshift(...nodes); }
+  replaceChildren(...nodes) {
+    this.text = "";
+    for (const c of this.children) c.parentNode = null;
+    this._attach(nodes);
+    this.children = [...nodes];
+  }
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+    this.parentNode = null;
+  }
+  setAttribute(key, value) { this.attrs[key] = String(value); }
+  getAttribute(key) { return this.attrs[key] ?? null; }
+  removeAttribute(key) { delete this.attrs[key]; }
+  addEventListener(event, fn) {
+    if (!this.listeners.has(event)) this.listeners.set(event, []);
+    this.listeners.get(event).push(fn);
+  }
+  removeEventListener(event, fn) {
+    const list = this.listeners.get(event);
+    if (list) this.listeners.set(event, list.filter((entry) => entry !== fn));
+  }
+  async dispatch(event, payload = {}) {
+    const ev = { type: event, target: this, currentTarget: this, preventDefault() {}, ...payload };
+    for (const fn of [...(this.listeners.get(event) ?? [])]) await fn(ev);
+  }
+  click() { return this.dispatch("click"); }
+  focus() { if (this._doc) this._doc.activeElement = this; }
+  scrollIntoView() {}
+  querySelector(selector) {
+    return walk(this).slice(1).find((node) => matchSelector(node, selector)) ?? null;
+  }
+  querySelectorAll(selector) {
+    return walk(this).slice(1).filter((node) => matchSelector(node, selector));
+  }
+}
+
+function matchSelector(node, selector) {
+  if (selector === "[data-read-latest]") return node.dataset.readLatest !== undefined;
+  if (selector === ".chat-empty") return node.classList.contains("chat-empty");
+  if (selector === "button.send") return node.tag === "BUTTON" && node.classList.contains("send");
+  const msgMatch = selector.match(/^\[data-message-id="([^"]+)"\]$/);
+  if (msgMatch) return String(node.dataset.messageId) === msgMatch[1];
+  const draftMatch = selector.match(/^\[data-draft-target="([^"]+)"\]$/);
+  if (draftMatch) return String(node.dataset.draftTarget) === draftMatch[1];
+  if (selector === "button" || selector === "input") return node.tag === selector.toUpperCase();
+  if (selector.startsWith("[") && selector.endsWith("]")) return node.attrs[selector.slice(1, -1)] !== undefined;
+  return false;
+}
+
+async function workspaceScreen({
+  lang = "ko",
+  wide = true,
+  savedChatOpen = null,
+  channels = [
+    { id: 1, name: "general" },
+    { id: 2, name: "checkout-ui" },
+    { id: 3, name: "api-edge" },
+  ],
+  messagesByChannel = {
+    1: [{ id: 10, channel_id: 1, thread_id: null, author: "alice", kind: "human", text: "general msg", created_at: "2026-12-01T00:00:00Z" }],
+    2: [{ id: 20, channel_id: 2, thread_id: null, author: "bob", kind: "human", text: "checkout handoff topic", created_at: "2026-12-01T01:00:00Z" }],
+    3: [],
+  },
+  members = [{ id: 1, username: "alice" }, { id: 2, username: "bob" }],
+  role = "owner",
+} = {}) {
+  const i18n = createI18n(lang);
+  const storage = new Map(savedChatOpen === null ? [] : [["linker-chat-open", savedChatOpen]]);
+  const nodes = new Map();
+  const doc = { activeElement: null, documentElement: { lang }, title: "" };
+  const makeNode = (tag, id = "") => {
+    const node = new WorkspaceNode(tag);
+    node.id = id;
+    node._doc = doc;
+    return node;
+  };
+  const get = (id) => {
+    if (!nodes.has(id)) nodes.set(id, makeNode("div", id));
+    return nodes.get(id);
+  };
+  doc.createElement = (tag) => makeNode(tag);
+  doc.createTextNode = (text) => { const n = makeNode("text"); n.text = String(text); return n; };
+  doc.getElementById = get;
+  doc.querySelectorAll = (selector) => [...new Set([...nodes.values()].flatMap(walk))].filter((n) => matchSelector(n, selector));
+
+  // Tag structural controls expected by app.js
+  for (const [id, tag] of [
+    ["channel", "select"], ["input", "textarea"], ["message-search-query", "input"], ["username", "input"], ["password", "input"],
+    ["form", "form"], ["login-form", "form"], ["message-search", "form"],
+    ["toggle-chat", "button"], ["chat-close", "button"], ["chat-search-toggle", "button"],
+    ["chat-sync-project", "button"], ["chat-open-board", "button"],
+    ["lang-ko", "button"], ["lang-en", "button"], ["logout", "button"],
+    ["older-messages", "button"], ["search-more", "button"], ["thread-back", "button"], ["latest-messages", "button"],
+    ["channels-refresh", "button"], ["open-chat", "button"], ["return-board", "button"],
+    ["project-refresh", "button"], ["team-refresh", "button"],
+  ]) get(id).tag = get(id).tagName = tag.toUpperCase();
+  const sendBtn = makeNode("button");
+  sendBtn.className = "send";
+  sendBtn.type = "submit";
+  get("form").append(get("input"), sendBtn);
+  const searchBtn = makeNode("button");
+  get("message-search").append(get("message-search-query"), searchBtn);
+  const loginBtn = makeNode("button");
+  get("login-form").append(get("username"), get("password"), loginBtn);
+  get("toggle-chat").append(Object.assign(makeNode("span"), { attrs: { "data-i18n": "chat.toggle" } }));
+  get("chat-channel-context").append(get("chat-channel-context-text"), get("chat-sync-project"), get("chat-open-board"));
+  get("chat-title").attrs["data-i18n"] = "chat.teamTitle";
+  get("chat-search-toggle").attrs["data-i18n-aria"] = "chat.search";
+  get("chat-close").attrs["data-i18n-aria"] = "chat.hide";
+  get("chat-channel-bar").attrs["data-i18n-aria"] = "chat.channels";
+  get("chat-sync-project").attrs["data-i18n"] = "chat.syncToProject";
+  get("chat-open-board").attrs["data-i18n"] = "chat.openChannelBoard";
+
+  const mediaListeners = [];
+  const media = {
+    matches: wide,
+    addEventListener(type, fn) { if (type === "change") mediaListeners.push(fn); },
+  };
+  let nextMsgId = 100;
+  let uuidSeq = 0;
+  const eventSources = [];
+  class MockEventSource {
+    constructor(url) {
+      this.url = url;
+      this.closed = false;
+      this.listeners = new Map();
+      eventSources.push(this);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    close() { this.closed = true; }
+    emit(type, payload = {}) {
+      for (const fn of this.listeners.get(type) ?? []) fn(payload);
+    }
+  }
+
+  let flushOk = true;
+  const draftStates = new Map();
+  const draftState = (project, target) => {
+    const key = `${project}:${target}`;
+    if (!draftStates.has(key)) draftStates.set(key, { project, target, payload: { fields: {}, base_revision: null, submission_key: null } });
+    return draftStates.get(key);
+  };
+  const draftOps = { load: [], bind: [], prepare: [], clear: [] };
+  const drafts = {
+    reset() { draftStates.clear(); },
+    async load(project) { draftOps.load.push(project); },
+    refreshLanguage() {},
+    bind(form, project, target) {
+      draftOps.bind.push([project, target]);
+      const binding = { state: draftState(project, target), cleanup() {} };
+      form.privateDraft = binding;
+      return binding;
+    },
+    async prepare(form) {
+      const state = form.privateDraft?.state;
+      draftOps.prepare.push(state ? [state.project, state.target] : null);
+      if (state) state.payload.submission_key = `sub-${++uuidSeq}`;
+      return state?.payload.submission_key ?? `sub-${++uuidSeq}`;
+    },
+    async clear(form) {
+      const state = form.privateDraft?.state;
+      draftOps.clear.push(state ? [state.project, state.target] : null);
+    },
+    async flush() { return flushOk; },
+    targets() { return []; },
+  };
+
+  const apiCalls = { projects: new Map(), postedMessages: [], messageReads: [] };
+  const locationObj = { href: "http://127.0.0.1:4177/?project=1" };
+  const fetchMock = async (path, options = {}) => {
+    const method = options.method ?? "GET";
+    const json = (status, data) => ({
+      ok: status >= 200 && status < 300, status,
+      headers: { get: () => null },
+      json: async () => data,
+    });
+    if (path === "/api/session") return json(200, { team: true, username: "alice", account_id: 1, role });
+    if (path === "/api/channels") return json(200, { channels });
+    if (path === "/api/decisions") return json(200, { decisions: [] });
+    if (path === "/api/team") return json(200, { accounts: [], channels, memberships: [], audit: [] });
+    const projMatch = path.match(/^\/api\/projects\/(\d+)\/(context|tasks|connections|audit)$/);
+    if (projMatch) {
+      const pid = Number(projMatch[1]);
+      if (projMatch[2] === "context") {
+        apiCalls.projects.set(pid, (apiCalls.projects.get(pid) ?? 0) + 1);
+        const ch = channels.find((c) => c.id === pid) ?? { id: pid, name: `proj-${pid}` };
+        return json(200, { project: ch, role, connection_guide: {}, members, goal: { body: `Goal ${ch.name}`, revision: 1 }, documents: [], decisions: [], proposals: [] });
+      }
+      if (projMatch[2] === "tasks") return json(200, { tasks: [] });
+      if (projMatch[2] === "connections") return json(200, { connections: [] });
+      return json(200, { audit: [] });
+    }
+    if (path.startsWith("/api/messages?") && method === "GET") {
+      const url = new URL(path, "http://127.0.0.1");
+      const cid = Number(url.searchParams.get("channel_id"));
+      const tid = url.searchParams.has("thread_id") ? Number(url.searchParams.get("thread_id")) : null;
+      apiCalls.messageReads.push({ channelId: cid, threadId: tid });
+      const rows = (messagesByChannel[cid] ?? []).filter((m) => m.thread_id === tid);
+      return json(200, { messages: rows });
+    }
+    if (path === "/api/messages" && method === "POST") {
+      const body = JSON.parse(options.body);
+      apiCalls.postedMessages.push(body);
+      const created = { id: ++nextMsgId, channel_id: body.channelId, thread_id: body.threadId ?? null, author: "alice", kind: "human", text: body.text, created_at: "2026-12-01T02:00:00Z" };
+      (messagesByChannel[body.channelId] ??= []).push(created);
+      return json(201, created);
+    }
+    if (path.startsWith("/api/messages/search")) return json(200, { messages: [], next_before_id: null });
+    const msgId = path.match(/^\/api\/messages\/(\d+)$/);
+    if (msgId) {
+      const targetId = Number(msgId[1]);
+      const msg = Object.values(messagesByChannel).flat().find((m) => m.id === targetId);
+      return msg ? json(200, { message: msg, parent: msg }) : json(404, { error: "Not found" });
+    }
+    return json(404, { error: `Unhandled path ${path}` });
+  };
+
+  const windowObj = { matchMedia: () => media };
+  const context = {
+    document: doc, window: windowObj, globalThis: { innerWidth: wide ? 1280 : 390 },
+    URL, location: locationObj,
+    history: { replaceState: (_s, _t, url) => { locationObj.href = String(url); } },
+    localStorage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) },
+    fetch: fetchMock, EventSource: MockEventSource, FormData: class { constructor() {} },
+    crypto: { randomUUID: () => `uuid-${++uuidSeq}` },
+    setTimeout, clearTimeout,
+    drafts, t: i18n.t, getLang: i18n.getLang, setLang: i18n.setLang, onLangChange: i18n.onLangChange,
+    applyStaticTranslations: () => i18n.applyStaticTranslations(doc),
+  };
+  const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const script = source.slice(source.indexOf("function boardColumns("), source.lastIndexOf("applyStaticTranslations();"));
+  runInNewContext(script, context);
+  context.applyStaticTranslations();
+  await context.start();
+  return {
+    context, get, doc, storage, eventSources, draftOps, apiCalls, locationObj, i18n,
+    setFlushOk(ok) { flushOk = ok; },
+    async setWide(next) {
+      media.matches = next;
+      context.globalThis.innerWidth = next ? 1280 : 390;
+      for (const fn of mediaListeners) await fn({ matches: next });
+    },
+  };
+}
+
+test("넓은 화면 기본 진입은 대시보드와 우측 팀 채팅을 함께 열고 채널 칩과 토글 상태를 동기화한다", async () => {
+  const ui = await workspaceScreen({ wide: true });
+  assert.equal(ui.get("workspace").dataset.chatOpen, "true");
+  assert.equal(ui.get("shared-column").hidden, false);
+  assert.equal(ui.get("chat").hidden, false);
+  assert.equal(ui.get("toggle-chat").hidden, false);
+  assert.equal(ui.get("toggle-chat").attrs["aria-pressed"], "true");
+  assert.equal(ui.get("chat-channel-badge").textContent, "#general");
+  assert.equal(ui.get("chat-channel-context").hidden, true);
+  assert.equal(ui.get("message-search").hidden, true);
+  assert.equal(ui.get("chat-search-toggle").attrs["aria-expanded"], "false");
+  const chips = ui.get("chat-channel-tabs").children;
+  assert.deepEqual(chips.map((c) => c.dataset.channelId), ["1", "2", "3"]);
+  assert.equal(chips[0].attrs["aria-pressed"], "true");
+  assert.equal(chips[1].attrs["aria-pressed"], "false");
+  assert.match(ui.get("log").textContent, /general msg/);
+  assert.equal(ui.eventSources.at(-1).url, "/api/events?channel_id=1&after_id=10");
+  assert.deepEqual([ui.get("form").privateDraft.state.project, ui.get("form").privateDraft.state.target], [1, "chat:root"]);
+
+  await ui.get("chat-search-toggle").click();
+  assert.equal(ui.get("message-search").hidden, false);
+  assert.equal(ui.get("chat-search-toggle").attrs["aria-expanded"], "true");
+});
+
+test("채팅 패널 닫기와 다시 열기는 초안을 보호하고 prefers-storage를 갱신한다", async () => {
+  const ui = await workspaceScreen({ wide: true });
+  assert.equal(ui.eventSources.length, 1);
+  assert.equal(ui.eventSources[0].closed, false);
+
+  ui.setFlushOk(false);
+  await ui.get("chat-close").click();
+  assert.equal(ui.get("chat").hidden, false);
+  assert.equal(ui.eventSources[0].closed, false);
+  assert.match(ui.get("chat-status").textContent, /보관이 막혔습니다/);
+
+  ui.setFlushOk(true);
+  await ui.get("chat-close").click();
+  assert.equal(ui.get("chat").hidden, true);
+  assert.equal(ui.get("shared-column").hidden, false);
+  assert.equal(ui.get("workspace").dataset.chatOpen, "false");
+  assert.equal(ui.get("toggle-chat").attrs["aria-pressed"], "false");
+  assert.equal(ui.storage.get("linker-chat-open"), "false");
+  assert.equal(ui.eventSources[0].closed, true);
+
+  await ui.get("toggle-chat").click();
+  assert.equal(ui.get("chat").hidden, false);
+  assert.equal(ui.get("workspace").dataset.chatOpen, "true");
+  assert.equal(ui.storage.get("linker-chat-open"), "true");
+  assert.equal(ui.eventSources.length, 2);
+});
+
+test("채팅 채널 칩으로 다른 채널 채팅만 독립 전환하고 컨텍스트·재동기화·보드 전환을 수행한다", async () => {
+  const ui = await workspaceScreen({ wide: true });
+  assert.equal(ui.apiCalls.projects.get(1), 1);
+  assert.equal(ui.apiCalls.projects.get(2) ?? 0, 0);
+
+  await ui.get("chat-channel-tabs").children[1].click();
+  assert.equal(ui.apiCalls.projects.get(1), 1);
+  assert.equal(ui.apiCalls.projects.get(2) ?? 0, 0);
+  assert.equal(ui.get("project-title").textContent, "general");
+  assert.equal(ui.get("chat-channel-badge").textContent, "#checkout-ui");
+  assert.equal(ui.get("chat-channel-context").hidden, false);
+  assert.match(ui.get("chat-channel-context-text").textContent, /대시보드: general · 채팅: #checkout-ui/);
+  assert.match(ui.get("log").textContent, /checkout handoff topic/);
+  assert.equal(ui.eventSources.at(-1).url, "/api/events?channel_id=2&after_id=20");
+  assert.deepEqual([ui.get("form").privateDraft.state.project, ui.get("form").privateDraft.state.target], [2, "chat:root"]);
+
+  ui.get("input").value = "check channel 2 post";
+  await ui.get("form").dispatch("submit");
+  for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(ui.apiCalls.postedMessages.length, 1);
+  assert.deepEqual(ui.apiCalls.postedMessages.at(-1), {
+    text: "check channel 2 post", channelId: 2, threadId: null, requestKey: ui.apiCalls.postedMessages.at(-1).requestKey,
+  });
+
+  // Switching dashboard project to #3 keeps pinned chat on #2 when chatFollowsProject is false.
+  ui.get("channel").value = "3";
+  await ui.get("channel").dispatch("change");
+  assert.equal(ui.get("project-title").textContent, "api-edge");
+  assert.equal(ui.get("chat-channel-badge").textContent, "#checkout-ui");
+  assert.match(ui.get("chat-channel-context-text").textContent, /대시보드: api-edge · 채팅: #checkout-ui/);
+
+  // Re-sync chat back to dashboard project (#3, empty message log).
+  await ui.get("chat-sync-project").click();
+  assert.equal(ui.get("chat-channel-badge").textContent, "#api-edge");
+  assert.equal(ui.get("chat-channel-context").hidden, true);
+  assert.match(ui.get("log").textContent, /아직 메시지가 없습니다/);
+
+  // Switch chat back to #2, then promote #2 onto the Dashboard board.
+  await ui.get("chat-channel-tabs").children[1].click();
+  const sseBeforeBoard = ui.eventSources.at(-1);
+  await ui.get("chat-open-board").click();
+  assert.equal(ui.get("project-title").textContent, "checkout-ui");
+  assert.match(ui.locationObj.href, /\?project=2$/);
+  assert.equal(ui.get("chat-channel-context").hidden, true);
+  assert.equal(sseBeforeBoard.closed, false);
+});
+
+test("다른 채널 메시지에서 작업을 준비하면 대시보드를 해당 프로젝트로 전환하고 분할 채팅을 유지한다", async () => {
+  const ui = await workspaceScreen({ wide: true });
+  await ui.get("chat-channel-tabs").children[1].click();
+  const msg2Node = ui.get("log").children[0];
+  const makeTaskBtn = walk(msg2Node).find((n) => n.tag === "BUTTON" && n.textContent === "작업으로 남기기");
+  await makeTaskBtn.click();
+  assert.equal(ui.get("project-title").textContent, "checkout-ui");
+  assert.equal(ui.get("project-panel").dataset.activeView, "tasks");
+  assert.equal(ui.get("chat").hidden, false);
+  assert.equal(ui.get("workspace").dataset.chatOpen, "true");
+  const composeForm = ui.get("project-compose").querySelector('[data-draft-target="task-from:20"]');
+  assert.ok(composeForm);
+  assert.equal(composeForm.elements.find((n) => n.name === "origin_channel_id").value, "2");
+});
+
+test("좁은 화면에서는 단일 화면 전환과 뷰포트 리사이즈를 처리한다", async () => {
+  const ui = await workspaceScreen({ wide: false });
+  assert.equal(ui.get("shared-column").hidden, false);
+  assert.equal(ui.get("chat").hidden, true);
+  assert.equal(ui.get("workspace").dataset.chatOpen, "false");
+
+  await ui.get("toggle-chat").click();
+  assert.equal(ui.get("shared-column").hidden, true);
+  assert.equal(ui.get("chat").hidden, false);
+  assert.equal(ui.get("toggle-chat").attrs["aria-pressed"], "true");
+
+  await ui.get("nav-tasks").click();
+  assert.equal(ui.get("shared-column").hidden, false);
+  assert.equal(ui.get("chat").hidden, true);
+  assert.equal(ui.get("project-panel").dataset.activeView, "tasks");
+
+  await ui.setWide(true);
+  assert.equal(ui.get("shared-column").hidden, false);
+  assert.equal(ui.get("chat").hidden, false);
+  await ui.setWide(false);
+  assert.equal(ui.get("shared-column").hidden, false);
+  assert.equal(ui.get("chat").hidden, true);
+  assert.equal(ui.storage.get("linker-chat-open"), undefined);
+});
+
+test("English split chat copy renders without Hangul", async () => {
+  const ui = await workspaceScreen({ lang: "en", wide: true });
+  await ui.get("chat-channel-tabs").children[2].click();
+  const sample = [
+    ui.get("toggle-chat").textContent,
+    ui.get("toggle-chat").attrs["aria-label"] ?? "",
+    ui.get("chat-title").textContent,
+    ui.get("chat-search-toggle").textContent,
+    ui.get("chat-close").attrs["aria-label"] ?? "",
+    ui.get("chat-channel-bar").attrs["aria-label"] ?? "",
+    ui.get("chat-channel-context").textContent,
+    ui.get("log").textContent,
+  ].join("\n");
+  assert.match(sample, /Team chat/);
+  assert.match(sample, /Dashboard: general · Chat: #api-edge/);
+  assert.match(sample, /No messages yet\./);
+  assert.doesNotMatch(sample, /[\uAC00-\uD7A3]/);
+});
+
+test("메시지 아바타·계정 툴팁과 Escape 검색 닫기 동작이 유지된다", async () => {
+  const ui = await workspaceScreen({ wide: true });
+  assert.equal(ui.get("account").title, "alice으로 참여 중");
+  const avatar = walk(ui.get("log")).find((node) => node.classList?.contains("msg-avatar"));
+  assert.equal(avatar?.textContent, "a");
+  assert.equal(avatar?.attrs["aria-hidden"], "true");
+
+  await ui.get("chat-search-toggle").click();
+  assert.equal(ui.get("message-search").hidden, false);
+  assert.equal(ui.get("chat-search-toggle").attrs["aria-expanded"], "true");
+
+  await ui.get("chat").dispatch("keydown", { key: "Escape", isComposing: false });
+  assert.equal(ui.get("message-search").hidden, true);
+  assert.equal(ui.get("chat-search-toggle").attrs["aria-expanded"], "false");
+  assert.equal(ui.doc.activeElement, ui.get("chat-search-toggle"));
+});
+
+test("drafts.js는 빈 입력에서 idle 상태 속성을 표시하고 입력·저장 시 saving과 saved로 전환한다", async () => {
+  const i18n = createI18n("ko");
+  const doc = {
+    createElement: (tag) => new WorkspaceNode(tag),
+    createTextNode: (text) => Object.assign(new WorkspaceNode("text"), { text: String(text) }),
+  };
+  let rev = 0;
+  let flushSave;
+  const form = new WorkspaceNode("form");
+  const input = new WorkspaceNode("textarea");
+  input.name = "text";
+  form.append(input);
+  const context = {
+    document: doc,
+    window: { addEventListener() {}, confirm: () => true },
+    t: i18n.t,
+    getLang: i18n.getLang,
+    crypto: { randomUUID: () => "draft-key-1" },
+    structuredClone,
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout() {},
+    queueMicrotask: (fn) => fn(),
+    fetch: async () => new Promise((resolve) => {
+      flushSave = () => resolve({ ok: true, status: 200, json: async () => ({ revision: ++rev }) });
+    }),
+  };
+  const source = readFileSync(new URL("../public/drafts.js", import.meta.url), "utf8");
+  const script = source
+    .slice(source.indexOf("let account;"))
+    .replace("export const drafts =", "var drafts =");
+  runInNewContext(script, context);
+
+  context.drafts.reset(1);
+  const binding = context.drafts.bind(form, 1, "chat:root");
+  assert.equal(binding.status.dataset.draftState, "idle");
+  assert.equal(binding.details.dataset.draftState, "idle");
+
+  input.value = "작성 시작";
+  await form.dispatch("input");
+  assert.equal(binding.status.dataset.draftState, "saving");
+  assert.equal(binding.details.dataset.draftState, "saving");
+
+  flushSave();
+  await context.drafts.flush();
+  assert.equal(binding.status.dataset.draftState, "saved");
+  assert.equal(binding.details.dataset.draftState, "saved");
+});

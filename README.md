@@ -81,7 +81,7 @@ npm run demo:en   # or `npm run demo` for the Korean sample dataset
 ```
 
 1. Open the URL printed in the terminal in a private browser window (`http://127.0.0.1:<port>/?project=1`).
-2. Sign in as **`demo-receiver`** using the printed password to inspect **Team status** and pick up the sample handoff in **My next steps**.
+2. Sign in as **`demo-receiver`** using the printed password to inspect **Team status**, pick up the sample handoff in **My next steps**, and switch channels in the split **Team chat** panel (`#general` / `#checkout-ui`).
 3. Sign out and sign in as **`demo-sender`** to inspect the owner view and **Team and membership**. Press `Ctrl+C` to exit and discard the in-memory demo database.
 
 ---
@@ -91,14 +91,14 @@ npm run demo:en   # or `npm run demo` for the Korean sample dataset
 <table>
   <tr>
     <td width="50%">
-      <strong>Task Board &amp; Status Filters</strong><br>
-      <sub>Filter tasks by status chip, inspect overlap scopes, and share structured handoffs.</sub><br><br>
+      <strong>Task Board, Status Filters &amp; Handoffs</strong><br>
+      <sub>Filter tasks by status chip, inspect overlap scopes, and expand structured handoffs beside the split chat panel.</sub><br><br>
       <img src="docs/assets/tasks-en.png" alt="Linker Tasks View">
     </td>
     <td width="50%">
-      <strong>Project Chat &amp; Private Drafts</strong><br>
-      <sub>SSE updates, thread replies, search, and server-side per-account drafts.</sub><br><br>
-      <img src="docs/assets/chat-en.png" alt="Linker Project Chat View">
+      <strong>Cross-Channel Team Chat &amp; Private Drafts</strong><br>
+      <sub>Switch chat channels independently without leaving the active project board, with SSE updates, threads, and server drafts.</sub><br><br>
+      <img src="docs/assets/chat-en.png" alt="Linker Cross-Channel Chat View">
     </td>
   </tr>
 </table>
@@ -106,7 +106,7 @@ npm run demo:en   # or `npm run demo` for the Korean sample dataset
 <details>
 <summary>Mobile responsive layout (390×844)</summary>
 <br>
-<img src="docs/assets/mobile-en.png" alt="Linker Mobile Decisions View" width="390">
+<img src="docs/assets/mobile-en.png" alt="Linker Mobile Overview Layout" width="390">
 </details>
 
 ---
@@ -167,8 +167,9 @@ Connect Codex or Claude via [src/team-mcp.js](src/team-mcp.js) (stdio over loopb
 
 ## Scope &amp; Verification Status (`v0.1.0`)
 
-- **Included in v1:** Team web board, structured handoffs &amp; overlap warnings, private per-account server drafts, scoped Team MCP (stdio &amp; Streamable HTTP), backup/restore CLI, bilingual EN/KO UI &amp; docs, and unsigned Electron development builds (`./dist/desktop` by default, override via `LINKER_BUILD_ROOT`).
-- **Pending / outside v1:** Apple notarization, Windows code signing, enterprise SSO, cloud LLM DLP filters, local filesystem sandboxing, live Windows device/ACL verification, and live end-to-end model calls in Codex/Claude CLI sessions remain outside v1 or unverified on physical hardware.
+- **Included in v1:** Team web board with split multi-channel chat, structured handoffs &amp; overlap warnings, private per-account server drafts, scoped Team MCP (stdio &amp; Streamable HTTP), backup/restore CLI, bilingual EN/KO UI &amp; docs, and unsigned Electron development builds (`./dist/desktop` by default, override via `LINKER_BUILD_ROOT`).
+- **Live MCP verification:** Verified end-to-end 2-client collaboration over local self-signed shared HTTPS (`NODE_EXTRA_CA_CERTS`) and `src/team-mcp.js` using native Codex and Claude Code (via local OpenCodex): authorized document/decision reads, denial of unpermitted items/raw chat/private drafts, file/dir scope overlap warnings, handoff to linked `source_handoff_id` follow-up task, human-gated approval, unexposed replacement decisions until explicit grant, and immediate denial after revocation.
+- **Pending / outside v1:** Direct Anthropic-API Claude Code sessions (outside local OpenCodex), live multi-device 2–3 teammate pilots, physical Windows installation and PowerShell ACL execution, and v1 exclusions (Apple notarization, Windows code signing, enterprise SSO, cloud LLM DLP filters, local filesystem sandboxing).
 
 ---
 

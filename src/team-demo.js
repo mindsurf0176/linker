@@ -19,6 +19,16 @@ const demoCopy = {
     handoffBody: "주문 번호 표시와 복사 버튼을 구현했습니다. 모바일에서 확인해 주세요.",
     result: "주문 번호를 완료 화면 상단에 표시하고 복사 버튼을 추가했습니다.",
     remainingWork: "좁은 모바일 화면에서 긴 주문 번호가 잘리지 않는지, 복사 버튼이 작동하는지 확인해 주세요.",
+    secondChannel: "결제-화면",
+    secondGoal: "결제 수단 선택과 영수증 화면을 단순화하고 모바일 결제 오류를 줄입니다.",
+    generalMessages: [
+      { sender: "sender", text: "주문 완료 화면에 주문 번호 복사 버튼까지 반영해 두었습니다." },
+      { sender: "receiver", text: "모바일 뷰포트 확인 후 후속 작업 등록하겠습니다." },
+    ],
+    secondMessages: [
+      { sender: "sender", text: "카드사 오류 코드 매핑 초안은 결제-화면 목표에 정리해 두었습니다." },
+      { sender: "receiver", text: "좋습니다. 일반 채널 인계 확인 뒤 이어서 보겠습니다." },
+    ],
   },
   en: {
     goal: "Show the order ID and shipping information together on the online store’s order confirmation screen.",
@@ -30,6 +40,16 @@ const demoCopy = {
     handoffBody: "The order ID and copy button are implemented. Please check them on mobile.",
     result: "Added the order ID and a copy button at the top of the confirmation screen.",
     remainingWork: "Check that long order IDs fit on narrow mobile screens and that the copy button works.",
+    secondChannel: "checkout-ui",
+    secondGoal: "Simplify payment method selection and receipt screens while reducing mobile checkout errors.",
+    generalMessages: [
+      { sender: "sender", text: "Implemented the order ID copy button on the confirmation screen." },
+      { sender: "receiver", text: "Checking it on mobile now, then I will log the follow-up task." },
+    ],
+    secondMessages: [
+      { sender: "sender", text: "Drafted the card error-code mapping under the checkout-ui goal." },
+      { sender: "receiver", text: "Sounds good — I will review it right after finishing the general handoff." },
+    ],
   },
 };
 
@@ -85,6 +105,33 @@ async function seedDemo(store, lang) {
       evidence: [{ kind: "decision", id: decision.id }],
     },
   });
+  const secondChannel = store.teamAdminRequest(sender.id, "create_channel", {
+    request_key: "demo-channel-2",
+    name: copy.secondChannel,
+  });
+  store.teamAdminRequest(sender.id, "channel_membership", {
+    request_key: "demo-channel-2-receiver",
+    id: secondChannel.id,
+    expected_revision: secondChannel.revision,
+    account_id: receiver.id,
+    member: true,
+  });
+  store.projectRequest({ accountId: sender.id }, secondChannel.id, "save_goal", {
+    request_key: "demo-second-goal",
+    expected_revision: 0,
+    body: copy.secondGoal,
+  });
+  const byRole = { sender: sender.id, receiver: receiver.id };
+  for (const [channelId, messages] of [[PROJECT_ID, copy.generalMessages], [secondChannel.id, copy.secondMessages]]) {
+    messages.forEach((msg, index) => {
+      store.sendTeamMessage({
+        accountId: byRole[msg.sender],
+        channelId,
+        text: msg.text,
+        requestKey: `demo-msg-${channelId}-${index}`,
+      });
+    });
+  }
   return { sender, receiver };
 }
 

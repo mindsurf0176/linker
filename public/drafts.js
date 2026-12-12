@@ -42,6 +42,9 @@ function notify(state) {
   for (const binding of state.bindings) {
     if (!binding.form.isConnected) { state.bindings.delete(binding); continue; }
     const key = state.errorKey ?? (state.dirty ? "draft.saving" : Object.keys(state.payload.fields).length ? "draft.saved" : "draft.hint");
+    const mode = state.error || state.errorKey || state.conflict ? "error" : state.dirty ? "saving" : Object.keys(state.payload.fields).length ? "saved" : "idle";
+    if (binding.status.dataset) binding.status.dataset.draftState = mode;
+    if (binding.details?.dataset) binding.details.dataset.draftState = mode;
     binding.status.textContent = state.error && !state.errorKey ? state.error : t(key);
     const fields = JSON.stringify(state.payload.fields, null, 2);
     binding.comparison.textContent = binding.replace
@@ -143,7 +146,7 @@ export const drafts = {
     const compare = node("summary", t("draft.compare"));
     const details = node("details"); details.append(compare, comparison, adopt, remote, retry);
     details.append(discard);
-    const binding = { form, status, comparison, latest, base, compare, adopt, remote, retry, discard, state, draftOptions };
+    const binding = { form, status, details, comparison, latest, base, compare, adopt, remote, retry, discard, state, draftOptions };
     form.append(status, details); state.bindings.add(binding);
     adopt.addEventListener("click", () => {
       state.payload.base_revision = base; state.payload.submission_key = null; state.dirty = true; schedule(state);
