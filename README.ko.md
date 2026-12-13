@@ -21,17 +21,18 @@
 </p>
 
 <p>
-  <strong>링커 v0.1.0 다운로드</strong><br>
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.1.0/Linker-0.1.0-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.1.0/Linker-Setup-0.1.0.exe">Windows x64 (EXE)</a><br>
-  미서명 빌드 · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.1.0">릴리스 노트와 체크섬</a>
+  <strong>링커 v0.4.0 다운로드</strong><br>
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-Setup-0.4.0.exe">Windows x64 (EXE)</a><br>
+  미서명 빌드 · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.0">릴리스 노트</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256 체크섬</a>
 </p>
 
 <img src="docs/assets/overview-ko.png" alt="링커 개요 대시보드" width="900">
 
 </div>
 
-**v0.4 개발 중** · 아래 새 기능은 현재 소스에서 사용할 수 있습니다. 위 v0.1.0 설치 파일에는 포함되지 않습니다. [팀원 초대와 데스크톱 AI 연결](docs/linker-dogfood.ko.md#v02)을 마치면 AI가 `start_work`로 작업을 시작하고 `finish_work`로 결과를 넘길 수 있습니다. Git 경로 공유를 켜면 새 변경 경로가 팀원의 작업 범위와 겹칠 때 보드에 표시됩니다.
+[팀원 초대와 데스크톱 AI 연결](docs/linker-dogfood.ko.md#v02)을 마치면 AI가 `start_work`로 작업을 시작하고 `finish_work`로 결과를 넘길 수 있습니다. Git 경로 공유를 켜면 새 변경 경로가 팀원의 작업 범위와 겹칠 때 보드에 표시됩니다.
 
 **작업 → 팀원에게 요청**에서 작업이나 리뷰를 요청하세요. [요청을 수락하고 리뷰 결과를 공유하는 방법](docs/linker-dogfood.ko.md#v03)을 확인할 수 있습니다.
 
@@ -185,11 +186,13 @@ npm run demo      # 영어 체험은 `npm run demo:en`
 
 ---
 
-## v0.1.0 범위 및 검증 현황
+## v0.4.0 범위 및 검증 현황
 
-- **포함 범위:** 분할 팀 채팅이 통합된 웹 보드, 구조화 인계·범위 겹침 경고, 계정별 서버 비공유 초안, 범위 제한 팀 MCP(stdio · Streamable HTTP), 백업·복원 CLI, KO/EN 양언어 지원, 미서명 Electron 개발 빌드(기본 출력 `./dist/desktop`, `LINKER_BUILD_ROOT`로 변경 가능).
-- **실제 MCP 종단 검증:** 자체 서명 TLS CA(`NODE_EXTRA_CA_CERTS`) 환경의 로컬 공유 HTTPS와 `src/team-mcp.js`로 **네이티브 Codex** 및 **Claude Code(로컬 OpenCodex 경유)** 두 클라이언트 협업을 검증했습니다(허가 문서·결정 조회, 비허가 항목·원채팅·비공유 초안 차단, 범위 겹침 경고, 구조화 인계와 `source_handoff_id` 후속 작업, 사람 전용 승인, 교체 결정 자동 비노출, 연결 폐기 즉시 거부).
-- **제외 및 미검증 항목:** OpenCodex 미경유 직접 Anthropic API Claude Code 세션, 팀원 다중 기기 실팀 파일럿, Windows 실기기 설치·PowerShell ACL 실행은 미검증이며, Apple 공증, Windows 코드 서명, 사내 SSO, 클라우드 LLM DLP 필터, 로컬 파일 샌드박싱은 v1 범위 밖입니다.
+**업데이트 전** 팀 DB를 백업하고 공유 서버와 앱을 같은 버전으로 맞추세요. AI 클라이언트는 연결 설정을 마친 뒤 다시 시작하세요.
+
+- 로컬 HTTPS 테스트 서버에서 네이티브 Codex가 작업을 시작하고 Claude Code가 OpenCodex를 통해 리뷰 요청을 수락했습니다. Codex에서 원작업의 리뷰 결과까지 다시 읽었습니다. 규칙의 문서 권한, 결정 변경 이력과 연결 폐기 후 접근 차단도 확인했습니다.
+- macOS Apple Silicon에서 DMG에 담긴 앱을 실행하고 로컬 연결을 확인했습니다. GitHub Actions의 Windows x64 환경에서는 설치 파일로 앱을 설치한 뒤 실행하고, 파일 권한 검사와 연결 확인을 마쳤습니다.
+- 개인 Windows PC의 설치 환경, 여러 기기에서의 장기 사용과 Anthropic 직접 연결은 확인하지 않았습니다. 설치 파일은 미서명이며 macOS 공증을 받지 않았습니다.
 
 ---
 

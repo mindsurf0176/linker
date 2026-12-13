@@ -217,7 +217,7 @@ claude mcp add --transport stdio --scope local linker-team @linkerOptions
 
 stdio 어댑터의 도구 설명과 오류 언어는 `LINKER_LANG=ko` 또는 `LINKER_LANG=en`으로 선택한다. 클라이언트가 직접 연결을 지원하면 공유 서버의 `/mcp/projects/:id`에 Streamable HTTP로 연결할 수 있다. 프로젝트 연결 토큰을 `Authorization: Bearer …` 헤더로 보내고 `X-Linker-Lang` 또는 `Accept-Language`로 언어를 선택한다.
 
-자체 서명 로컬 공유 HTTPS(`NODE_EXTRA_CA_CERTS`)와 `src/team-mcp.js`를 이용한 네이티브 Codex·Claude Code(로컬 OpenCodex 경유) 종단 협업은 검증을 마쳤다. 다만 OpenCodex를 거치지 않는 직접 Anthropic API Claude Code 세션, 다중 기기 실팀 파일럿, 실제 Windows 기기·PowerShell ACL 실행은 검증이 남아 있다.
+자체 서명 로컬 공유 HTTPS(`NODE_EXTRA_CA_CERTS`)와 `src/team-mcp.js`를 이용한 네이티브 Codex·Claude Code(로컬 OpenCodex 경유) 종단 협업은 검증을 마쳤다. 다만 OpenCodex를 거치지 않는 직접 Anthropic API Claude Code 세션, 다중 기기 실팀 파일럿, 개인 Windows 기기 검증은 남아 있다. Windows x64 CI에서는 설치와 PowerShell 파일 권한 검사, 연결 확인을 마쳤다.
 
 연결을 바로 끊으려면 같은 화면에서 **연결 폐기**를 누른다. 다음 요청부터 거부된다. 원문을 잃었거나 만료된 연결을 교체할 때는 새 연결을 발급하고 해당 로컬 파일과 등록 경로를 갱신한다.
 

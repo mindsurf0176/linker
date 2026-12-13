@@ -21,17 +21,18 @@
 </p>
 
 <p>
-  <strong>Download Linker v0.1.0</strong><br>
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.1.0/Linker-0.1.0-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.1.0/Linker-Setup-0.1.0.exe">Windows x64 (EXE)</a><br>
-  Unsigned builds · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.1.0">Release notes and checksums</a>
+  <strong>Download Linker v0.4.0</strong><br>
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-Setup-0.4.0.exe">Windows x64 (EXE)</a><br>
+  Unsigned builds · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.0">Release notes</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
 
 <img src="docs/assets/overview-en.png" alt="Linker Overview Dashboard" width="900">
 
 </div>
 
-**v0.4 in development** · The new features below are available from source. The v0.1.0 installers above predate these changes. [Invite a teammate and connect an AI tool on desktop](docs/linker-dogfood.md#v02), then use `start_work` and `finish_work` to track implementation and hand off results. Opt in to Git path sharing to see new changes that overlap a teammate’s work on the board.
+[Invite a teammate and connect an AI tool on desktop](docs/linker-dogfood.md#v02), then use `start_work` and `finish_work` to track implementation and hand off results. Opt in to Git path sharing to see new changes that overlap a teammate’s work on the board.
 
 Open **Tasks → Ask a teammate** to request work or a review. [See how to accept and share feedback](docs/linker-dogfood.md#v03).
 
@@ -185,11 +186,13 @@ Connect Codex or Claude with one command via `npm run team:connect` (reads the s
 
 ---
 
-## Scope &amp; Verification Status (`v0.1.0`)
+## Scope &amp; Verification Status (`v0.4.0`)
 
-- **Included in v1:** Team web board with split multi-channel chat, structured handoffs &amp; overlap warnings, private per-account server drafts, scoped Team MCP (stdio &amp; Streamable HTTP), backup/restore CLI, bilingual EN/KO UI &amp; docs, and unsigned Electron development builds (`./dist/desktop` by default, override via `LINKER_BUILD_ROOT`).
-- **Live MCP verification:** Verified end-to-end 2-client collaboration over local self-signed shared HTTPS (`NODE_EXTRA_CA_CERTS`) and `src/team-mcp.js` using native Codex and Claude Code (via local OpenCodex): authorized document/decision reads, denial of unpermitted items/raw chat/private drafts, file/dir scope overlap warnings, handoff to linked `source_handoff_id` follow-up task, human-gated approval, unexposed replacement decisions until explicit grant, and immediate denial after revocation.
-- **Pending / outside v1:** Direct Anthropic-API Claude Code sessions (outside local OpenCodex), live multi-device 2–3 teammate pilots, physical Windows installation and PowerShell ACL execution, and v1 exclusions (Apple notarization, Windows code signing, enterprise SSO, cloud LLM DLP filters, local filesystem sandboxing).
+**Before upgrading**, back up your team database and update the shared server and app together. Restart your AI client after setup.
+
+- On an isolated HTTPS server, native Codex started a task and Claude Code accepted the review through OpenCodex. Codex then read the review on the original task. Checks also covered rule permissions, decision changes and access after revocation.
+- The app in the Apple Silicon DMG launched and verified its local connection on macOS. On a Windows x64 GitHub Actions runner, the installer passed installation, launch, file permission and connection checks.
+- Physical Windows PCs, longer-term use across multiple devices and direct Anthropic access remain untested. Both builds are unsigned and the macOS app is unnotarized.
 
 ---
 

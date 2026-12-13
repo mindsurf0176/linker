@@ -6,11 +6,13 @@
 
 Focus on two or three people working in one repository. They start work in their own AI clients, coordinate overlapping paths and hand results to the next person.
 
-| Stage | Scope | Check before moving on |
+The v0.4.0 release includes all three stages below.
+
+| Stage | Scope | What to verify |
 |---|---|---|
-| v0.2 implemented locally | Single-use invites, desktop AI registration, work lifecycle tools, opt-in Git paths and overlap warnings, task briefs | Two accounts see an overlap on the same file and one continues from the other’s handoff. |
-| v0.3 implemented locally | Work requests and acceptance, dependencies, review requests, feedback and in-app notifications | The recipient can accept work and track blockers and review outcomes. |
-| v0.4 implemented locally | Automatic task briefs, manual status checks for public GitHub PRs and issues, impact of changed decisions and team development rules | A changed decision leads to affected tasks and their supporting evidence. |
+| v0.2 | Single-use invites, desktop AI registration, work lifecycle tools, opt-in Git paths and overlap warnings, task briefs | Two accounts see an overlap on the same file and one continues from the other’s handoff. |
+| v0.3 | Work requests and acceptance, dependencies, review requests, feedback and in-app notifications | The recipient can accept work and track blockers and review outcomes. |
+| v0.4 | Automatic task briefs, manual status checks for public GitHub PRs and issues, impact of changed decisions and team development rules | A changed decision leads to affected tasks and their supporting evidence. |
 
 During the pilot, record time from invitation to the second connection, the share of tasks requiring manual status updates, repeated explanations per handoff and reuse the following week. Revisit hosting and mobile after the pilot. The v1 label below refers to the original product brief.
 
@@ -62,4 +64,4 @@ Linker provides document version history and decision exports in Markdown and JS
 
 - Only people resolve decisions and manage access. AI connections read explicitly authorized documents and decisions, along with the project goal, shared tasks, and handoffs. The shared AI context excludes raw chat, private drafts, and the team-wide board.
 - The [setup and operations runbook](linker-dogfood.md) covers team installation and operation.
-- Live 2-client MCP collaboration has been verified on local shared HTTPS using native Codex and Claude Code (via local OpenCodex). Direct Anthropic-API Claude Code sessions, shared access from teammate devices in a multi-person pilot, repeat use for later tasks and handoffs, and real Windows device/ACL execution remain unverified.
+- Live 2-client MCP collaboration has been verified on local shared HTTPS using native Codex and Claude Code (via local OpenCodex). Direct Anthropic-API Claude Code sessions, shared access from teammate devices in a multi-person pilot, repeat use for later tasks and handoffs, and physical Windows devices remain unverified. Windows x64 CI verified installation, file permissions and the local connection.

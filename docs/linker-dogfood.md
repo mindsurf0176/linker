@@ -217,7 +217,7 @@ Open a new client session and call `get_project_context` to check that the conne
 
 Set `LINKER_LANG=ko` or `LINKER_LANG=en` in the stdio adapter's environment to select the language for tool descriptions and errors. If the client supports a direct connection, use Streamable HTTP at `/mcp/projects/:id` on the shared server. Send the project connection token as `Authorization: Bearer …` and choose the language with `X-Linker-Lang` or `Accept-Language`.
 
-End-to-end collaboration over local self-signed shared HTTPS (`NODE_EXTRA_CA_CERTS`) and `src/team-mcp.js` has been verified with native Codex and Claude Code (via local OpenCodex). Direct Anthropic-API Claude Code sessions, teammate multi-device pilots, and real Windows device and ACL execution remain unverified.
+End-to-end collaboration over local self-signed shared HTTPS (`NODE_EXTRA_CA_CERTS`) and `src/team-mcp.js` has been verified with native Codex and Claude Code (via local OpenCodex). Direct Anthropic-API Claude Code sessions, teammate multi-device pilots, and physical Windows devices remain unverified. Windows x64 CI verified installation, PowerShell ACL checks and the local connection.
 
 To disconnect immediately, revoke the connection on the same screen. Its next request is denied. If the secret is lost or the connection expires, issue a replacement and update the local token file and registered path.
 

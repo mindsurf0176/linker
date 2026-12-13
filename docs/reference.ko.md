@@ -380,9 +380,9 @@ Codex/Claude 안내는 선택한 Node와 설치 리소스의 팀 MCP 절대 경�
 
 POSIX는 현재 uid·0600·일반 파일·심볼릭 링크 거부를 유지한다. Windows는 로컬 파일과 현재 사용자의 SID 소유권을 확인하고, 상속을 끈 DACL에서 현재 사용자만 Allow인 토큰 파일만 받는다. System/Administrators를 포함한 다른 Allow 항목도 토큰에서는 거부한다. 확인 전후 파일 ID/크기/시각과 ACL을 다시 확인한다.
 
-Microsoft Get-Acl/.NET SecurityIdentifier/GetAccessRules를 사용한다. 앱에 포함한 **고정 읽기 명령**을 정해진 Windows PowerShell 실행 파일에 shell:false로 전달한다. 사용자 파일 경로는 -LiteralPath의 환경 데이터이고 명령 문자열에 합치지 않는다. 프로필·ExecutionPolicy·승인 설정을 변경하지 않는다. icacls의 지역화된 출력 문자열을 해석하지 않는다. 토큰 내용/SID/경로를 검사 stdout에 출력하지 않으며 ok boolean만 받는다. PowerShell/정책/ACL이 불명확하거나 실패하면 거부한다. [Microsoft Get-Acl](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-acl?view=powershell-5.1).
+Windows PowerShell에서 고정된 스크립트로 .NET의 `File.GetAccessControl`, `SecurityIdentifier`, `GetAccessRules`를 호출한다. 파일 경로는 환경 변수로 전달한다. 경로를 명령문에 넣지 않으며 사용자 프로필이나 외부 모듈을 불러오지 않는다. 권한을 확인할 수 없거나 제한 시간을 넘기면 연결을 거부한다. 진단 결과에는 성공 여부와 실패 분류만 남기며 경로, 계정, 토큰은 출력하지 않는다.
 
-Windows에서는 먼저 빈 로컬 파일을 만들고 파일 보안 속성에서 현재 사용자를 소유자로 설정한다. 상속을 끄고 현재 사용자만 허용한 뒤 원문을 파일 편집기로 직접 넣는다. 앱은 토큰 파일이나 ACL을 자동으로 바꾸지 않는다. runtime.json은 앱의 사용자 데이터 파일이므로 현재 사용자 소유와 현재 사용자/System/Administrators 외 Allow 거부를 검사한다. 토큰 파일의 더 엄격한 규칙과 구분한다. 실제 Windows ACL/PowerShell 실행은 미검증이다.
+연결 도구는 새로 만든 빈 임시 파일에서만 현재 사용자 전용 권한을 설정한다. 토큰을 쓴 뒤 다시 읽어 확인하고 최종 경로에 저장한다. 수동으로 파일을 준비할 때는 먼저 현재 사용자를 소유자로 지정하고 상속을 끈 뒤 해당 사용자에게만 접근을 허용한다. 앱의 `runtime.json`도 현재 사용자가 소유해야 하며 현재 사용자, System, Administrators만 접근을 허용한다.
 
 ### 설치·패키징 명령
 
@@ -410,7 +410,7 @@ npm run desktop:win
 
 pack는 현재 OS의 풀린 앱 디렉터리, mac은 현재 Mac 아키텍처의 DMG/ZIP, win은 x64 NSIS를 구성한다. 기본 빌드 루트는 프로젝트 하위 `./dist/desktop`이며 output은 `<build-root>/artifacts`, 캐시는 `<build-root>/cache`에 저장된다. 다른 위치나 외장 SSD를 쓰려면 `LINKER_BUILD_ROOT`에 절대 경로를 지정한다. 전역 TMPDIR/TEMP를 변경하지 않는다.
 
-publish는 never, mac identity는 null/notarize:false, Windows 네이티브 빌드에서만 아이콘과 버전 정보를 넣기 위해 signAndEditExecutable을 켠다. child 환경에서 서명 자격증명 변수를 빼고 인증서 자동 탐색을 끈다. 서명·공증·배포·키 발급은 하지 않는다. 미서명 개발 산출물 구성으로서 배포용 설치 성공을 뜻하지 않는다. 서명·공증, 배포 환경의 Gatekeeper/SmartScreen, Windows 실기기와 ACL은 미검증이다.
+publish는 never, mac identity는 null/notarize:false, Windows 네이티브 빌드에서만 아이콘과 버전 정보를 넣기 위해 signAndEditExecutable을 켠다. child 환경에서 서명 자격증명 변수를 빼고 인증서 자동 탐색을 끈다. 서명·공증·배포·키 발급은 하지 않는다. 미서명 개발 산출물 구성으로서 배포용 설치 성공을 뜻하지 않는다. Gatekeeper와 SmartScreen의 실제 배포 환경 동작 및 개인 Windows PC 검증은 남아 있다. Windows 설치 워크플로는 파일 권한을 검사하고 NSIS 패키지를 설치한 뒤 격리 프로필에서 실행해 테스트 토큰으로 연결을 확인한다.
 
 작업 범위는 `repo_id`와 `kind`(`file`/`dir`), 상대 POSIX `path`를 쓴다. 절대 경로·`..`·빈 경로·글롭은 받지 않는다. `planned`·`active`·`blocked` 작업만 비교한다. 겹침은 경고이며 잠금이 아니다. 자유문장·심볼릭링크·실제 코드 충돌은 판정하지 않는다.
 
