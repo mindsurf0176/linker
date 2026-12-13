@@ -17,7 +17,24 @@ function check(path, policy) {
     });
   console.log(policy, Date.now() - start, result.status, result.stdout.trim(), result.error?.code);
   if (result.stderr) console.log("PowerShell diagnostic bytes", result.stderr.length);
-  assert.ifError(result.error);
+  if (result.error) {
+    // Isolate startup delays from script/ACL failures on a fresh runner.
+    const ps = join(SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
+    const env = aclEnvironment(path, policy);
+    const probe = (label, candidate, script) => {
+      const started = Date.now();
+      const run = spawnSync(ps, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
+        env: candidate, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 12000,
+      });
+      console.log(label, Date.now() - started, run.status, run.stdout.trim(), run.error?.code);
+    };
+    probe("startup", env, "[Console]::WriteLine(42)");
+    probe("acl", env, "[Console]::WriteLine(42)\n" + command.replaceAll("\r", ""));
+    if (process.env.GITHUB_ACTIONS) {
+      probe("runner", { ...process.env, LINKER_ACL_FILE: path, LINKER_ACL_POLICY: policy }, command);
+    }
+    throw new Error(result.error.code);
+  }
   return result.status === 0 && JSON.parse(result.stdout).ok;
 }
 try {
