@@ -3,9 +3,9 @@ try {
     $path = $env:LINKER_ACL_FILE
     $policy = $env:LINKER_ACL_POLICY
     if ([string]::IsNullOrWhiteSpace($path) -or $policy -notin @('token','runtime','new-token')) { throw 'invalid' }
-    $item = Get-Item -LiteralPath $path -Force
-    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid' }
-    $acl = Get-Acl -LiteralPath $path
+    $item = [IO.FileInfo]::new($path)
+    if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid' }
+    $acl = [IO.File]::GetAccessControl($path)
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $me) { throw 'owner' }
     if ($policy -eq 'new-token') {
@@ -15,8 +15,8 @@ try {
         $restricted.SetOwner($sid)
         $restricted.SetAccessRuleProtection($true, $false)
         $restricted.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
-        Set-Acl -LiteralPath $path -AclObject $restricted
-        $acl = Get-Acl -LiteralPath $path
+        [IO.File]::SetAccessControl($path, $restricted)
+        $acl = [IO.File]::GetAccessControl($path)
         $policy = 'token'
     }
     $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
@@ -33,7 +33,7 @@ try {
         }
     }
     if (-not $readable) { throw 'read' }
-    Write-Output '{"ok":true}'
+    [Console]::WriteLine('{"ok":true}')
     exit 0
 } catch {
     # No paths, identities, descriptors or file contents are printed.
@@ -41,6 +41,6 @@ try {
     if ($reason -notin @('invalid','owner','staging','null-dacl','inheritance','extra-allow','inherited','read')) {
         $reason = "powershell-line-$($_.InvocationInfo.ScriptLineNumber)"
     }
-    Write-Output ('{"ok":false,"reason":"' + $reason + '"}')
+    [Console]::WriteLine('{"ok":false,"reason":"' + $reason + '"}')
     exit 1
 }
