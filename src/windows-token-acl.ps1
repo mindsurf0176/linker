@@ -37,6 +37,10 @@ try {
     exit 0
 } catch {
     # No paths, identities, descriptors or file contents are printed.
-    Write-Output '{"ok":false}'
+    $reason = $_.Exception.Message
+    if ($reason -notin @('invalid','owner','staging','null-dacl','inheritance','extra-allow','inherited','read')) {
+        $reason = "powershell-line-$($_.InvocationInfo.ScriptLineNumber)"
+    }
+    Write-Output ('{"ok":false,"reason":"' + $reason + '"}')
     exit 1
 }

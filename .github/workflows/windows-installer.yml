@@ -18,6 +18,7 @@ jobs:
         with:
           node-version: 26
           cache: npm
+      - run: node test/windows-files.js
       - run: npm ci --ignore-scripts
       - run: npm run desktop:win
       - name: Install and verify packaged Linker
