@@ -1,6 +1,6 @@
 {
   "name": "decision-mcp",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "description": "Shared collaboration board, structured handoffs, and Team MCP server for small dev teams using Codex & Claude.",
   "main": "desktop/main.cjs",
   "scripts": {

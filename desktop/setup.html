@@ -16,6 +16,32 @@
 <div class="action-row"><button type="submit" data-i18n="saveAddress">팀 서버 주소 저장</button><button id="test-connection" type="button" data-i18n="testConnection">연결 테스트</button><button id="restart-app" type="button" data-i18n="restartApp" hidden>지금 다시 시작</button></div></form>
 <p><button id="use-local" type="button" data-i18n="useLocal" hidden>다시 열 때 로컬 팀 사용</button></p>
 </section>
+<section id="ai-settings" aria-labelledby="ai-heading" hidden>
+<h2 id="ai-heading" data-i18n="aiHeading">AI 도구 연결</h2>
+<p id="ai-target"></p>
+<form id="ai-form" hidden>
+<div class="ai-row">
+<label><span data-i18n="aiClient">AI 도구</span><select id="ai-client">
+<option value="codex">Codex</option><option value="claude">Claude Code</option><option value="both">Codex + Claude Code</option>
+</select></label>
+<label><span data-i18n="aiProject">프로젝트 번호</span><input id="ai-project" type="number" min="1" step="1" value="1" required></label>
+</div>
+<div class="action-row"><button id="choose-project" type="button" data-i18n="chooseProject">프로젝트 폴더 선택</button><span id="project-path"></span></div>
+<label class="check"><input id="ai-sync" type="checkbox"><span data-i18n="aiSync">Git 변경 파일 경로 공유</span></label>
+<div id="git-settings" hidden>
+<p data-i18n="gitHelp">Git 저장소의 최상위 폴더를 선택하세요. MCP에서 start_work를 호출하면 최대 2시간 동안 새로 변경된 파일의 상대 경로를 팀과 공유합니다. 다른 작업에서 만든 파일도 포함될 수 있습니다. 파일 내용은 보내지 않습니다.</p>
+<label><span data-i18n="aiRepo">팀에서 정한 저장소 ID</span><input id="ai-repo" pattern="[A-Za-z0-9_.\-]{1,80}" maxlength="80" placeholder="sample-shop" autocomplete="off" spellcheck="false"></label>
+</div>
+<label><span data-i18n="aiToken">내 AI 연결에서 발급한 토큰</span>
+<input id="ai-token" type="password" autocomplete="off" spellcheck="false" pattern="[0-9a-f]{64}" required></label>
+<label class="check"><input id="ai-rotate" type="checkbox"><span data-i18n="aiRotate">같은 프로젝트의 기존 토큰 교체</span></label>
+<p data-i18n="secretsHelp">이 컴퓨터에 토큰을 별도 파일로 저장하고 선택한 AI 도구에 MCP를 등록합니다.</p>
+<button id="register-ai" type="submit" data-i18n="registerAI">AI 도구 연결</button>
+</form>
+<details><summary data-i18n="nodeHeading">AI 연결용 Node</summary><p id="node-path"></p>
+<p data-i18n="nodeHelp">팀 앱은 Electron의 Node를 사용합니다. MCP는 별도 Node 24.22.3 이상(24 계열) 또는 26 계열을 직접 선택합니다. Electron 실행 파일은 받지 않습니다.</p>
+<div class="action-row"><button id="choose-node" type="button" data-i18n="chooseNode">Node 실행 파일 직접 선택</button><button id="detect-node" type="button" data-i18n="detectNode">Node 자동 찾기</button></div></details>
+</section>
 <div id="local-settings" hidden><p data-i18n="localHelp">이 앱의 로컬 팀 DB를 사용합니다. 기존 DB는 자동으로 가져오지 않습니다.</p>
 <p id="data-path"></p>
 <section><h2 data-i18n="createAccount">계정 만들기</h2><form id="register">
@@ -25,8 +51,4 @@
 <button type="submit" data-i18n="createAccount">계정 만들기</button></form></section>
 <section id="owner-section"><h2 data-i18n="ownerHeading">기존 계정에서 최초 소유자 지정</h2><form id="owner">
 <label><span data-i18n="activeAccount">활성 계정</span><select id="owner-name" required></select></label><button type="submit" data-i18n="assignOwner">선택한 계정을 최초 소유자로 지정</button></form></section>
-<section><h2 data-i18n="nodeHeading">AI 연결용 Node</h2><p id="node-path"></p>
-<p data-i18n="nodeHelp">팀 앱은 Electron의 Node를 사용합니다. MCP는 별도 Node 24.22.3 이상(24 계열) 또는 26 계열을 직접 선택합니다. Electron 실행 파일은 받지 않습니다.</p>
-<div class="action-row"><button id="choose-node" type="button" data-i18n="chooseNode">Node 실행 파일 직접 선택</button><button id="detect-node" type="button" data-i18n="detectNode">Node 자동 찾기</button></div></section>
-<p data-i18n="secretsHelp">연결 비밀과 Codex/Claude 설정은 자동 저장하지 않습니다.</p>
 <button id="finish" type="button" data-i18n="finish">로컬 팀 열기</button></div></main><script src="setup.js"></script></body></html>

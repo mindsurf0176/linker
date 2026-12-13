@@ -52,6 +52,10 @@ function prepareSnapshot(path, restore) {
       // Connections may have been revoked after the snapshot. Never reactivate them on restore.
       const now = new Date().toISOString();
       db.exec("BEGIN IMMEDIATE");
+      // One-time links may have been used or revoked since the snapshot.
+      if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='team_invitations'").get()) {
+        db.prepare("UPDATE team_invitations SET revoked_at=? WHERE revoked_at IS NULL AND accepted_by IS NULL").run(now);
+      }
       db.prepare(`INSERT INTO project_audit(project_id, account_id, connection_id, action, target_id, outcome, created_at)
         SELECT project_id, account_id, id, 'restore_revoke', id, 'ok', ? FROM ai_connections WHERE revoked_at IS NULL`).run(now);
       revoked = db.prepare(`UPDATE ai_connections SET revoked_at = ?, updated_at = ?, revision = revision + 1

@@ -53,7 +53,14 @@ export function field(label, value = "", { name: fieldName, multiline = false, t
 
 export function shortDate(value) {
   const match = typeof value === "string" && value.match(/^\d{4}-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/);
-  const date = el(match ? "time" : "span", { text: match ? `${match[1]}/${match[2]} ${match[3]}` : value || t("common.unrecorded") });
+  let text = match ? match[1] + "/" + match[2] + " " + match[3] : value || t("common.unrecorded");
+  if (match && /(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
+    const local = new Date(value);
+    const pad = n => String(n).padStart(2, "0");
+    if (Number.isFinite(local.getTime())) text = pad(local.getMonth() + 1) + "/" + pad(local.getDate()) + " " +
+      pad(local.getHours()) + ":" + pad(local.getMinutes());
+  }
+  const date = el(match ? "time" : "span", { text });
   if (value) date.setAttribute("title", value);
   if (match) date.setAttribute("datetime", value.replace(" ", "T"));
   return date;

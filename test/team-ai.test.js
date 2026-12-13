@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -11,6 +12,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { openStore } from "../src/store.js";
 import { hashPassword } from "../src/team-auth.js";
 import { readConnectionSecret, createTeamMcp } from "../src/team-mcp.js";
+import { githubTarget, publicGithub } from "../src/github-links.js";
 import { startWeb } from "../src/web.js";
 import { tempDbPath, postJson } from "./helpers.js";
 
@@ -51,8 +53,8 @@ async function fixture(t) {
   return { store, db, dbPath, alice, bob, other, human, ai, a, b, doc, hidden, foreign, decision,
     setNow: (value) => { time = value; },
     expire: () => { time = "2026-12-03T00:00:00.000Z"; },
-    async web() {
-      server ??= await startWeb({ store, port: 0 });
+    async web(options = {}) {
+      server ??= await startWeb({ store, port: 0, ...options });
       return `http://127.0.0.1:${server.address().port}`;
     },
   };
@@ -480,7 +482,8 @@ test("SDKクライアント2個が実stdio→HTTPで照会→作業→重複→�
     const r = await client.callTool({ name, arguments: args });
     return { error: r.isError === true, data: JSON.parse(r.content[0].text) };
   };
-  assert.equal((await clients[0].listTools()).tools.length, 9);
+  assert.equal(clients[0].getServerVersion().version, JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).version);
+  assert.equal((await clients[0].listTools()).tools.length, 14);
   for (const client of clients) {
     const context = await call(client, "get_project_context");
     assert.equal(context.error, false); assert.equal(context.data.documents.length, 1);
@@ -499,6 +502,25 @@ test("SDKクライアント2個が実stdio→HTTPで照会→作業→重複→�
   assert.equal(update.error, false);
   assert.equal(update.data.task.description, "SDK");
   assert.deepEqual(update.data.task.links, ["https://example.test/1"]);
+  f.human("set_rule", { id: f.doc.id, request_key: requestKey(), expected_revision: 0, document_revision: 1, enabled: true });
+  const sent = await call(clients[0], "request_work", { request_key: requestKey(), title: "SDK review",
+    recipient_account_id: f.bob.id, review_task_id: first.data.task.id });
+  assert.equal(sent.error, false);
+  const received = (await call(clients[1], "list_tasks")).data.work_requests[0];
+  assert.equal(received.id, sent.data.request.id);
+  const accepted = await call(clients[1], "respond_work_request", { request_key: requestKey(),
+    id: received.id, expected_revision: received.revision, decision: "accept" });
+  assert.equal(accepted.error, false);
+  assert.equal(accepted.data.task.creator_connection_id, f.b.id);
+  assert.equal(accepted.data.brief.rules[0].document.body, f.doc.body);
+  assert.equal(accepted.data.brief.related_tasks[0].id, first.data.task.id);
+  const reviewed = await call(clients[1], "finish_work", { request_key: requestKey(),
+    id: accepted.data.task.id, expected_revision: 1, result: "SDK verified", status: "done" });
+  assert.equal(reviewed.error, false);
+  const receipt = (await call(clients[0], "get_task_brief", { id: first.data.task.id })).data.work_requests[0];
+  assert.equal(receipt.task_id, accepted.data.task.id);
+  assert.equal(receipt.review.status, "done");
+  assert.equal(receipt.review.latest_result.body, "SDK verified");
   const proposal = await call(clients[1], "propose_change", { request_key: requestKey(), kind: "document", target_id: f.doc.id, expected_revision: 1, title: "合成提案", body: "提案内容" });
   assert.equal(proposal.error, false);
   assert.equal((await call(clients[0], "get_decision", { id: f.decision.id })).error, false);
@@ -554,7 +576,7 @@ test("결정 담당자는 프로젝트 소속 사람만 지정하고 승인·교
   denied(() => approve(stale), 409);
 });
 
-test("LINKER_LANG=en stdio MCP 프로세스는 영문 도구 9개와 영문 오류 메시지를 반환한다", { timeout: 15000 }, async (t) => {
+test("LINKER_LANG=en stdio MCP 프로세스는 영문 도구 14개와 영문 오류 메시지를 반환한다", { timeout: 15000 }, async (t) => {
   const f = await fixture(t);
   const base = await f.web();
   const path = `${f.dbPath}.en-stdio.secret`;
@@ -569,7 +591,7 @@ test("LINKER_LANG=en stdio MCP 프로세스는 영문 도구 9개와 영문 오�
   t.after(async () => { await client.close(); });
 
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 9);
+  assert.equal(tools.length, 14);
   for (const tool of tools) {
     assert.match(tool.description, /Use only information authorized for this connection\./);
     assert.doesNotMatch(tool.description, /[\uAC00-\uD7A3]/);
@@ -588,4 +610,329 @@ test("LINKER_LANG=en stdio MCP 프로세스는 영문 도구 9개와 영문 오�
   });
   assert.equal(invalid.isError, true);
   assert.match(invalid.content[0].text, /A relative POSIX path is required\./);
+});
+
+test("work lifecycle checks scope ownership, authorized evidence and handoff revisions", async (t) => {
+  const f = await fixture(t);
+  const { id: humanTask } = f.human("create_task", task({ evidence: [
+    { kind: "document", id: f.doc.id }, { kind: "document", id: f.hidden.id }, { kind: "decision", id: f.decision.id },
+  ] })).task;
+  const brief = f.ai("get_task_brief", { id: humanTask });
+  assert.deepEqual(brief.references.map(r => r.body), ["共有の本文\n二行", "決定本文"]);
+  assert.doesNotMatch(JSON.stringify(brief), /HIDDEN_/);
+  const args = task();
+  const start = f.ai("start_work", args);
+  const { id, revision: expected_revision } = start.task;
+  assert.equal(start.task.status, "active");
+  assert.deepEqual(f.ai("start_work", args), start);
+  const snapshot = { id, expected_revision, repo_id: "app", paths: ["new.js"], truncated: false };
+  denied(() => f.ai("report_git_scope", snapshot, f.b), 403);
+  denied(() => f.ai("report_git_scope", { ...snapshot, repo_id: "unrelated" }), 403);
+  denied(() => f.ai("report_git_scope", { ...snapshot, paths: ["../path"] }), 400);
+  f.ai("report_git_scope", snapshot);
+  const finish = { id, expected_revision, request_key: requestKey(), result: "partial", status: "blocked",
+    handoff: { remaining_work: "test", blocked_points: "needs review", next_account_id: f.bob.id } };
+  denied(() => f.ai("finish_work", finish, f.b), 403);
+  const result = f.ai("finish_work", finish);
+  assert.deepEqual(f.ai("finish_work", finish), result);
+  assert.equal(result.task_revision, 2);
+  const after = f.ai("get_task_brief", { id });
+  assert.equal(after.task.blocked_reason, "needs review");
+  assert.deepEqual(after.task.resources, args.resources);
+  assert.equal(after.entries.length, 1);
+  denied(() => f.ai("start_work", args), 409);
+  denied(() => f.ai("report_git_scope", snapshot), 409);
+  denied(() => f.ai("report_git_scope", { ...snapshot, expected_revision: 2 }), 403);
+  const next = task({ source_handoff_id: result.entry.id });
+  denied(() => f.ai("start_work", next), 403);
+  const follow = f.ai("start_work", next, f.b);
+  assert.equal(f.ai("get_task_brief", { id: follow.task.id }, f.b).source_handoff.handoff.result, "partial");
+});
+
+test("stdio Git changes trigger project events and an overlap without exporting file contents", { timeout: 30000 }, async t => {
+  const f = await fixture(t);
+  const base = await f.web();
+  const root = join(dirname(f.dbPath), "worktree");
+  assert.equal(spawnSync("git", ["init", "-q", root]).status, 0);
+  writeFileSync(join(root, "prior.js"), "pre-existing");
+  const path = f.dbPath + ".token";
+  writeFileSync(path, f.a.token, { mode: 0o600 });
+  const client = new Client({ name: "git-qa", version: "1" });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL("../src/team-mcp.js", import.meta.url))],
+    env: { ...process.env, LINKER_TEAM_URL: base, LINKER_PROJECT_ID: "1", LINKER_TOKEN_FILE: path, LINKER_GIT_ROOT: root, LINKER_REPO_ID: "app" }, stderr: "pipe" }));
+  assert.match(client.getInstructions(), /repo_id = app/);
+  const call = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  const login = await postJson(base + "/api/login", { username: "bob", password });
+  const headers = { Cookie: login.headers.get("set-cookie").split(";")[0] };
+  const url = base + "/api/projects/1";
+  const { task_version } = await (await fetch(url + "/tasks", { headers })).json();
+  const stream = await fetch(url + "/activity", { headers, signal: AbortSignal.timeout(20000) });
+  const reader = stream.body.getReader();
+  const event = async () => new TextDecoder().decode((await reader.read()).value);
+  try {
+    assert.match(await event(), new RegExp("event: tasks\\ndata: " + task_version));
+    const args = task();
+    const start = await call("start_work", args);
+    assert.equal(start.git_tracking, "watching");
+    const { id } = start.task;
+    const started = await event();
+    assert.ok(!started.includes(task_version));
+    writeFileSync(join(root, "other.js"), "PRIVATE_TEST_DATA");
+    writeFileSync(join(root, ".env"), "PRIVATE_TEST_DATA");
+    await call("start_work", args);
+    const observed = await event();
+    assert.match(observed, /^event: tasks\ndata: [a-f0-9]{64}\n\n$/);
+    assert.notEqual(started, observed);
+    const brief = await call("get_task_brief", { id });
+    assert.deepEqual(brief.task.git_scope.paths, ["other.js"]);
+    assert.doesNotMatch(JSON.stringify(brief), /PRIVATE_TEST_DATA/);
+    const query = { resources: [resource("other.js")] };
+    assert.equal(f.ai("check_scope_overlap", query, f.b).tasks[0].id, id);
+    writeFileSync(join(root, "final.js"), "done");
+    await call("finish_work", { id, request_key: requestKey(), expected_revision: 1, result: "tested", status: "done" });
+    const done = await call("get_task_brief", { id });
+    assert.deepEqual(done.task.git_scope.paths, ["final.js", "other.js"]);
+    assert.equal(done.task.status, "done");
+    assert.equal(f.ai("check_scope_overlap", query, f.b).tasks.length, 0);
+  } finally { await reader.cancel(); }
+});
+
+test("work requests bind the recipient, check the live prerequisite and create exactly one task", async t => {
+  const f = await fixture(t);
+  const original = f.ai("start_work", task()).task;
+  const before = f.store.taskVersion(1);
+  const input = { request_key: requestKey(), recipient_account_id: f.bob.id, title: "Review cart",
+    description: "REQUEST_CONTENT", review_task_id: original.id, depends_on_task_id: original.id };
+  const { request } = f.ai("request_work", input);
+  assert.equal(request.status, "pending");
+  assert.deepEqual(request.resources, original.resources);
+  assert.notEqual(f.store.taskVersion(1), before);
+  assert.equal(f.ai("request_work", input).request.id, request.id);
+  assert.equal(f.ai("list_tasks", {}, f.b).tasks.length, 1);
+  assert.equal(f.human("list_tasks", {}, f.bob.id, f.other.id).work_requests.length, 0);
+  const accept = { request_key: requestKey(), id: request.id, decision: "accept", expected_revision: 1 };
+  denied(() => f.human("respond_work_request", accept), 403);
+  denied(() => f.ai("respond_work_request", accept), 403);
+  denied(() => f.ai("respond_work_request", { ...accept, decision: "cancel" }, f.b), 403);
+  denied(() => f.human("respond_work_request", accept, f.bob.id, f.other.id), 404);
+  denied(() => f.ai("respond_work_request", accept, f.b), 409);
+  f.ai("finish_work", { id: original.id, request_key: requestKey(), expected_revision: 1, status: "done", result: "ok" });
+  const pending = f.store.taskVersion(1);
+  const result = f.ai("respond_work_request", accept, f.b);
+  assert.notEqual(f.store.taskVersion(1), pending);
+  assert.equal(result.task.owner_account_id, f.bob.id);
+  assert.equal(result.task.creator_connection_id, f.b.id);
+  assert.equal(result.task.status, "active");
+  assert.equal(result.request.task_id, result.task.id);
+  assert.deepEqual(f.ai("respond_work_request", accept, f.b), result);
+  denied(() => f.ai("respond_work_request", { ...accept, request_key: requestKey(), expected_revision: 2 }, f.b), 409);
+  assert.equal(f.human("list_tasks").tasks.length, 2);
+  assert.equal(f.ai("get_task_brief", { id: result.task.id }).work_requests[0].review_task_id, original.id);
+  assert.equal(f.ai("get_task_brief", { id: original.id }).task.status, "done");
+  const audit = f.human("list_audit").audit;
+  assert.ok(audit.some(row => row.action === "request_work" && row.target_id === request.id &&
+    row.returned_refs.some(ref => ref.kind === "work_request" && ref.source_id === request.id)));
+  assert.doesNotMatch(JSON.stringify(audit), /REQUEST_CONTENT/);
+});
+
+test("request validation, sender cancellation, decline and membership loss", async t => {
+  const f = await fixture(t);
+  const other = f.human("create_task", task(), f.bob.id, f.other.id).task;
+  const send = extra => f.human("request_work", task({ recipient_account_id: f.bob.id, ...extra })).request;
+  denied(() => send({ recipient_account_id: f.alice.id }), 400);
+  denied(() => send({ recipient_account_id: 999 }), 400);
+  denied(() => send({ resources: undefined }), 400);
+  denied(() => send({ review_task_id: other.id }), 404);
+  denied(() => send({ depends_on_task_id: other.id }), 404);
+  const response = (row, decision) => ({ request_key: requestKey(), expected_revision: 1, id: row.id, decision, note: "reschedule" });
+  const first = send();
+  denied(() => f.ai("respond_work_request", response(first, "cancel")), 403);
+  const cancel = f.human("respond_work_request", response(first, "cancel"));
+  assert.equal(cancel.request.status, "cancelled");
+  denied(() => f.ai("respond_work_request", response(first, "accept"), f.b), 409);
+  const second = send();
+  const decline = f.human("respond_work_request", response(second, "decline"), f.bob.id);
+  assert.equal(decline.request.status, "declined");
+  assert.equal(decline.request.response_note, "reschedule");
+  const third = send();
+  f.store.setChannelMembership(1, f.alice.id, false);
+  denied(() => f.ai("respond_work_request", response(third, "accept"), f.b), 409);
+  assert.equal(f.ai("list_tasks", {}, f.b).tasks.length, 0);
+});
+
+test("two simultaneous acceptances cannot double-book a request, even after an audit failure", async t => {
+  const f = await fixture(t);
+  const base = await f.web();
+  const { request } = f.ai("request_work", task({ recipient_account_id: f.bob.id }));
+  const body = { request_key: requestKey(), decision: "accept", expected_revision: 1 };
+  f.db.exec("CREATE TRIGGER fail_response BEFORE INSERT ON project_audit WHEN NEW.action='respond_work_request' AND NEW.outcome='ok' BEGIN SELECT RAISE(ABORT,'audit failure'); END");
+  assert.throws(() => f.ai("respond_work_request", { ...body, id: request.id }, f.b), /audit failure/);
+  f.db.exec("DROP TRIGGER fail_response");
+  assert.equal(f.ai("list_tasks").work_requests[0].status, "pending");
+  assert.equal(f.ai("list_tasks").tasks.length, 0);
+  const send = key => postJson(base + "/api/projects/1/work-requests/" + request.id + "/respond",
+    { ...body, request_key: key }, { Authorization: "Bearer " + f.b.token });
+  const results = await Promise.all([send(body.request_key), send(requestKey())]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+  assert.equal(f.ai("list_tasks").tasks.length, 1);
+});
+
+test("팀 규칙은 승인한 버전과 문서 권한을 모두 확인하고 작업 재시도에서도 다시 읽는다", async t => {
+  const f = await fixture(t);
+  const args = { id: f.doc.id, request_key: requestKey(), enabled: true, expected_revision: 0, document_revision: 1 };
+  denied(() => f.ai("set_rule", args), 403);
+  denied(() => f.human("set_rule", { ...args, id: f.foreign.id }), 404);
+  denied(() => f.human("set_rule", args, f.bob.id), 403);
+  const role = f.db.prepare("UPDATE team_accounts SET role=? WHERE id=?");
+  role.run("approver", f.bob.id);
+  const version = f.store.taskVersion(1);
+  const rule = f.human("set_rule", args, f.bob.id);
+  assert.notEqual(f.store.taskVersion(1), version);
+  assert.deepEqual(f.human("set_rule", args, f.bob.id), rule);
+  role.run("member", f.bob.id);
+  denied(() => f.human("set_rule", args, f.bob.id), 403);
+  f.human("set_rule", { ...args, id: f.hidden.id, request_key: requestKey() });
+  assert.deepEqual(f.ai("get_project_context").rules.map(r => r.document_id), [f.doc.id]);
+  const start = task();
+  const { brief } = f.ai("start_work", start);
+  assert.deepEqual(brief.rules.map(r => r.document.body), [f.doc.body]);
+  assert.doesNotMatch(JSON.stringify(brief), /HIDDEN_/);
+  const receipt = f.db.prepare("SELECT result FROM project_requests WHERE actor=? AND request_key=?").get("ai:" + f.a.id, start.request_key);
+  assert.equal(JSON.parse(receipt.result).brief, undefined);
+  const audit = f.human("list_audit").audit.find(r => r.action === "start_work");
+  assert.ok(audit.returned_refs.some(r => r.kind === "rule" && r.source_id === f.doc.id));
+  f.human("save_document", { request_key: requestKey(), id: f.doc.id, expected_revision: 1, title: "edited", body: "new version" }, f.bob.id);
+  assert.equal(f.human("get_project_context").rules[0].active, false);
+  assert.deepEqual(f.ai("start_work", start).brief.rules, []);
+  denied(() => f.human("set_rule", { ...args, expected_revision: 1 }), 409);
+  denied(() => f.human("set_rule", { ...args, document_revision: 2 }), 409);
+  const renew = { ...args, expected_revision: 1, document_revision: 2 };
+  f.human("set_rule", renew);
+  assert.equal(f.ai("start_work", start).brief.rules[0].document.body, "new version");
+  f.human("restore_document", { id: f.doc.id, request_key: requestKey(), expected_revision: 2, source_revision: 1, reason: "restore" });
+  assert.deepEqual(f.ai("get_project_context").rules, []);
+  f.human("set_rule", { ...renew, request_key: requestKey(), expected_revision: 2, document_revision: 3, enabled: false });
+  assert.equal(f.human("get_project_context").rules[0].enabled, false);
+});
+
+test("교체된 결정의 영향은 오래된 인계·후속·리뷰 작업에 남고 미허가 결정 본문은 제외된다", async t => {
+  const f = await fixture(t);
+  const evidence = [{ kind: "decision", id: f.decision.id }];
+  const direct = f.human("create_task", task({ evidence, status: "done" })).task;
+  const { id } = f.human("create_task", task()).task;
+  const { entry } = f.human("append_task_entry", { id, request_key: requestKey(), expected_revision: 1, kind: "handoff", body: "next",
+    handoff: { result: "old", remaining_work: "next", blocked_points: "", next_account_id: f.bob.id, evidence } });
+  for (let i = 2; i <= 7; i++) f.human("append_task_entry", { id, request_key: requestKey(), expected_revision: i, kind: "result", body: "new" });
+  const follow = f.ai("start_work", task({ source_handoff_id: entry.id }), f.b);
+  assert.equal(follow.brief.references[0].id, f.decision.id);
+  assert.equal(follow.brief.related_tasks[0].latest_result.body, "new");
+  const { request } = f.human("request_work", task({ recipient_account_id: f.bob.id, review_task_id: direct.id, depends_on_task_id: direct.id }));
+  f.human("create_task", task());
+  const proposal = f.human("propose_change", { request_key: requestKey(), kind: "decision", target_id: f.decision.id,
+    expected_revision: 1, title: "PRIVATE_TITLE", body: "PRIVATE_REPLACEMENT" });
+  f.human("resolve_proposal", { id: proposal.id, request_key: requestKey(), expected_revision: 1, status: "approved", reason: "PRIVATE_REASON" });
+  const accepted = f.ai("respond_work_request", { id: request.id, expected_revision: 1, decision: "accept", request_key: requestKey() }, f.b);
+  assert.equal(accepted.brief.related_tasks.length, 1);
+  assert.equal(accepted.brief.decision_changes[0].replacement.permitted, false);
+  assert.doesNotMatch(JSON.stringify(accepted), /PRIVATE_/);
+  const brief = f.ai("get_task_brief", { id });
+  assert.equal(brief.entries.length, 5);
+  assert.equal(brief.decision_changes[0].decision_id, f.decision.id);
+  const latest = f.human("get_task_brief", { id }).decision_changes[0].replacement;
+  assert.equal(latest.body, "PRIVATE_REPLACEMENT");
+  const expected = [direct.id, id, follow.task.id, accepted.task.id];
+  assert.deepEqual(f.human("get_decision", { id: latest.id }).affected_tasks.map(row => row.id), expected);
+  assert.deepEqual(f.ai("get_decision", { id: f.decision.id }).affected_tasks.map(row => row.id), expected);
+  assert.deepEqual(f.ai("list_tasks").tasks.filter(row => row.decision_ids.includes(f.decision.id)).map(row => row.id), expected);
+  denied(() => f.ai("get_decision", { id: latest.id }), 404);
+});
+
+test("GitHub 조회는 정확한 공개 주소와 응답만 허용한다", async () => {
+  const url = "https://github.com/org/repo/issues/12";
+  const target = githubTarget(url + "/");
+  assert.equal(target.url, url);
+  for (const bad of [url + "?token=a", url + "#issue", url.replace("github.com", "github.com.evil"),
+    url.replace("org/repo", "org/.."), url.replace("github", "user@github"), url.replace("https:", "http:")]) {
+    assert.equal(githubTarget(bad), null);
+  }
+  const data = { number: 12, title: "Example", state: "open", html_url: url, body: "SECRET" };
+  const lookup = fields => publicGithub(target, async () => Response.json({ ...data, ...fields }));
+  assert.deepEqual(await lookup({}), { title: "Example", state: "open" });
+  for (const bad of [{ number: 13 }, { pull_request: {} }, { html_url: url + "0" }, { state: "invalid" }, { body: "x".repeat(1024 * 1024) }]) {
+    await assert.rejects(lookup(bad));
+  }
+  await assert.rejects(publicGithub(target, async () => Response.redirect(url)));
+});
+
+test("GitHub 상태는 사람의 명시적 요청만 저장하고 변경·로그아웃 중 도착한 응답을 버린다", async t => {
+  const f = await fixture(t);
+  const url = "https://github.com/shop/app/pull/42";
+  const { id } = f.human("create_task", task({ links: [url, url + "/"] })).task;
+  const calls = [];
+  let during;
+  const base = await f.web({ githubFetch: async (endpoint, options) => {
+    calls.push({ endpoint, options });
+    await during?.();
+    return Response.json({ number: 42, html_url: url, title: "Shipped", merged: true, state: "closed", body: "PRIVATE" });
+  } });
+  const Cookie = (await postJson(base + "/api/login", { username: "alice", password })).headers.get("set-cookie").split(";")[0];
+  const lookup = (fields = {}, headers = {}) => postJson(base + "/api/projects/1/tasks/" + id + "/github",
+    { url, expected_revision: 1, snapshot_revision: 0, ...fields }, { Cookie, ...headers });
+  assert.equal(f.ai("list_tasks").tasks[0].github.length, 1);
+  assert.equal(f.ai("get_task_brief", { id }).github[0].snapshot, null);
+  assert.equal((await lookup({}, { Authorization: "Bearer " + f.a.token })).status, 403);
+  assert.equal((await lookup({ url: url + "1" })).status, 400);
+  assert.equal((await lookup({ expected_revision: 0 })).status, 409);
+  assert.equal(calls.length, 0);
+  const snapshot = await (await lookup()).json();
+  assert.equal(snapshot.state, "merged");
+  assert.equal(calls[0].endpoint, "https://api.github.com/repos/shop/app/pulls/42");
+  assert.equal(calls[0].options.redirect, "error");
+  assert.doesNotMatch(JSON.stringify(calls[0].options.headers), /authorization|cookie/i);
+  assert.deepEqual(f.ai("get_task_brief", { id }).github[0].snapshot, snapshot);
+  assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE/);
+  assert.equal((await lookup()).status, 409);
+  assert.equal(calls.length, 1);
+  during = () => f.human("update_task", task({ id, expected_revision: 1, links: [] }));
+  assert.equal((await lookup({ snapshot_revision: 1 })).status, 409);
+  assert.deepEqual(f.ai("list_tasks").tasks[0].github, []);
+  f.human("append_task_entry", { id, request_key: requestKey(), expected_revision: 2, kind: "result", links: [url], body: "link" });
+  during = () => postJson(base + "/api/logout", {}, { Cookie });
+  assert.equal((await lookup({ expected_revision: 3, snapshot_revision: 1 })).status, 401);
+  assert.equal(f.ai("list_tasks").tasks[0].github[0].snapshot.revision, 1);
+});
+
+test("원작업에서 리뷰별 상태와 최신 결과를 구분하고 다른 요청이나 제안은 섞지 않는다", async t => {
+  const f = await fixture(t);
+  const { task: original } = f.ai("start_work", task());
+  const read = () => f.ai("get_task_brief", { id: original.id }).work_requests;
+  const accept = () => {
+    const { request } = f.ai("request_work", task({ recipient_account_id: f.bob.id, review_task_id: original.id }));
+    assert.equal(read().at(-1).review, undefined);
+    return f.ai("respond_work_request", { request_key: requestKey(), id: request.id, decision: "accept", expected_revision: 1 }, f.b).task;
+  };
+  const first = accept();
+  const second = accept();
+  assert.equal(read()[0].review.latest_result, null);
+  assert.equal(f.ai("get_task_brief", { id: first.id }, f.b).work_requests[0].review, undefined);
+  const write = (kind, body, expected_revision) => f.ai("append_task_entry", {
+    request_key: requestKey(), id: first.id, expected_revision, kind, body }, f.b);
+  write("result", "first pass", 1);
+  write("proposal", "unrelated", 2);
+  assert.equal(read()[0].review.latest_result.body, "first pass");
+  const { entry } = f.ai("finish_work", { request_key: requestKey(), id: first.id, expected_revision: 3,
+    status: "done", result: "reviewed", handoff: { next_account_id: f.alice.id, remaining_work: "ship", blocked_points: "" } }, f.b);
+  const [done, pending] = read();
+  assert.equal(done.review.latest_result.handoff.result, "reviewed");
+  assert.equal(done.review.status, "done");
+  assert.equal(pending.review.id, second.id);
+  assert.equal(pending.review.status, "active");
+  assert.equal(pending.review.latest_result, null);
+  const refs = f.human("list_audit").audit.find(r => r.action === "get_task_brief").returned_refs;
+  assert.ok(refs.some(ref => ref.kind === "task_entry" && ref.source_id === entry.id));
 });

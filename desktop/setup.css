@@ -52,3 +52,12 @@ form, label, input, select {
 #status[data-tone="ok"] {
   color: #166534;
 }
+
+[hidden] { display: none !important; }
+.ai-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
+#project-path { align-self: center; overflow-wrap: anywhere; }
+#ai-form p { margin: 0; }
+#ai-form .check input { flex: none; min-height: 20px; }
+#ai-settings details { margin-top: 16px; }
+#ai-settings summary { cursor: pointer; }
+#register-ai { background: var(--accent); color: var(--card); font-weight: 600; }

@@ -1,9 +1,12 @@
 // 사용자 문자열은 전부 textContent로만 넣는다.
 import { drafts } from "./drafts.js";
+import { requestViews } from "./work-requests.js";
+import { invitationPanel } from "./invitations.js";
 import { applyStaticTranslations, getLang, onLangChange, setLang, t } from "./i18n.js";
 import { $, el, field, shortDate, setLocalizedText, localizedTextNode, localizedNode, refreshLocalizedText, decisionStatusLabel } from "./dom.js";
 import { renderConnections, clearConnections } from "./connections.js";
-import { renderDashboardCounts, taskState, renderOverview, indexFollowups, handoffFollowups } from "./overview.js";
+import { knowledgeViews } from "./knowledge.js";
+import { gitReport, renderDashboardCounts, taskState, renderOverview, indexFollowups, handoffFollowups } from "./overview.js";
 
 function boardColumns() {
   return [
@@ -725,6 +728,13 @@ $("message-search").addEventListener("submit", (event) => { event.preventDefault
 $("message-search-query").addEventListener("input", () => { searchVersion++; searchBefore = null; $("search-more").hidden = true; });
 $("search-more").addEventListener("click", () => searchMessages(true));
 
+let invitation;
+if (location.hash?.startsWith("#invite=")) {
+  // The secret belongs only in memory and in the HTTPS POST body.
+  invitation = location.protocol === "https:" ? location.hash.slice(8) : "";
+  history.replaceState(null, "", location.pathname);
+}
+
 $("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -733,7 +743,8 @@ $("login-form").addEventListener("submit", async (event) => {
   button.disabled = true;
   $("login-error").textContent = "";
   try {
-    await postJson("/api/login", { username, password });
+    if (invitation) await postJson("/api/join", { username, password, token: invitation });
+    else await postJson("/api/login", { username, password });
     form.reset();
     location.reload();
   } catch (error) {
@@ -848,9 +859,50 @@ function setDashboardView(view, { restore = false } = {}) {
   if (view === "team") $("team-panel").open = true;
   if (view === "settings" && !restore) $("work-connections").open = true;
   $("work-connections").ontoggle?.();
+  if (!restore && ["overview", "handoffs"].includes(view)) resumeTasks?.();
+}
+
+let activityStream, resumeTasks;
+function canRefreshTasks() {
+  return ["overview", "handoffs"].includes(activeView) && !document.activeElement?.closest?.("#project-panel form");
+}
+
+function deferTasks() {
+  setLocalizedText($("project-status"), () => t("task.refresh"));
+}
+
+function watchTasks(project, version, epoch, initial) {
+  activityStream?.close();
+  activityStream = resumeTasks = undefined;
+  if (!initial || typeof EventSource === "undefined") return;
+  const stream = new EventSource(`/api/projects/${project}/activity`);
+  activityStream = stream;
+  let refreshing = false, pending = false;
+  resumeTasks = () => {
+    if (!pending || refreshing || activityStream !== stream ||
+        project !== channelId || version !== viewVersion || epoch !== sessionEpoch) return;
+    // Keep open task details and unsaved forms in place until the user returns to the board.
+    if (!canRefreshTasks()) return deferTasks();
+    refreshing = true;
+    loadProject({ background: true })
+      .catch(error => currentProjectError(error, project, version, epoch))
+      .finally(() => { refreshing = false; });
+  };
+  stream.addEventListener("tasks", event => {
+    if (activityStream !== stream || event.data === initial) return;
+    pending = true;
+    resumeTasks();
+  });
+  stream.addEventListener("error", async () => {
+    if (activityStream !== stream) return;
+    try { await request(`/api/projects/${project}/tasks`); }
+    catch (error) { if (activityStream === stream) currentProjectError(error, project, version, epoch); }
+  });
 }
 
 function clearProject() {
+  activityStream?.close();
+  activityStream = resumeTasks = undefined;
   projectMembers = [];
   projectReady = false;
   taskStatus = "all";
@@ -935,7 +987,12 @@ async function loadAdministration() {
   const data = await request("/api/team");
   if (user !== accountId || version !== administrationVersion || $("workspace").hidden) return;
   const roles = [["owner", t("admin.owner")], ["approver", t("admin.approver")], ["member", t("admin.member")]];
-  const nodes = [el("h2", { text: t("admin.accounts") })];
+  const nodes = [];
+  if (data.invitations) nodes.push(invitationPanel(data, {
+    postJson, reload: loadAdministration, projectId: channelId,
+    current: () => user === accountId && version === administrationVersion && !$("workspace").hidden,
+  }));
+  nodes.push(el("h2", { text: t("admin.accounts") }));
   for (const account of data.accounts) nodes.push(adminForm(t("admin.saveAccount", { id: account.id, name: account.username }), [
     field(t("admin.role"), account.role, { name: "role", options: roles }),
     field(t("admin.teamMembership"), String(Boolean(account.is_member)), { name: "is_member", options: [["true", t("admin.join")], ["false", t("admin.remove")]] }),
@@ -996,6 +1053,16 @@ function projectForm(label, fields, endpoint, build, revisionValue, draftTarget)
         if (project !== channelId || version !== viewVersion) return;
         await loadProject();
         if (project !== channelId || version !== viewVersion) return;
+        if (result.context_ref?.kind === "rule") {
+          focusProjectTarget(document.getElementById("project-document-" + result.document_id));
+        }
+        if (result.entry && draftTarget?.startsWith("review:")) {
+          focusProjectTarget(document.getElementById("project-task-" + result.entry.task_id));
+        }
+        if (result.request) {
+          const targetId = result.task ? "project-task-" + result.task.id : "work-request-" + result.request.id;
+          focusProjectTarget(document.getElementById(targetId));
+        }
         if (result.overlaps && (result.overlaps.tasks.length || result.overlaps.hidden_overlap)) {
           $("project-error").textContent = t("task.overlap", {
             tasks: result.overlaps.tasks.map((r) => `#${r.id} ${r.title}`).join(", "),
@@ -1005,7 +1072,7 @@ function projectForm(label, fields, endpoint, build, revisionValue, draftTarget)
       }
     } catch (e) {
       if (project === channelId && version === viewVersion) {
-        error.textContent = e.status === 409 ? t("draft.preserved", { message: e.message }) : e.message;
+        error.textContent = e.status === 409 && draftTarget ? t("draft.preserved", { message: e.message }) : e.message;
         if (e.status === 409 && !form.querySelector("[data-read-latest]")) {
           const latest = el("button", { text: t("draft.readLatest") }); latest.type = "button"; latest.dataset.readLatest = "true";
           latest.addEventListener("click", () => { if (project === channelId && version === viewVersion) loadProject().catch(projectError); }); form.append(latest);
@@ -1030,11 +1097,15 @@ function taskFields(task = {}, members = projectMembers) {
     }).concat(provenanceFields(task));
 }
 const taskBody = (d) => ({ ...projectBody(d), owner_account_id: Number(d.owner_account_id), links: d.links.split("\n").map((s) => s.trim()).filter(Boolean),
-  resources: d.resources.split("\n").filter((s) => s.trim()).map((s) => {
+  resources: parseResources(d.resources) });
+
+function parseResources(value) {
+  return value.split("\n").filter((s) => s.trim()).map((s) => {
     const match = s.trim().match(/^(\S+)\s+(file|dir)\s+(.+)$/);
     if (!match) throw new Error(t("task.resourceFormat"));
     return { repo_id: match[1], kind: match[2], path: match[3] };
-  }) });
+  });
+}
 
 function provenanceFields(row = {}) {
   return [field(t("source.channelInput"), row.origin_channel_id ?? "", { name: "origin_channel_id", type: "number" }),
@@ -1227,7 +1298,7 @@ function decisionFilters(cards, assignees) {
 function focusProjectTarget(target) {
   if (!target) return false;
   const id = target.id;
-  if (id.startsWith("project-task-") || id.startsWith("handoff-")) setDashboardView("tasks");
+  if (id.startsWith("project-task-") || id.startsWith("handoff-") || id.startsWith("work-request-")) setDashboardView("tasks");
   else if (id.startsWith("project-decision-") || id === "work-decisions") setDashboardView("decisions");
   else if (id.startsWith("project-document-") || id === "work-context") setDashboardView("context");
   else if (id === "work-connections" || id === "work-settings") setDashboardView("settings");
@@ -1261,7 +1332,7 @@ function boardLink(id, text) {
   return link;
 }
 
-function renderTasks(rows) {
+function renderTasks(rows, requestUI) {
   const create = disclosure(t("task.new"), [
     projectForm(t("task.create"), taskFields(), "tasks", taskBody),
     el("p", { className: "meta", text: t("task.overlapNote") }),
@@ -1295,21 +1366,23 @@ function renderTasks(rows) {
   const chips = el("div", { className: "filter-chips" }, filters);
   chips.setAttribute("role", "group");
   chips.setAttribute("aria-label", t("task.statusFilter"));
-  $("project-tasks").replaceChildren(el("div", { className: "view-toolbar task-toolbar" }, [create, chips]),
-    empty, ...rows.map(({ node }) => node));
+  $("project-tasks").replaceChildren(el("div", { className: "view-toolbar task-toolbar" }, [create, requestUI.create, chips]),
+    ...requestUI.panels, empty, ...rows.map(({ node }) => node));
 }
 
-async function loadProject({ preserveConnections = false } = {}) {
+async function loadProject({ preserveConnections = false, background = false } = {}) {
   const project = channelId; const version = viewVersion;
   const epoch = sessionEpoch; const load = ++projectLoadVersion;
   if (!(await drafts.flush())) throw new Error(t("draft.reloadBlocked"));
   if (project === undefined || version !== viewVersion || epoch !== sessionEpoch) return;
   const base = `/api/projects/${project}`;
-  const [context, { tasks }, { connections }, { audit }] = await Promise.all([
+  const [context, { tasks, task_version, work_requests = [] }, { connections }, { audit }] = await Promise.all([
     request(`${base}/context`), request(`${base}/tasks`), request(`${base}/connections`), request(`${base}/audit`),
   ]);
   await drafts.load(project);
   if (project !== channelId || version !== viewVersion || epoch !== sessionEpoch || load !== projectLoadVersion || $("workspace").hidden) return;
+  if (background && !canRefreshTasks()) return deferTasks();
+  watchTasks(project, version, epoch, task_version);
   projectMembers = context.members;
   role = context.role;
   projectReady = true;
@@ -1318,14 +1391,17 @@ async function loadProject({ preserveConnections = false } = {}) {
   $("project-status").textContent = "";
   $("project-title").textContent = context.project.name;
   $("project-error").textContent = "";
+  const knowledge = knowledgeViews({ context, tasks, projectForm, boardLink, linkNode, postJson, project,
+    current: () => project === channelId && version === viewVersion && epoch === sessionEpoch });
   const goal = el("section", { className: "card goal-editor" }, [el("h3", { text: t("goal.shared") }),
     projectForm(t("goal.save"), [field(t("goal.body"), context.goal?.body, { name: "body", multiline: true })], "goal", (d) => d, context.goal?.revision ?? 0)]);
   const documentCards = context.documents.map((doc) => {
     const details = el("details", { className: "card document-card" }, [el("summary", {}, [
       el("span", { text: doc.title }), el("span", { className: "meta" }, [
-        document.createTextNode(`#${doc.id} · r${doc.revision} · `), shortDate(doc.updated_at),
+        document.createTextNode(`#${doc.id} · r${doc.revision} · `), shortDate(doc.updated_at), ...knowledge.ruleBadge(doc),
       ]),
     ]), el("p", { className: "shared-text", text: doc.body }), provenanceNode(doc),
+    ...knowledge.ruleControls(doc),
     disclosure(t("document.edit"), [
       projectForm(t("document.save", { id: doc.id }), [field(t("document.title"), doc.title, { name: "title" }),
         field(t("document.body"), doc.body, { name: "body", multiline: true }), ...provenanceFields(doc)], `documents/${doc.id}`, projectBody, doc.revision),
@@ -1337,7 +1413,7 @@ async function loadProject({ preserveConnections = false } = {}) {
     projectForm(t("document.add"), [field(t("document.newTitle"), "", { name: "title" }), field(t("document.body"), "", { name: "body", multiline: true }),
       ...provenanceFields()], "documents", projectBody),
   ], true);
-  $("project-context").replaceChildren(goal, el("div", { className: "view-toolbar" }, [
+  $("project-context").replaceChildren(goal, ...knowledge.ruleSummary(), el("div", { className: "view-toolbar" }, [
     el("h3", { text: t("document.shared") }), documentCreate,
   ]), ...(documentCards.length ? documentCards : [el("p", { className: "empty view-empty", text: t("document.empty") })]));
   const exportLinks = [["md", "Markdown"], ["json", "JSON"]].map(([extension, label]) => {
@@ -1367,7 +1443,7 @@ async function loadProject({ preserveConnections = false } = {}) {
         el("p", {}, [document.createTextNode(t("decision.approvalBy", { name: decision.approved_by ?? t("common.unrecorded") })), shortDate(decision.approved_at)]),
         el("p", { text: t("decision.approvalReason", { reason: decision.approval_reason || t("common.unrecorded") }) }),
         ...(decision.replacement_chain.length ? [el("p", { text: t("decision.chain", { chain: decision.replacement_chain.map((r) => `#${r.id} ${decisionStatusLabel(r.status) ?? t("common.private")}`).join(" → ") }) })] : []),
-        provenanceNode(decision),
+        provenanceNode(decision), ...knowledge.impact(decision),
       ]),
     ]);
     if (decision.status === "approved") box.append(disclosure(t("decision.replace"), [projectForm(t("decision.replaceId", { id: decision.id }), [
@@ -1416,19 +1492,25 @@ async function loadProject({ preserveConnections = false } = {}) {
     return messageComposer({ id: Number(source), channel_id: project }, kind.replace("-from", ""));
   }));
   const followupsByHandoff = indexFollowups(tasks);
+  const requestUI = requestViews({ tasks, requests: work_requests, accountId, members: projectMembers,
+    assigneeName, boardLink, disclosure, projectForm, parseResources });
   const taskRows = tasks.map((task) => {
     const summary = el("summary", { className: "task-summary" }, [
       taskState(task.status), el("span", { className: "task-title", text: task.title }),
       el("span", { className: "meta task-meta" }, [
         document.createTextNode(`${assigneeName(task.owner_account_id)} · `), shortDate(task.updated_at),
       ]),
+      ...(knowledge.changes.has(task.id) ? [el("span", { className: "meta decision-warning", text: t("impact.label") })] : []),
       ...(task.blocked_reason ? [el("span", { className: "meta task-blocked", text: t("task.blockedLabel", { reason: task.blocked_reason }) })] : []),
     ]);
     const resources = task.resources?.map((r) => el("li", {}, [el("code", { text: `${r.repo_id} · ${r.path}` })])) ?? [];
+    const links = (task.links ?? []).filter(link => !task.github?.some(item => item.url === link.replace(/\/$/, "")));
     const taskInfo = el("div", { className: "task-info" }, [
       ...(task.description ? [el("p", { className: "shared-text", text: task.description })] : []),
       ...(resources.length ? [el("ul", { className: "resource-chips" }, resources)] : []),
-      ...(task.links?.length ? [el("div", { className: "actions" }, task.links.map(linkNode))] : []),
+      ...gitReport(task, tasks), ...knowledge.alerts(task), ...knowledge.github(task),
+      ...(requestUI.related.get(task.id) ?? []),
+      ...(links.length ? [el("div", { className: "actions" }, links.map(linkNode))] : []),
       provenanceNode({ ...task, blocked_reason: "" }),
       ...(task.source_handoff_id ? [boardLink(`handoff-${task.source_handoff_id}`, t("task.sourceHandoff", { id: task.source_handoff_id }))] : []),
     ]);
@@ -1478,8 +1560,9 @@ async function loadProject({ preserveConnections = false } = {}) {
     node.id = `project-task-${task.id}`;
     return { task, node };
   });
-  renderTasks(taskRows);
-  renderOverview({ context, sortedDecisions, tasks, followupsByHandoff, assigneeName, accountId, boardLink });
+  renderTasks(taskRows, requestUI);
+  renderOverview({ context, sortedDecisions, tasks, requestUI, followupsByHandoff, assigneeName, accountId, boardLink });
+  $("project-current-decisions").append(...knowledge.overview());
   const auditText = audit.map((r) => t("connection.auditLine", { date: r.created_at, action: r.action, outcome: r.outcome, account: r.account_id ?? "-", connection: r.connection_id ?? "-", refs: JSON.stringify(r.returned_refs ?? []) })).join("\n");
   $("project-audit").textContent = auditText;
   renderConnections({ context, tasks, connections, project, accountId, name, preserveConnections,
@@ -1578,8 +1661,24 @@ onLangChange(() => {
 });
 
 applyStaticTranslations();
-start().catch((error) => {
+start().then(() => {
+  if (invitation !== undefined) {
+    invitation = undefined;
+    setLocalizedText($("page-error"), () => t("invite.signedIn"));
+  }
+}).catch((error) => {
   if (accessLost(error)) {
+    if (invitation !== undefined) {
+      if (!/^[a-f0-9]{64}$/.test(invitation)) {
+        invitation = undefined;
+        return showLogin("", "invite.invalid");
+      }
+      $("login-title").dataset.i18n = $("login-submit").dataset.i18n = $("login-form").dataset.i18nAria = "invite.signUp";
+      $("password").autocomplete = "new-password";
+      $("password").minLength = 12;
+      $("invite-info").hidden = $("invite-cancel").hidden = false;
+      applyStaticTranslations(document);
+    }
     showLogin(error.status === 403 ? error.message : "");
   } else {
     reportBoardError(error);

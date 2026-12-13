@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ProjectError } from "./team-ai.js";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 const TEAM_DB_ID = 0x4c4e4b54;
 const LOCAL_DB_ID = 0x4c4e4b4c;
@@ -57,6 +57,17 @@ export function configureTeamStorage(db, mode) {
         id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL, action TEXT NOT NULL,
         target_id INTEGER, created_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS team_invitations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE,
+        issuer_id INTEGER NOT NULL REFERENCES team_accounts(id),
+        channel_id INTEGER NOT NULL REFERENCES channels(id), expires_at TEXT NOT NULL,
+        revoked_at TEXT, accepted_by INTEGER REFERENCES team_accounts(id)
+      );
+      CREATE TRIGGER IF NOT EXISTS invalidate_invitations AFTER UPDATE OF role,is_member ON team_accounts
+        WHEN OLD.role='owner' AND (NEW.role!='owner' OR NEW.is_member=0) BEGIN
+          UPDATE team_invitations SET revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE issuer_id=NEW.id AND revoked_at IS NULL AND accepted_by IS NULL;
+        END;
       CREATE TRIGGER IF NOT EXISTS keep_last_owner BEFORE UPDATE OF role,is_member ON team_accounts
         WHEN OLD.role='owner' AND OLD.is_member=1 AND (NEW.role!='owner' OR NEW.is_member=0)
           AND (SELECT count(*) FROM team_accounts WHERE role='owner' AND is_member=1)=1
@@ -82,6 +93,8 @@ export function teamStoreMethods(db, clock, atomic) {
   const positiveId = z.number().int().positive().safe();
   const write = { request_key: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) };
   const schemas = {
+    invite: z.object({ ...write, channel_id: positiveId }).strict(),
+    revoke_invite: z.object({ ...write, id: positiveId }).strict(),
     create_channel: z.object({ ...write, name: z.string().trim().min(1).max(40) }).strict(),
     update_account: z.object({ ...write, id: positiveId, expected_revision: positiveId,
       role: z.enum(["owner", "approver", "member"]), is_member: z.boolean() }).strict(),
@@ -98,12 +111,27 @@ export function teamStoreMethods(db, clock, atomic) {
   };
   const log = (actor, action, target) => db.prepare("INSERT INTO team_admin_audit(actor_id,action,target_id,created_at) VALUES(?,?,?,?)")
     .run(actor, action, target, clock());
+  const digest = token => createHash("sha256").update(token).digest("hex");
+  const active = "accepted_by IS NULL AND revoked_at IS NULL AND expires_at > ?";
+  const findInvite = db.prepare(`SELECT id, channel_id FROM team_invitations WHERE token_hash=? AND ${active}`);
+  const activeInvite = token => {
+    const row = findInvite.get(digest(token), clock());
+    if (!row) deny(410, "사용할 수 없는 초대입니다. 소유자에게 새 링크를 요청하세요.");
+    return row;
+  };
   const draftWrite = z.object({ ...write, expected_revision: z.number().int().nonnegative().safe(),
     payload: z.object({ fields: z.record(z.string().max(40), z.string().max(4000)),
       base_revision: z.number().int().nonnegative().safe().nullable(), submission_key: write.request_key.nullable() }).strict() }).strict();
   function draftTarget(accountId, projectId, target) {
     if (!db.prepare(`SELECT 1 FROM channel_members m JOIN team_accounts a ON a.id=m.account_id
       WHERE m.account_id=? AND m.channel_id=? AND a.is_member=1`).get(accountId, projectId)) deny(403, "채널에 접근할 수 없습니다.");
+    if (/^review:[1-9]\d{0,14}$/.test(target)) {
+      const row = db.prepare("SELECT 1 FROM project_work_requests WHERE project_id=? AND task_id=? AND review_task_id IS NOT NULL")
+        .get(projectId, Number(target.split(":")[1]));
+      if (!row) deny(404, "없는 초안 대상입니다.");
+      return ["result"];
+    }
+    if (target === "work-request:new") return ["recipient_account_id", "title", "description", "resources", "review_task_id", "depends_on_task_id"];
     const match = /^(chat|goal|document|task|task-entry|handoff|task-handoff|task-from|decision-from|decision|resolve|restore)(?::(new|root|[1-9]\d{0,14}))?(?::(approved|rejected|[1-9]\d{0,14}))?$/.exec(target);
     if (!match || target.length > 80) deny(400, "지원하지 않는 초안 대상입니다.");
     const [, kind, item, suffix] = match;
@@ -201,9 +229,27 @@ export function teamStoreMethods(db, clock, atomic) {
         return memberById.get(account.id);
       });
     },
-    teamAdministration(accountId) {
+    checkInvitation(token) {
+      activeInvite(token);
+    },
+    acceptInvitation(token, username, passwordHash) {
+      return atomic(() => {
+        // Recheck after the password hash finishes and serialize competing claims.
+        const invitation = activeInvite(token);
+        if (accountByName.get(username)) deny(409, "이미 등록된 계정입니다.");
+        // Do not grant membership in general when the owner chose another project.
+        const account = createAccount.get(username, passwordHash, 1);
+        this.setChannelMembership(invitation.channel_id, account.id, true);
+        db.prepare("UPDATE team_invitations SET accepted_by=? WHERE id=?").run(account.id, invitation.id);
+        log(account.id, "accept_invite", invitation.id);
+        return account;
+      });
+    },
+    teamAdministration(accountId, { invitations = false } = {}) {
       requireOwner(accountId);
       return {
+        ...(invitations ? { invitations: db.prepare(`SELECT id,channel_id,expires_at FROM team_invitations
+          WHERE ${active} ORDER BY id DESC`).all(clock()) } : {}),
         accounts: db.prepare("SELECT id,username,role,is_member,revision FROM team_accounts ORDER BY id").all(),
         channels: db.prepare("SELECT id,name,revision FROM channels ORDER BY id").all(),
         memberships: db.prepare("SELECT channel_id,account_id FROM channel_members ORDER BY channel_id,account_id").all(),
@@ -223,7 +269,18 @@ export function teamStoreMethods(db, clock, atomic) {
           return JSON.parse(previous.result);
         }
         let result;
-        if (action === "create_channel") {
+        let secret;
+        if (action === "invite") {
+          if (!db.prepare("SELECT 1 FROM channels WHERE id=?").get(a.channel_id)) deny(404, "없는 채널 또는 계정입니다.");
+          const expires = new Date(Date.parse(clock()) + 24 * 3600_000).toISOString();
+          secret = randomBytes(32).toString("hex");
+          result = db.prepare(`INSERT INTO team_invitations(token_hash,issuer_id,channel_id,expires_at)
+            VALUES(?,?,?,?) RETURNING id,channel_id,expires_at`).get(digest(secret), accountId, a.channel_id, expires);
+        } else if (action === "revoke_invite") {
+          const now = clock();
+          result = db.prepare(`UPDATE team_invitations SET revoked_at=? WHERE id=? AND ${active} RETURNING id`).get(now, a.id, now);
+          if (!result) deny(410, "사용할 수 없는 초대입니다. 소유자에게 새 링크를 요청하세요.");
+        } else if (action === "create_channel") {
           if (db.prepare("SELECT id FROM channels WHERE name=?").get(a.name)) deny(409, "같은 이름의 채널이 있습니다.");
           result = this.createChannel(a.name);
           this.setChannelMembership(result.id, accountId, true);
@@ -245,7 +302,7 @@ export function teamStoreMethods(db, clock, atomic) {
         }
         log(accountId, action, a.id ?? result.id);
         db.prepare("INSERT INTO team_admin_requests VALUES(?,?,?,?)").run(accountId, a.request_key, fingerprint, JSON.stringify(result));
-        return result;
+        return secret ? { ...result, token: secret } : result;
       });
     },
     setMembership: (username, member) => setMembership.run(Number(member), username).changes > 0,

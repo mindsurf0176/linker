@@ -4,6 +4,41 @@
 
 This runbook assumes two or three people sharing one project. One person administers the HTTPS server and team database on macOS or Linux. Teammates connect from a browser or the desktop app. Use sample work and decisions to walk through sign-in, handoff, and restoration before bringing in team data.
 
+<a id="v02"></a>
+
+## Two-person workflow
+
+Update both the shared server and the app to v0.4.0. Start with a shared HTTPS server and an owner as described in section 1.
+
+1. The owner selects a project under **Invite a teammate** and shares the link privately. Each link works once within 24 hours and can be revoked before use. In a signed-out browser the recipient creates an account with a 12–256 character password. They join the selected project and can see the legacy team board. Use membership management for existing accounts.
+2. Open the same server on each desktop. Review allowed sources and issue a personal token. In **Connection & Local Account Setup → Connect AI tools**, select a client, enter the project number and paste the token. Install a supported Node and the selected CLI first. Choose the working folder for Claude Code. Restart the client after registration.
+3. To share Git paths, select the repository root and enable sharing. Agree on one repository ID such as `shop`. For CLI registration add `--git-root "$PWD" --repo-id shop` to the command in section 3. Claude project scope is unavailable with this option.
+4. Ask your AI to “Call `start_work` for src/cart.js in shop before editing and check overlaps. Report tests and remaining work with `finish_work`.” The other teammate can see the paths and overlap warnings in Overview. To take a handoff, read the original task with `get_task_brief` and pass the handoff entry ID as `source_handoff_id`.
+
+Git path sharing is off by default. After a matching `start_work`, local stdio checks for newly changed paths about every five seconds and sends only changed lists. It skips paths already dirty at the start, some sensitive names and ignored untracked files. File contents and diffs stay local. Filename filtering is imperfect and unrelated concurrent edits in the same folder can appear. Prefer a dedicated worktree.
+
+The latest report contains up to 100 relative paths. Committed or reverted changes may disappear on the next report. Each stdio session observes one task for up to two hours. Starting another task, editing or finishing this task, errors or stopping the adapter can end observation. Interruption never marks work complete. Direct HTTP connections do not inspect local Git.
+
+<a id="v03"></a>
+
+## Request work or a review
+
+1. In **Tasks → Ask a teammate**, select a recipient, enter a title and add one scope per line, such as `shop file src/cart.js`. For a review, select **Task to review** and leave scope blank to reuse its declared paths.
+2. Select **Prerequisite task** to prevent acceptance until it is done. Project members and connected AI clients can read the request and response.
+3. Open the request under **My next steps** to accept or decline. Accept on the board for manual management. If an AI will record results, instruct that AI to accept. Acceptance creates one active task. Skip `start_work` to avoid duplicates. Acceptance does not activate Git sharing.
+4. For a review, open **Write feedback** on the new task and share the result. The requester sees it on the original task and under **Recent requests sent**. The original status stays unchanged. A sender may cancel a pending request.
+
+Notifications appear in the app. Overview refreshes automatically. Editing views show a prompt to refresh. Overview shows the three most recent outgoing requests. The tasks view contains the full history.
+
+<a id="v04"></a>
+
+## Check team rules and decision changes
+
+1. As an owner or approver, open a document in **Goal and documents** and select **Set as team rule**. Only AI connections with read access to that document receive the rule. Edits and restores pause it. Review the new text and choose **Approve this version** or remove the rule.
+2. Enter the decision ID in the task evidence field, for example `decision 3`. When the AI calls `start_work` or accepts a request through `respond_work_request`, its `brief` includes permitted evidence, rules and the latest results from related tasks. Use `get_task_brief` to check for changes during work.
+3. Once a replacement is approved, **Overview** lists unfinished tasks to review. Follow the links from a task to both decisions or from a decision back to related tasks. Existing evidence and task status stay intact.
+4. Save `https://github.com/OWNER/REPO/pull/42` or `https://github.com/OWNER/REPO/issues/7` under **Evidence links** on a task or result. Open the task and select **Check public status** to send the repository name and number to GitHub. Team members and connected AI can read the saved title, state and check time. Select **Refresh status** to update it. Private repositories and automatic sync are unsupported.
+
 ## 0. Try the local demo
 
 From the repository root, run `npm ci` with a supported version of Node, then run `npm run demo` for the Korean demo. Open the printed URL in a private browser window. Sign in as `demo-receiver` with the printed password. Find assigned work in **Team status** and open the incoming handoff in **My next steps**. To see the sender's view, sign in as `demo-sender`.
@@ -161,14 +196,19 @@ codex mcp add linker-team @linkerOptions
 claude mcp add --transport stdio --scope local linker-team @linkerOptions
 ```
 
-Open a new client session and call `get_project_context` to check that the connection returns the authorized project. Team MCP v1 exposes nine tools.
+Open a new client session and call `get_project_context` to check that the connection returns the authorized project. The current source exposes fourteen Team MCP tools.
 
 | Tool | Purpose |
 |---|---|
 | `get_project_context` | Read authorized goal, document, decision, and task context |
 | `get_context_document` | Read one authorized shared document |
-| `get_decision` | Read one authorized project decision |
-| `list_tasks` | Read shared tasks, entries, and structured handoffs |
+| `get_decision` | Read an authorized decision, replacement history and affected tasks |
+| `list_tasks` | Read tasks, entries, handoffs and work requests |
+| `request_work` | Request work or a review from a teammate |
+| `respond_work_request` | Accept and receive a brief, decline a request or cancel a sent request |
+| `get_task_brief` | Read rules, evidence, decision changes, related work and saved GitHub status |
+| `start_work` | Start work and receive a task brief and path overlaps |
+| `finish_work` | Record the outcome, status and optional handoff together |
 | `create_task` | Create your own task or follow up on an assigned handoff |
 | `update_task` | Update a task owned by the connection |
 | `append_task_entry` | Record an entry or handoff on a task owned by the connection |

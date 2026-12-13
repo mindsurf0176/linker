@@ -1,7 +1,14 @@
 const overlaps = (a, b) => a.repo_id === b.repo_id && (a.path === b.path
   || (a.kind === "dir" && b.path.startsWith(`${a.path}/`)) || (b.kind === "dir" && a.path.startsWith(`${b.path}/`)));
 
-export function projectTasks({ db, all, visible, contextItem, member, fail, checkRevision, provenanceFor, attachProvenance }) {
+function effectiveScope(task) {
+  const git = task.git_scope;
+  return git && task.status === "active" ? task.resources.concat(git.paths.map(path => ({
+    repo_id: git.repo_id, kind: "file", path,
+  }))) : task.resources;
+}
+
+export function projectTasks({ db, all, decode, visible, contextItem, member, fail, checkRevision, provenanceFor, attachProvenance }, knowledge) {
   const ownTask = (p, row) => {
     if (p.connection && (row.owner_account_id !== p.accountId || row.creator_connection_id !== p.connectionId)) {
       fail(403, "이 연결의 작업만 바꿀 수 있습니다.");
@@ -12,7 +19,7 @@ export function projectTasks({ db, all, visible, contextItem, member, fail, chec
     const matches = []; let hidden = false;
     for (const row of candidates) {
       if (row.id === exclude) continue;
-      if (!JSON.parse(row.resources).some((b) => resources.some((a) => overlaps(a, b)))) continue;
+      if (!effectiveScope(decode(row)).some((b) => resources.some((a) => overlaps(a, b)))) continue;
       if (row.project_id === p.projectId) matches.push(contextItem("task", { id: row.id, project_id: row.project_id, revision: row.revision,
         updated_at: row.updated_at, title: row.title, owner_account_id: row.owner_account_id }));
       else hidden = true;
@@ -27,10 +34,113 @@ export function projectTasks({ db, all, visible, contextItem, member, fail, chec
     return entry;
   }
 
+  function checkResponder(p, a) {
+    const row = visible(p, "project_work_requests", a.id);
+    const allowed = a.decision === "cancel"
+      ? row.requester_account_id === p.accountId && (!p.connection || p.connectionId === row.creator_connection_id)
+      : row.recipient_account_id === p.accountId;
+    if (!allowed) fail(403, "이 요청에 응답할 권한이 없습니다.");
+    return row;
+  }
+  const requestItem = row => contextItem("work_request", row);
+  // The request stays accepted even after the review finishes. Return the
+  // review's current status and latest result to the original task owner.
+  const reviewResult = db.prepare(`SELECT * FROM project_task_entries
+    WHERE project_id=? AND task_id=? AND (kind='result' OR handoff IS NOT NULL)
+    ORDER BY id DESC LIMIT 1`);
+  function briefRequest(p, originalId, row) {
+    const request = requestItem(row);
+    if (row.review_task_id !== originalId || !row.task_id) return request;
+    const { id, project_id, title, status, revision, updated_at, owner_account_id } = visible(p, "project_tasks", row.task_id);
+    const latest = reviewResult.get(p.projectId, id);
+    request.review = contextItem("task", { id, project_id, title, status, revision, updated_at, owner_account_id,
+      latest_result: latest ? entryItem(latest) : null });
+    return request;
+  }
   const actions = {
+    request_work(p, a, [time]) {
+      if (a.recipient_account_id === p.accountId || !member(a.recipient_account_id, p.projectId)) {
+        fail(400, "같은 프로젝트의 다른 팀원을 선택하세요.");
+      }
+      const review = a.review_task_id && visible(p, "project_tasks", a.review_task_id);
+      if (a.depends_on_task_id) visible(p, "project_tasks", a.depends_on_task_id);
+      // A review can inherit the target's declared paths, never its Git snapshot.
+      const resources = a.resources ?? review?.resources;
+      if (!resources) fail(400, "요청할 작업 범위를 입력하세요.");
+      const row = db.prepare(`INSERT INTO project_work_requests
+        (project_id,requester_account_id,creator_connection_id,recipient_account_id,title,description,resources,
+         review_task_id,depends_on_task_id,created_at,updated_at,updated_by)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).get(p.projectId, p.accountId, p.connectionId,
+          a.recipient_account_id, a.title, a.description, JSON.stringify(resources), a.review_task_id ?? null,
+          a.depends_on_task_id ?? null, time, time, p.accountId);
+      return { request: requestItem(row) };
+    },
+    respond_work_request(p, a, meta) {
+      const row = checkResponder(p, a);
+      checkRevision(row, a.expected_revision);
+      if (row.status !== "pending") fail(409, "이미 처리한 요청입니다.");
+      const status = { accept: "accepted", decline: "declined", cancel: "cancelled" }[a.decision];
+      let work;
+      if (status === "accepted") {
+        if (!member(row.requester_account_id, p.projectId)) fail(409, "요청자가 프로젝트에서 나갔습니다.");
+        if (row.depends_on_task_id && visible(p, "project_tasks", row.depends_on_task_id).status !== "done") {
+          fail(409, "선행 작업이 완료되면 수락할 수 있습니다.");
+        }
+        // The enclosing project transaction commits the request, work, audit and replay receipt together.
+        work = actions.start_work(p, { title: row.title, description: row.description, resources: row.resources }, meta);
+      }
+      const updated = db.prepare(`UPDATE project_work_requests SET status=?,task_id=?,response_note=?,
+        revision=revision+1,updated_at=?,updated_by=? WHERE id=? RETURNING *`)
+        .get(status, work?.task.id ?? null, a.note, ...meta, row.id);
+      return { request: requestItem(updated), ...work };
+    },
+    get_task_brief(p, { id }) {
+      const row = visible(p, "project_tasks", id);
+      const origin = row.source_handoff_id ? visible(p, "project_task_entries", row.source_handoff_id) : null;
+      const entries = db.prepare("SELECT * FROM project_task_entries WHERE project_id=? AND task_id=? ORDER BY id DESC")
+        .all(p.projectId, id).map(entryItem);
+      const requests = db.prepare(`SELECT * FROM project_work_requests WHERE project_id=? AND (task_id=? OR review_task_id=?) ORDER BY id`)
+        .all(p.projectId, id, id).map(request => briefRequest(p, id, request));
+      return { task: contextItem("task", row), work_requests: requests, source_handoff: origin && entryItem(origin),
+        entries: entries.slice(0, 5), ...knowledge.brief(p, row, origin, entries, requests),
+        goal: contextItem("goal", db.prepare("SELECT * FROM project_goals WHERE project_id=?").get(p.projectId)),
+        overlaps: warnings(p, effectiveScope(row), id) };
+    },
+    start_work(p, a, meta) {
+      return actions.create_task(p, { ...a, status: "active", links: [] }, meta);
+    },
+    finish_work(p, a, meta) {
+      const row = visible(p, "project_tasks", a.id);
+      ownTask(p, row);
+      checkRevision(row, a.expected_revision);
+      if (!["active", "blocked"].includes(row.status)) fail(409, "다른 수정이 있습니다. 초안을 보관하고 다시 읽어 주세요.");
+      const entry = actions.append_task_entry(p, { ...a, kind: a.handoff ? "handoff" : "result", body: a.result,
+        handoff: a.handoff && { ...a.handoff, result: a.result }, task_status: a.status }, meta, true);
+      db.prepare("UPDATE project_tasks SET blocked_reason=? WHERE id=?")
+        .run(a.status === "blocked" ? (a.handoff?.blocked_points || a.result).slice(0, 2000) : "", a.id);
+      return { ...entry, status: a.status };
+    },
+    report_git_scope(p, a, [time]) {
+      if (!p.connection) fail(403, "이 연결로 접근할 수 없습니다.");
+      const row = visible(p, "project_tasks", a.id);
+      ownTask(p, row);
+      checkRevision(row, a.expected_revision);
+      if (row.status !== "active" || !row.resources.some(r => r.repo_id === a.repo_id)) fail(403, "이 연결로 접근할 수 없습니다.");
+      const scope = { repo_id: a.repo_id, paths: [...new Set(a.paths)], truncated: a.truncated, reported_at: time };
+      // A Git observation must not invalidate a teammate's open task editor.
+      db.prepare("UPDATE project_tasks SET git_scope=? WHERE id=?").run(JSON.stringify(scope), a.id);
+      return { reported_at: time, overlaps: warnings(p, effectiveScope({ ...row, git_scope: scope }), a.id) };
+    },
     list_tasks(p) {
-      return { tasks: all("project_tasks", p.projectId).map((r) => ({ ...contextItem("task", r),
-        entries: db.prepare("SELECT * FROM project_task_entries WHERE task_id = ? ORDER BY id").all(r.id).map(entryItem) })) };
+      const requests = all("project_work_requests", p.projectId).map(requestItem);
+      const tasks = all("project_tasks", p.projectId).map(row => ({ ...contextItem("task", row), entries: [] }));
+      const byId = new Map(tasks.map(task => [task.id, task]));
+      for (const entry of all("project_task_entries", p.projectId)) byId.get(entry.task_id)?.entries.push(entryItem(entry));
+      const ids = knowledge.decisionIds(p, tasks, requests);
+      const snapshots = Map.groupBy(all("project_github", p.projectId), row => row.task_id);
+      return { work_requests: requests, tasks: tasks.map(task => ({
+        ...task, decision_ids: ids.get(task.id), github: knowledge.github(p, task, task.entries, snapshots.get(task.id) ?? []),
+      })) };
     },
     check_scope_overlap(p, a) {
       if (a.exclude_task_id !== undefined) visible(p, "project_tasks", a.exclude_task_id);
@@ -53,14 +163,14 @@ export function projectTasks({ db, all, visible, contextItem, member, fail, chec
       if (p.connection && owner !== p.accountId) fail(403, "담당 계정을 바꿀 수 없습니다.");
       if (!member(owner, p.projectId)) fail(400, "담당 계정을 사용할 수 없습니다.");
       const source = provenanceFor(p, a, row);
-      const updated = db.prepare(`UPDATE project_tasks SET owner_account_id=?,title=?,description=?,resources=?,status=?,links=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=? RETURNING *`)
+      const updated = db.prepare(`UPDATE project_tasks SET git_scope=NULL,owner_account_id=?,title=?,description=?,resources=?,status=?,links=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=? RETURNING *`)
         .get(owner, a.title, a.description ?? row.description, JSON.stringify(a.resources),
           a.status ?? row.status, JSON.stringify(a.links ?? row.links), ...meta, a.id);
       return { task: contextItem("task", attachProvenance("project_tasks", updated.id, source)), overlaps: warnings(p, a.resources, a.id) };
     },
-    append_task_entry(p, a, meta) {
+    append_task_entry(p, a, meta, finishing = false) {
       const row = visible(p, "project_tasks", a.id); ownTask(p, row); checkRevision(row, a.expected_revision);
-      if ((a.handoff || a.task_status) && a.kind !== "handoff") fail(400, "구조화 인계와 상태 변경은 인계 기록에서만 받습니다.");
+      if (!finishing && (a.handoff || a.task_status) && a.kind !== "handoff") fail(400, "구조화 인계와 상태 변경은 인계 기록에서만 받습니다.");
       if (a.handoff) {
         if (!member(a.handoff.next_account_id, p.projectId)) fail(400, "다음 담당자는 현재 프로젝트 소속이어야 합니다.");
         provenanceFor(p, { evidence: a.handoff.evidence });
@@ -71,5 +181,5 @@ export function projectTasks({ db, all, visible, contextItem, member, fail, chec
       return { entry: entryItem(entry), task_revision: row.revision + 1 };
     },
   };
-  return { actions, ownTask, handoffSource };
+  return { actions, ownTask, handoffSource, checkResponder };
 }

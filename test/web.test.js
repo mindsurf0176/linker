@@ -89,7 +89,7 @@ test("English MCP tooling describes all commands and localizes schema validation
   await server.connect(serverTransport);
   await client.connect(clientTransport);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 9);
+  assert.equal(tools.length, 14);
   for (const { name, description } of tools) {
     assert.ok(!description.startsWith(name), name);
     assert.match(description, /Use only information authorized for this connection\./);
@@ -151,7 +151,7 @@ test("화면 파일에 innerHTML이 없고 정적 파일만 제공한다", () =>
     const html = await (await fetch(base)).text();
     const unsafe = /innerHTML|outerHTML|insertAdjacentHTML|document\.write/;
     assert.doesNotMatch(html, unsafe);
-    for (const module of ["app", "dom", "i18n", "drafts", "overview", "connection-guide", "connections"]) {
+    for (const module of ["app", "invitations", "work-requests", "dom", "i18n", "drafts", "knowledge", "overview", "connection-guide", "connections"]) {
       const res = await fetch(`${base}/${module}.js`);
       assert.equal(res.status, 200, module);
       assert.equal(res.headers.get("content-type"), "text/javascript; charset=utf-8");

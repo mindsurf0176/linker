@@ -1,3 +1,4 @@
+import { changedPaths } from "./git-scope.js";
 import { msg } from "./connect-messages.js";
 import policy from "./connection-policy.cjs";
 import { inspectRegistration } from "./client-registration.js";
@@ -143,6 +144,8 @@ export function parseConnectArgs(argv = [], { env = process.env, platform = proc
         opts.claudeScope = value;
         break;
       }
+      case "--git-root": opts.gitRoot = value; break;
+      case "--repo-id": opts.repoId = value; break;
       case "--cwd": opts.cwd = value; break;
       default:
         throw new ConnectError(msg(activeLang, "unknownOption", { arg: raw }), "INVALID_ARGS");
@@ -160,6 +163,13 @@ export function parseConnectArgs(argv = [], { env = process.env, platform = proc
   }
   if (!opts.projectId) throw new ConnectError(msg(opts.lang, "missingProject"), "INVALID_ARGS");
 
+  if (opts.gitRoot || opts.repoId) {
+    if (mode !== "connect" || !opts.gitRoot || !isAbsolute(opts.gitRoot) || !opts.repoId ||
+        !/^[A-Za-z0-9_.-]{1,80}$/.test(opts.repoId) || opts.claudeScope === "project") {
+      throw new ConnectError(msg(opts.lang, "gitError"), "GIT_ERROR");
+    }
+    opts.gitRoot = resolve(opts.gitRoot);
+  }
   const key = serverKey(opts.runtimeFile ?? opts.url);
   opts.name ??= `linker-project-${opts.projectId}-${key}`;
   opts.cwd = resolve(cwd, opts.cwd);
@@ -437,6 +447,8 @@ export function buildClientCommands({
   runtimeFile,
   projectId,
   tokenFile,
+  gitRoot,
+  repoId,
   lang,
   langExplicit = false,
   caPath,
@@ -447,6 +459,7 @@ export function buildClientCommands({
     ["LINKER_PROJECT_ID", String(projectId)],
     ["LINKER_TOKEN_FILE", tokenFile],
   ];
+  if (gitRoot && repoId) envEntries.push(["LINKER_GIT_ROOT", gitRoot], ["LINKER_REPO_ID", repoId]);
   if (langExplicit) envEntries.push(["LINKER_LANG", lang]);
   if (caPath) envEntries.push(["NODE_EXTRA_CA_CERTS", caPath]);
   const envArgs = envEntries.flatMap(([k, v]) => ["--env", `${k}=${v}`]);
@@ -525,8 +538,8 @@ async function registerAndPublish(commands, token, opts, io) {
     for (const spec of Object.values(commands)) {
       const reg = opts.printOnly ? { client: spec.label, status: "manual", manual: spec.manual }
         : await registerClient(spec, { ...opts, ...io });
-      if (reg.status === "missing_cli" && staged.replacing) {
-        throw new ConnectError(msg(opts.lang, "registerFailed", { client: spec.label, detail: "ENOENT" }), "REGISTER_FAILED");
+      if (reg.status === "missing_cli" && (staged.replacing || io.requireClients)) {
+        throw new ConnectError(msg(opts.lang, "registerFailed", { client: spec.label, detail: "ENOENT" }), "MISSING_CLIENT");
       }
       registrations.push(reg);
       if (reg.status === "registered") created.push(spec);
@@ -602,6 +615,11 @@ export async function runConnectCli(argv = process.argv.slice(2), io = {}) {
     throw new ConnectError(msg(opts.lang, "nodeUnsupported", { version: nodeVersion }), "UNSUPPORTED_NODE");
   }
 
+  if (opts.gitRoot) {
+    try { await changedPaths(opts.gitRoot); }
+    catch { throw new ConnectError(msg(opts.lang, "gitError"), "GIT_ERROR"); }
+  }
+
   const token = await readTokenInput({ stdin, stderr, lang: opts.lang });
   const summary = await probeConnection({
     runtimeFile: opts.runtimeFile,
@@ -623,13 +641,15 @@ export async function runConnectCli(argv = process.argv.slice(2), io = {}) {
     url: opts.url,
     projectId: opts.projectId,
     tokenFile: opts.tokenFile,
+    gitRoot: opts.gitRoot,
+    repoId: opts.repoId,
     lang: opts.lang,
     langExplicit: opts.langExplicit,
     caPath: opts.caPath,
     platform,
   });
 
-  const registrations = await registerAndPublish(commands, token, opts, { execFile, env, home, stderr });
+  const registrations = await registerAndPublish(commands, token, opts, { execFile, env, home, stderr, requireClients: io.requireClients });
 
   const lines = [
     msg(opts.lang, "connectSuccessTitle"),

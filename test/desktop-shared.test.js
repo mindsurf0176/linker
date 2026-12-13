@@ -374,7 +374,25 @@ test("linker:test-connection, linker:relaunch, and linker:detect-node enforce tr
       };
     },
   };
-  const sharedEnv = await customStartup({ mode: "shared", httpsImpl });
+  const cliCalls = [];
+  const execAI = (bin, args, opts, cb) => {
+    const child = new EventEmitter();
+    child.stdin = new EventEmitter();
+    child.stdin.end = (value) => {
+      cliCalls.push({ bin, args, opts, value });
+      queueMicrotask(() => {
+        if (cliCalls.length === 1) cb(null, "registered");
+        else cb(new Error("not safe to display"), value, value);
+        child.emit("close");
+      });
+    };
+    if (args.includes("-e")) queueMicrotask(() => {
+      cb(null, JSON.stringify({ version: "26.0.0" }));
+      child.emit("close");
+    });
+    return child;
+  };
+  const sharedEnv = await customStartup({ mode: "shared", httpsImpl, execFileImpl: execAI });
   await sharedEnv.app.menu[0].submenu[0].click();
   const setupEvt = setupEvent(sharedEnv.windows[1]);
   const untrustedEvt = setupEvent(sharedEnv.windows[0]);
@@ -396,6 +414,28 @@ test("linker:test-connection, linker:relaunch, and linker:detect-node enforce tr
   assert.equal(tlsRes.ok, false);
   assert.match(tlsRes.error, /TLS certificate/i);
   assert.equal(sharedEnv.writes.length, 0);
+
+  const registerAI = sharedEnv.handlers.get("linker:register-ai");
+  const input = { project: 3, token: "a".repeat(64), client: "codex", sync: false, rotate: false };
+  assert.ok((await sharedEnv.handlers.get("linker:choose-project")(untrustedEvt)).error);
+  assert.ok((await registerAI(untrustedEvt, input)).error);
+  assert.ok((await registerAI(setupEvt, { ...input, client: "claude" })).error);
+  assert.ok((await registerAI(setupEvt, { ...input, sync: true, repo: "shop" })).error);
+  assert.ok((await registerAI(setupEvt, { ...input, project: 0 })).error);
+  assert.ok((await registerAI(setupEvt, { ...input, token: "invalid" })).error);
+  assert.equal(cliCalls.length, 0);
+  const registered = await registerAI(setupEvt, { ...input, url: "https://other.example", folder: "/untrusted" });
+  assert.equal(registered.aiRegistered, true);
+  assert.equal(cliCalls[0].value, input.token + "\n");
+  assert.deepEqual(Array.from(cliCalls[0].args.slice(1)), ["--url", origin, "--project", "3", "--client", "codex"]);
+  assert.equal(cliCalls[0].opts.shell, false);
+  assert.ok(!JSON.stringify([registered, cliCalls[0].args, cliCalls[0].opts, sharedEnv.writes]).includes(input.token));
+  const failed = await registerAI(setupEvt, { ...input, rotate: true });
+  assert.ok(failed.error && !failed.error.includes(input.token));
+  assert.ok(cliCalls[1].args.includes("--force"));
+  await sharedEnv.handlers.get("linker:save-connection")(setupEvt, "https://other.example");
+  assert.ok((await registerAI(setupEvt, input)).error);
+  assert.equal(cliCalls.length, 2);
 
   // linker:detect-node & linker:relaunch in local mode
   const triedPaths = [];

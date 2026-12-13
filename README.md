@@ -31,6 +31,12 @@
 
 </div>
 
+**v0.4 in development** · The new features below are available from source. The v0.1.0 installers above predate these changes. [Invite a teammate and connect an AI tool on desktop](docs/linker-dogfood.md#v02), then use `start_work` and `finish_work` to track implementation and hand off results. Opt in to Git path sharing to see new changes that overlap a teammate’s work on the board.
+
+Open **Tasks → Ask a teammate** to request work or a review. [See how to accept and share feedback](docs/linker-dogfood.md#v03).
+
+AI clients receive authorized rules and evidence when starting work. [Review decision changes and check public GitHub PRs and issues](docs/linker-dogfood.md#v04).
+
 <br>
 
 **Linker** gives development teams of 2–3 engineers one shared place for **project decisions, file-level task ownership, and structured handoffs**—even when each teammate works with a different AI tool such as Codex or Claude.
@@ -55,7 +61,7 @@ flowchart LR
     B["Developer B (Claude / Desktop App)"]
   end
 
-  subgraph MCP["Scoped Team MCP (9 Tools)"]
+  subgraph MCP["Scoped Team MCP (14 Tools)"]
     M1["stdio Adapter · src/team-mcp.js"]
     M2["Streamable HTTP · /mcp/projects/:id"]
   end
@@ -68,8 +74,8 @@ flowchart LR
 
   A -->|"Bearer token (scoped)"| M1
   B -->|"Bearer token (scoped)"| M2
-  M1 -->|"Read allowed context / Propose / Own tasks"| Server
-  M2 -->|"Read allowed context / Propose / Own tasks"| Server
+  M1 -->|"Read allowed context / Propose / Own tasks / Requests"| Server
+  M2 -->|"Read allowed context / Propose / Own tasks / Requests"| Server
   A <-->|"Session cookie (approve decisions, manage access)"| Server
   B <-->|"Session cookie (review handoffs, private drafts)"| Server
 ```
@@ -118,7 +124,7 @@ npm run demo:en   # or `npm run demo` for the Korean sample dataset
 
 ---
 
-## Team MCP (9 Tools)
+## Team MCP (14 Tools)
 
 Connect Codex or Claude with one command via `npm run team:connect` (reads the secret from a hidden prompt/stdin, verifies the live server, writes a `0600` token file, and registers MCP without putting secrets in CLI flags or config files), or configure [src/team-mcp.js](src/team-mcp.js) / Streamable HTTP at `https://<team-host>/mcp/projects/<project-id>` manually. Full setup and `verify` options are in [Connect Codex and Claude over MCP](docs/linker-dogfood.md#3-connect-codex-and-claude-over-mcp).
 
@@ -126,15 +132,20 @@ Connect Codex or Claude with one command via `npm run team:connect` (reads the s
 |---|---|---|
 | `get_project_context` | Read | Read authorized goal, documents, decisions, and tasks with `context_ref` metadata |
 | `get_context_document` | Read | Read one explicitly authorized shared document |
-| `get_decision` | Read | Read one explicitly authorized decision and visible replacement chain |
-| `list_tasks` | Read | List shared tasks, entries, and structured handoffs |
+| `get_decision` | Read | Read an authorized decision, replacement history and affected tasks |
+| `list_tasks` | Read | Read tasks, entries, handoffs and work requests |
+| `request_work` | Write | Request work or a review from a teammate |
+| `respond_work_request` | Write | Accept and receive a brief, decline a request or cancel a sent request |
+| `get_task_brief` | Read | Read rules, evidence, decision changes, related work and saved GitHub status |
+| `start_work` | Write | Start work and receive a task brief and path overlaps |
+| `finish_work` | Write | Record the outcome, status and optional handoff together |
 | `create_task` | Write | Register your own task or create a follow-up from `source_handoff_id` |
 | `update_task` | Write | Update a task created under the current account and connection (omitted description, status and links are preserved) |
 | `append_task_entry` | Write | Append a result note, proposal link, or structured handoff |
 | `check_scope_overlap` | Read | Warn on overlapping `repo_id` + `file` / `dir` paths across active work |
 | `propose_change` | Write | Propose a goal, document, or decision change for human approval |
 
-> There are **no** approval, rejection, or deletion MCP tools. Humans resolve proposals in the web UI.
+> Only authorized humans resolve proposals. Accepting a work request leaves project decisions unchanged.
 
 ---
 

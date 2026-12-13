@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { projectKnowledge } from "./project-knowledge.js";
 import { projectTasks } from "./project-tasks.js";
 import { projectDocuments } from "./project-documents.js";
 import { projectDecisions } from "./project-decisions.js";
 import { projectConnections, unexpired } from "./project-connections.js";
+import { taskActivity } from "./project-storage.js";
 export { configureProjectStorage } from "./project-storage.js";
 
 const id = z.number().int().positive().safe();
@@ -40,11 +42,26 @@ const handoffSchema = z.object({ result: text, remaining_work: z.string().max(40
 const task = { title, resources: z.array(resourceSchema).min(1).max(20), owner_account_id: id.optional(), ...provenance };
 const description = z.string().max(4000);
 const status = z.enum(states);
+const githubLookup = { id, expected_revision: revision, snapshot_revision: revision, url: httpLink };
 export const projectSchemas = {
+  set_rule: z.object({ ...edit, id, document_revision: revision, enabled: z.boolean() }).strict(),
+  prepare_github: z.object(githubLookup).strict(),
+  save_github: z.object({ ...githubLookup, title: z.string().trim().min(1).max(512), state: z.enum(["open", "closed", "merged"]) }).strict(),
   get_project_context: z.object({}).strict(),
   get_context_document: z.object({ id }).strict(),
   get_decision: z.object({ id }).strict(),
   list_tasks: z.object({}).strict(),
+  request_work: z.object({ ...write, recipient_account_id: id, title, description: description.default(""),
+    resources: task.resources.optional(), review_task_id: id.optional(), depends_on_task_id: id.optional() }).strict(),
+  respond_work_request: z.object({ ...edit, id, decision: z.enum(["accept", "decline", "cancel"]),
+    note: z.string().trim().max(1000).default("") }).strict(),
+  get_task_brief: z.object({ id }).strict(),
+  start_work: z.object({ ...write, title, description: description.default(""), resources: task.resources,
+    source_handoff_id: id.optional(), evidence: evidence.optional() }).strict(),
+  finish_work: z.object({ ...edit, id, result: text, status: z.enum(["blocked", "done", "cancelled"]),
+    links: links.default([]), handoff: handoffSchema.omit({ result: true }).optional() }).strict(),
+  report_git_scope: z.object({ id, expected_revision: revision, repo_id: resourceSchema.shape.repo_id,
+    paths: z.array(resourceSchema.shape.path).max(100), truncated: z.boolean() }).strict(),
   check_scope_overlap: z.object({ resources: z.array(resourceSchema).min(1).max(20), exclude_task_id: id.optional() }).strict(),
   create_task: z.object({ ...write, ...task, source_handoff_id: id.optional(),
     description: description.default(""), status: status.default("planned"), links: links.default([]) }).strict(),
@@ -83,7 +100,7 @@ export function projectStoreMethods(db, clock, atomic) {
   const all = (table, projectId) => db.prepare(`SELECT * FROM ${table} WHERE project_id = ? ORDER BY id`).all(projectId);
   const JSON_FIELDS = new Set([
     "resources", "links", "document_ids", "decision_ids",
-    "evidence", "handoff", "returned_refs",
+    "evidence", "handoff", "returned_refs", "git_scope",
   ]);
   const decode = (row) => row && Object.fromEntries(Object.entries(row).map(([k, v]) =>
     [k, JSON_FIELDS.has(k) && typeof v === "string" ? JSON.parse(v) : v]));
@@ -163,7 +180,7 @@ export function projectStoreMethods(db, clock, atomic) {
       if (ref.kind === "document") visible(p, "project_documents", ref.id);
       else if (ref.kind === "decision") visible(p, "project_decisions", ref.id);
       else if (ref.kind === "thread" && message(ref.id).thread_id !== null) fail(400, "근거 스레드에는 부모 메시지 번호가 필요합니다.");
-      // PR URLs are manual evidence; they grant no remote access and are never fetched.
+      // Attaching evidence never performs a network lookup.
     }
     return value;
   }
@@ -175,20 +192,26 @@ export function projectStoreMethods(db, clock, atomic) {
   // Every domain runs inside projectRequest's authentication, replay and audit transaction.
   const services = { db, clock, all, decode, visible, member, contextItem, fail, human, approver,
     checkRevision, provenanceFor, attachProvenance, sha };
-  const { actions: taskActions, ownTask, handoffSource } = projectTasks(services);
   const documentActions = projectDocuments(services);
-  const { actions: decisionActions, target, decisionIndex, decisionWithChain } = projectDecisions(services, documentActions);
+  const decisionsDomain = projectDecisions(services, documentActions);
+  const { actions: decisionActions, target, decisionIndex, decisionWithChain } = decisionsDomain;
+  const knowledge = projectKnowledge(services, decisionsDomain);
+  const { actions: taskActions, ownTask, handoffSource, checkResponder } = projectTasks(services, knowledge);
   const actions = {
-    ...taskActions, ...documentActions, ...decisionActions, ...projectConnections(services),
+    ...taskActions, ...documentActions, ...decisionActions, ...projectConnections(services), ...knowledge.actions,
+    get_decision(p, a) {
+      const decision = decisionActions.get_decision(p, a);
+      return { ...decision, affected_tasks: knowledge.affected(p, decision) };
+    },
     get_project_context(p) {
       const documents = all("project_documents", p.projectId).filter((r) => !p.connection || p.connection.document_ids.includes(r.id));
       const decisionRecords = all("project_decisions", p.projectId);
       const indexedDecisions = decisionIndex(decisionRecords);
       const decisions = decisionRecords.filter((r) => !p.connection || p.connection.decision_ids.includes(r.id));
-      return { project_id: p.projectId, project: db.prepare("SELECT id,name FROM channels WHERE id=?").get(p.projectId),
+      return { project_id: p.projectId, rules: knowledge.rules(p), project: db.prepare("SELECT id,name FROM channels WHERE id=?").get(p.projectId),
         access: { account_id: p.accountId, connection_id: p.connectionId, expires_at: p.connection?.expires_at ?? null,
           document_ids: p.connection?.document_ids ?? documents.map((r) => r.id), decision_ids: p.connection?.decision_ids ?? decisions.map((r) => r.id),
-          shared: ["goal", "tasks", "task_entries"], writes: p.connection ? ["own_connection_tasks", "own_task_entries", "change_proposals"] : ["human_project_content", "tasks", "change_proposals", "own_connections"],
+          shared: ["goal", "tasks", "task_entries", "work_requests"], writes: p.connection ? ["own_connection_tasks", "own_task_entries", "work_requests", "change_proposals"] : ["human_project_content", "tasks", "work_requests", "change_proposals", "own_connections"],
           excluded: ["chat_body", "private_drafts", "global_board", "unpermitted_documents", "unpermitted_decisions"] },
         goal: contextItem("goal", db.prepare("SELECT * FROM project_goals WHERE project_id = ?").get(p.projectId)),
         documents: documents.map((r) => contextItem("document", r)), decisions: decisions.map((r) => decisionWithChain(p, r, indexedDecisions)), tasks: all("project_tasks", p.projectId).map((r) => contextItem("task", r)),
@@ -203,7 +226,21 @@ export function projectStoreMethods(db, clock, atomic) {
     },
   };
 
+  // A saved write receipt must never cache an AI connection's readable document bodies.
+  // Rebuild the brief under current permissions, even on an idempotent retry.
+  function withBrief(p, action, result) {
+    if (p.connection && result.task && ["start_work", "respond_work_request"].includes(action)) {
+      return { ...result, brief: taskActions.get_task_brief(p, { id: result.task.id }) };
+    }
+    return result;
+  }
+
+  const activity = db.prepare(`SELECT MAX(id) AS latest FROM project_audit WHERE project_id=?
+    AND ${taskActivity}`);
   return {
+    taskVersion(projectId) {
+      return sha(String(activity.get(projectId).latest ?? 0));
+    },
     verifyProjectBearer(bearer, projectId) {
       try { authenticate({ bearer }, projectId); }
       catch (error) {
@@ -235,8 +272,9 @@ export function projectStoreMethods(db, clock, atomic) {
           if (action === "get_decision") {
             visible(p, "project_decisions", a.id);
           }
-          if (["update_task", "append_task_entry"].includes(action)) ownTask(p, visible(p, "project_tasks", a.id));
-          if (action === "create_task" && a.source_handoff_id !== undefined) {
+          if (action === "respond_work_request") checkResponder(p, a);
+          if (["update_task", "append_task_entry", "finish_work", "report_git_scope"].includes(action)) ownTask(p, visible(p, "project_tasks", a.id));
+          if (["create_task", "start_work"].includes(action) && a.source_handoff_id !== undefined) {
             handoffSource(p, a.source_handoff_id, a.owner_account_id ?? p.accountId);
           }
           if (action === "propose_change") {
@@ -247,7 +285,8 @@ export function projectStoreMethods(db, clock, atomic) {
             }
           }
           if (["save_goal", "save_document", "restore_document", "list_document_versions", "resolve_proposal", "issue_connection", "revoke_connection", "list_connections", "list_audit"].includes(action)) human(p);
-          if (action === "resolve_proposal") approver(p);
+          if (action === "resolve_proposal" || action === "set_rule") approver(p);
+          if (action === "set_rule") visible(p, "project_documents", a.id);
           const actor = p.connectionId ? `ai:${p.connectionId}` : `human:${p.accountId}`;
           // Older task updates stored creation defaults, so omitted fields were
           // indistinguishable from explicit resets. Version new requests to keep those distinct.
@@ -270,8 +309,17 @@ export function projectStoreMethods(db, clock, atomic) {
                 for (const id of connection.decision_ids) visible(p, "project_decisions", id);
               }
               const result = JSON.parse(previous.result);
-              audit(p, action, a.id, "replay", returnedRefs(result, p.projectId));
-              return result;
+              if (action === "respond_work_request" && result.task) {
+                ownTask(p, visible(p, "project_tasks", result.task.id));
+              }
+              if (action === "start_work") {
+                const current = visible(p, "project_tasks", result.task.id);
+                ownTask(p, current);
+                checkRevision(current, result.task.revision);
+              }
+              const response = withBrief(p, action, result);
+              audit(p, action, a.id, "replay", returnedRefs(response, p.projectId));
+              return response;
             }
           }
           const result = actions[action](p, a, [clock(), p.accountId]);
@@ -281,8 +329,9 @@ export function projectStoreMethods(db, clock, atomic) {
             const saved = action === "issue_connection" ? { id: result.id, revision: result.revision, expires_at: result.expires_at, token: null } : result;
             db.prepare("INSERT INTO project_requests VALUES(?,?,?,?)").run(actor, a.request_key, fingerprint, JSON.stringify(saved));
           }
-          audit(p, action, a.id ?? result.id ?? result.task?.id, "ok", returnedRefs(result, p.projectId));
-          return result;
+          const response = withBrief(p, action, result);
+          audit(p, action, a.id ?? result.id ?? result.request?.id ?? result.task?.id, "ok", returnedRefs(response, p.projectId));
+          return response;
         });
       } catch (error) {
         // The failed write is rolled back; denial metadata survives separately.

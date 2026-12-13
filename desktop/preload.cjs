@@ -12,5 +12,8 @@ contextBridge.exposeInMainWorld("linkerSetup", Object.freeze({
   saveConnection: (origin) => ipcRenderer.invoke("linker:save-connection", origin),
   testConnection: (origin) => ipcRenderer.invoke("linker:test-connection", origin),
   relaunch: () => ipcRenderer.invoke("linker:relaunch"),
+  chooseProject: () => ipcRenderer.invoke("linker:choose-project"),
+  registerAI: ({ project, client, token, sync, repo, rotate }) =>
+    ipcRenderer.invoke("linker:register-ai", { project, client, token, sync, repo, rotate }),
   finish: () => ipcRenderer.invoke("linker:finish-setup")
 }));

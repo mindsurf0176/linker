@@ -1,3 +1,5 @@
+export const taskActivity = "outcome='ok' AND action IN ('start_work','finish_work','create_task','update_task','append_task_entry','report_git_scope','request_work','respond_work_request','resolve_proposal','save_document','restore_document','set_rule','save_github')";
+
 export function configureProjectStorage(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS project_goals (
@@ -46,6 +48,38 @@ export function configureProjectStorage(db) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, account_id INTEGER,
       connection_id INTEGER, action TEXT NOT NULL, target_id INTEGER, outcome TEXT NOT NULL, created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS project_work_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES channels(id),
+      requester_account_id INTEGER NOT NULL REFERENCES team_accounts(id),
+      creator_connection_id INTEGER REFERENCES ai_connections(id),
+      recipient_account_id INTEGER NOT NULL REFERENCES team_accounts(id),
+      title TEXT NOT NULL, description TEXT NOT NULL, resources TEXT NOT NULL,
+      review_task_id INTEGER REFERENCES project_tasks(id), depends_on_task_id INTEGER REFERENCES project_tasks(id),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','declined','cancelled')),
+      task_id INTEGER UNIQUE REFERENCES project_tasks(id), response_note TEXT NOT NULL DEFAULT '',
+      revision INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      updated_by INTEGER NOT NULL REFERENCES team_accounts(id),
+      CHECK(requester_account_id != recipient_account_id),
+      CHECK((status='accepted') = (task_id IS NOT NULL))
+    );
+    CREATE INDEX IF NOT EXISTS work_requests_by_project ON project_work_requests(project_id, id);
+    DROP INDEX IF EXISTS project_activity;
+    CREATE TABLE IF NOT EXISTS project_rules (
+      project_id INTEGER NOT NULL REFERENCES channels(id), document_id INTEGER NOT NULL REFERENCES project_documents(id),
+      document_revision INTEGER NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), revision INTEGER NOT NULL,
+      updated_at TEXT NOT NULL, updated_by INTEGER NOT NULL REFERENCES team_accounts(id),
+      PRIMARY KEY(project_id, document_id)
+    );
+    CREATE TABLE IF NOT EXISTS project_github (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES channels(id),
+      task_id INTEGER NOT NULL REFERENCES project_tasks(id), url TEXT NOT NULL, title TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('open','closed','merged')), revision INTEGER NOT NULL,
+      updated_at TEXT NOT NULL, updated_by INTEGER NOT NULL REFERENCES team_accounts(id),
+      UNIQUE(project_id, task_id, url)
+    );
+    DROP INDEX IF EXISTS project_activity_v3;
+    CREATE INDEX IF NOT EXISTS project_activity_v4 ON project_audit(project_id,id) WHERE ${taskActivity};
+    CREATE INDEX IF NOT EXISTS entries_by_task ON project_task_entries(project_id,task_id,id);
     CREATE INDEX IF NOT EXISTS project_task_scope ON project_tasks(project_id, status);
     -- Replace legacy triggers in the store's migration transaction. Record only rows
     -- about to change, using SQLite's statement-stable 'now' for both timestamps.
@@ -78,7 +112,7 @@ export function configureProjectStorage(db) {
     }
   }
   for (const [table, fields] of Object.entries({
-    project_tasks: { source_handoff_id: "INTEGER REFERENCES project_task_entries(id)" },
+    project_tasks: { git_scope: "TEXT", source_handoff_id: "INTEGER REFERENCES project_task_entries(id)" },
     project_task_entries: { handoff: "TEXT", creator_connection_id: "INTEGER REFERENCES ai_connections(id)" },
     project_audit: { returned_refs: "TEXT NOT NULL DEFAULT '[]'" },
     project_proposals: { assignee_account_id: "INTEGER REFERENCES team_accounts(id)", resolved_by: "INTEGER REFERENCES team_accounts(id)", resolved_at: "TEXT", resolution_reason: "TEXT NOT NULL DEFAULT ''" },

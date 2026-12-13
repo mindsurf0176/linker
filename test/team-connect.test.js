@@ -381,3 +381,17 @@ test("desktop quick setup and verify follow protected runtime across port change
   writeFileSync(runtime, JSON.stringify({ ...record, verifier: "c".repeat(64) }));
   await assert.rejects(verify(), { code: "RUNTIME_ERROR" });
 });
+
+test("Git observation needs an explicit root and repo ID and stays out of project-scoped config", () => {
+  const args = ["--url", "https://team.example.test", "--project", "1"];
+  const pair = ["--git-root", process.cwd(), "--repo-id", "app"];
+  for (const extra of [pair.slice(0, 2), pair.slice(2), ["--git-root", ".", "--repo-id", "app"], [...pair, "--claude-scope", "project"]]) {
+    assert.throws(() => parseConnectArgs([...args, ...extra]), ConnectError);
+  }
+  assert.ok(!buildClientCommands(parseConnectArgs(args)).codex.expected.env.LINKER_GIT_ROOT);
+  const commands = buildClientCommands(parseConnectArgs([...args, ...pair]));
+  for (const command of Object.values(commands)) {
+    assert.equal(command.expected.env.LINKER_GIT_ROOT, process.cwd());
+    assert.equal(command.expected.env.LINKER_REPO_ID, "app");
+  }
+});

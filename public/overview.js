@@ -8,6 +8,30 @@ export function taskState(status) {
   return el("span", { className: `status-tag status-${status}`, text: statusLabel(status) });
 }
 
+export function gitReport(task, tasks, compact = false) {
+  const report = task.git_scope;
+  if (!report) return [];
+  const nodes = [el("p", { className: "meta" }, [
+    document.createTextNode(t("task.gitScope", { count: report.paths.length })), shortDate(report.reported_at),
+    ...(report.truncated ? [document.createTextNode(" · " + t("task.partial"))] : []),
+  ])];
+  if (!compact && report.paths.length) nodes.push(el("ul", { className: "resource-chips" },
+    report.paths.map(path => el("li", {}, [el("code", { text: report.repo_id + " · " + path })]))));
+  if (task.status === "active") {
+    for (const path of report.paths) {
+      const matches = tasks.filter(other => other.id !== task.id && OPEN_STATUSES.includes(other.status) &&
+        (other.resources.some(r => r.repo_id === report.repo_id && (r.path === path || (r.kind === "dir" && path.startsWith(r.path + "/"))))
+          || (other.status === "active" && other.git_scope?.repo_id === report.repo_id && other.git_scope.paths.includes(path))));
+      if (!matches.length) continue;
+      nodes.push(el("p", { className: "meta task-blocked", text: t("task.sharedPath", {
+        path, tasks: matches.map(other => `#${other.id} ${other.title}`).join(", "),
+      }) }));
+      if (compact) break;
+    }
+  }
+  return nodes;
+}
+
 function renderTeamStatus(context, tasks, assigneeName, accountId, boardLink) {
   const groups = new Map(context.members.map(({ id }) => [id, []]));
   for (const task of tasks) {
@@ -39,6 +63,7 @@ function renderTeamStatus(context, tasks, assigneeName, accountId, boardLink) {
       ...(work.length ? [el("div", { className: "member-work" }, [el("h5", { text: t("team.assigned") }),
         el("ul", {}, work.map((task) => el("li", {}, [
           el("div", { className: "work-line" }, [taskState(task.status), boardLink(`project-task-${task.id}`, task.title)]),
+          ...gitReport(task, tasks, true),
           ...(task.blocked_reason ? [el("p", { className: "shared-text", text: t("handoff.blockedLabel", { reason: task.blocked_reason }) })] : []),
         ]))),
       ])] : []),
@@ -94,7 +119,7 @@ function renderTeamHandoffs(handoffs, followupsByHandoff, assigneeName, boardLin
     : el("p", { className: "empty", text: t("handoff.empty") }));
 }
 
-function renderMyNext(tasks, handoffs, followupsByHandoff, assigneeName, accountId, boardLink) {
+function renderMyNext(requestUI, tasks, handoffs, followupsByHandoff, assigneeName, accountId, boardLink) {
   const workRows = (statuses) => statuses.flatMap((status) => tasks.filter((task) => task.owner_account_id === accountId && task.status === status).sort(newestFirst)
     .map((task) => el("li", {}, [taskState(task.status), boardLink(`project-task-${task.id}`, task.title),
       ...(task.blocked_reason ? [el("p", { className: "shared-text", text: task.blocked_reason })] : []),
@@ -109,13 +134,17 @@ function renderMyNext(tasks, handoffs, followupsByHandoff, assigneeName, account
         : [el("p", { className: "shared-text", text: t("handoff.result", { result: entry.handoff.result }) })]),
       ...(entry.handoff.blocked_points ? [el("p", { className: "shared-text", text: t("handoff.blockedLabel", { reason: entry.handoff.blocked_points }) })] : []),
     ]));
-  const next = [...workRows(["blocked"]), ...incoming, ...workRows(["active", "planned"])];
+  const next = [...workRows(["blocked"]), ...requestUI.incoming, ...incoming, ...workRows(["active", "planned"])];
   $("project-next-count").textContent = t("common.itemCount", { count: next.length });
   $("project-incoming").replaceChildren(next.length ? el("ul", { className: "next-list" }, next)
     : el("p", { className: "empty", text: t("handoff.noNext") }));
+  if (requestUI.recent.length) $("project-incoming").append(
+    el("div", { className: "dashboard-heading" }, [el("h4", { text: t("request.sent") })]),
+    el("ul", { className: "next-list" }, requestUI.recent));
+
 }
 
-export function renderOverview({ context, sortedDecisions, tasks, followupsByHandoff, assigneeName, accountId, boardLink }) {
+export function renderOverview({ context, sortedDecisions, tasks, requestUI, followupsByHandoff, assigneeName, accountId, boardLink }) {
   const handoffs = tasks.flatMap((task) => task.entries.filter((entry) => entry.handoff)
     .map((entry) => ({ task, entry }))).sort((a, b) => newestFirst(a.entry, b.entry));
   const activeCount = tasks.filter((task) => task.status === "active").length;
@@ -131,7 +160,7 @@ export function renderOverview({ context, sortedDecisions, tasks, followupsByHan
     boardLink(`project-decision-${row.id}`, row.title), el("p", { className: "meta", text: t("decision.assigneeLabel", { name: assigneeName(row.assignee_account_id) }) }),
   ]))) : el("p", { className: "empty", text: t("decision.noApproved") }), boardLink("work-decisions", t("decision.history")));
   renderTeamStatus(context, tasks, assigneeName, accountId, boardLink);
-  renderMyNext(tasks, handoffs, followupsByHandoff, assigneeName, accountId, boardLink);
+  renderMyNext(requestUI, tasks, handoffs, followupsByHandoff, assigneeName, accountId, boardLink);
   renderTeamHandoffs(handoffs, followupsByHandoff, assigneeName, boardLink, waitingHandoffs);
 }
 

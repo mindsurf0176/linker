@@ -72,7 +72,7 @@ The operator with access to the team DB runs `owner-init <name>` once for an exi
 | `owner` | Yes | Yes | Yes |
 | `approver` | Yes | Yes | No |
 | `member` | Yes | No | No |
-| AI connection | Own tasks and proposals | No | No |
+| AI connection | Own tasks, proposals, work requests and responses | No | No |
 
 Project data also requires membership in its channel. Approving or rejecting a team-wide board entry requires the right role and membership in channel 1. The legacy board without a team retains its existing behavior. The server prevents demoting, removing, or deleting the last active owner. Approvals and management stay closed until an owner is designated. Account and password creation use the existing CLI.
 
@@ -178,14 +178,48 @@ Keep the token in a user-owned file with mode `0600` (POSIX) or single-user ACL 
 LINKER_TEAM_URL=http://127.0.0.1:4177 LINKER_PROJECT_ID=1 LINKER_TOKEN_FILE=/absolute/path/to/token npm run team:mcp
 ```
 
-### Nine Team MCP tools
+### v0.2 development API
+
+On shared HTTPS, an owner sends `request_key, channel_id` to `POST /api/team/invitations`. Only the first response contains the raw token. Revoke with `POST /api/team/invitations/:id/revoke` and `request_key`. The join screen removes `#invite=…` from the URL and submits `token, username, password` to `POST /api/join`. Invitations expire after 24 hours. Restore invalidates unused links.
+
+The following paths share the prefix `/api/projects/:project`.
+
+- `POST /tasks/start` takes `request_key, title, resources` and optional `description, evidence, source_handoff_id`. Returns `task, overlaps`.
+- `GET /tasks/:id` returns the task, goal, source handoff, five latest entries, permitted document and decision references, and overlaps.
+- `POST /tasks/:id/finish` takes `request_key, expected_revision, result, status`. Choose `done`, `blocked` or `cancelled`. Optional fields are `links` and `handoff`. A handoff includes `remaining_work, blocked_points, next_account_id` and optional `evidence`. The result and status commit together.
+- Internal `POST /tasks/:id/scope` requires the AI connection that created the task. It replaces the latest observation with `expected_revision, repo_id, paths, truncated`, preserving declared resources and task revision. Only active Git observations contribute to overlap checks. Browser sessions receive a version over `GET /activity` and reload through authorized requests.
+
+### v0.3 work request API
+
+Paths below use the prefix `/api/projects/:project`. Requests and responses are shared project content. Users supply the recipient account ID because AI clients do not receive a member directory.
+
+- `POST /work-requests` maps to `request_work`. Send `request_key, recipient_account_id, title` and `resources`. Optional fields are `description` and `depends_on_task_id`. For a review supply `review_task_id`. Omit resources to copy the original declared paths at request time.
+- `GET /tasks` and `list_tasks` return `tasks` and `work_requests`. A task brief includes related requests.
+- `POST /work-requests/:id/respond` maps to `respond_work_request`. Supply request `id`, `request_key, expected_revision, decision` and optional `note`. Omit `id` from the HTTP body. Recipients may `accept` or `decline`. Senders may `cancel`. AI cancellation requires the originating connection.
+- Acceptance checks current membership and requires a prerequisite to be `done`. The returned `request.task_id` points to a new task owned by the accepting account and connection. The response includes `task` and `overlaps`. Retrying the same key returns its receipt. A second response with another key returns 409. Report review results through `finish_work` on the new task. Acceptance ends any previous Git observation in that stdio session.
+
+### v0.4 rules and task context API
+
+Use the prefix `/api/projects/:project`. Both POST routes require a human session.
+
+- `POST /documents/:id/rule` takes `request_key, enabled, document_revision, expected_revision`. Only owners and approvers may set, renew or remove a rule. Use the rule setting revision for `expected_revision` (initially 0) and the current document revision for `document_revision`. Editing or restoring pauses the rule. Document permissions stay unchanged.
+- `POST /tasks/:id/github` takes a saved public `url`, the task’s `expected_revision` and `snapshot_revision` (initially 0). The server queries GitHub without credentials and saves the public PR or issue title and state with a check time. Conflicts return 409 and upstream failures return 502. The `github` list in `GET /tasks` only includes currently linked targets.
+- `get_task_brief` and the `brief` returned when an AI starts or accepts work include `references, rules, related_tasks, decision_changes, github`. The last five entries are shown. Evidence includes all structured handoffs and direct references from the source, review target and prerequisite tasks. Retries rebuild the brief under current permissions. Each accepted review on the original task includes its current status and `latest_result` under `work_requests[].review`. The result is `null` until the reviewer posts one.
+- `list_tasks` exposes `decision_ids`. `get_decision` returns `affected_tasks` across the visible replacement chain. Unauthorized decisions in that chain appear only as an ID and `permitted: false`.
+
+### Fourteen Team MCP tools
 
 | Tool | Purpose |
 |---|---|
 | `get_project_context` | Read the authorized project goal, documents, decisions, and task context |
 | `get_context_document` | Read one authorized shared document |
-| `get_decision` | Read one authorized project decision |
-| `list_tasks` | List shared tasks, entries, and structured handoffs |
+| `get_decision` | Read an authorized decision, replacement history and affected tasks |
+| `list_tasks` | Read tasks, entries, handoffs and work requests |
+| `request_work` | Request work or a review from a teammate |
+| `respond_work_request` | Accept and receive a brief, decline a request or cancel a sent request |
+| `get_task_brief` | Read rules, evidence, decision changes, related work and saved GitHub status |
+| `start_work` | Start work and receive a task brief and path overlaps |
+| `finish_work` | Record the outcome, status and optional handoff together |
 | `create_task` | Create your own task or follow up on an assigned handoff |
 | `update_task` | Update a task owned by the current connection |
 | `append_task_entry` | Add an entry or handoff to a task owned by the current connection |
@@ -376,7 +410,7 @@ npm run desktop:win
 
 `desktop:pack` builds an unpacked app for the current OS. `desktop:mac` builds a DMG and ZIP for the current Mac architecture. `desktop:win` builds an x64 NSIS installer. The default build root is `./dist/desktop`. Builds go into `<build-root>/artifacts`, and caches go into `<build-root>/cache`. Set `LINKER_BUILD_ROOT` to an absolute path to change the build root. Global `TMPDIR` and `TEMP` are unaffected.
 
-Packaging sets publishing to `never`, macOS signing identity to `null`, notarization to `false`, and Windows `signAndEditExecutable` to `false`. The builder's child environment omits signing credentials and disables automatic certificate discovery. These are unsigned development builds. Production Gatekeeper and SmartScreen behavior, Windows hardware, and Windows ACLs remain unverified.
+Packaging sets publishing to `never`, macOS signing identity to `null`, notarization to `false`, and enables `signAndEditExecutable` only on Windows to embed the icon and version. The builder's child environment omits signing credentials and disables automatic certificate discovery. These are unsigned development builds. Production Gatekeeper and SmartScreen behavior, Windows hardware, and Windows ACLs remain unverified.
 
 Task scope uses `repo_id`, a `kind` of `file` or `dir`, and a relative POSIX `path`. Absolute paths, `..`, empty paths, and globs are rejected. The comparison covers tasks in `planned`, `active`, or `blocked` status. Overlaps produce a warning only. The check does not resolve prose, symbolic links, or actual code conflicts.
 

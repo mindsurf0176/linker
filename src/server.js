@@ -1,3 +1,4 @@
+import metadata from "../package.json" with { type: "json" };
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -8,7 +9,7 @@ import { agentNameSchema, proposalSchema, messageSchema, STATUSES, MAX_TITLE_CHA
 const agentName = agentNameSchema.catch("ai").parse(process.env.AGENT_NAME || "ai");
 const store = openStore(undefined, undefined, { mode: "local" });
 
-const server = new McpServer({ name: "decision-mcp", version: "0.2.0" });
+const server = new McpServer({ name: "decision-mcp", version: metadata.version });
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 const reply = (value) => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }] });

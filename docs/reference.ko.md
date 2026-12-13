@@ -72,7 +72,7 @@ node src/team-account.js channel-remove 2 qa-bob --owner qa-alice
 | `owner` | 가능 | 가능 | 가능 |
 | `approver` | 가능 | 가능 | 불가 |
 | `member` | 가능 | 불가 | 불가 |
-| AI 연결 | 자기 작업·제안만 | 불가 | 불가 |
+| AI 연결 | 자기 작업·제안, 작업 요청과 응답 | 불가 | 불가 |
 
 프로젝트 데이터에는 해당 채널 소속도 필요하다. 전역 보드 승인·반려는 역할과 기본 채널 1 소속을 함께 검사한다. 팀 없는 기존 로컬 보드는 기존 동작을 유지한다. 마지막 활성 소유자의 역할 해제·팀 해제·계정 삭제는 거부한다. 소유자가 아직 없으면 승인과 관리는 닫힌다. 계정 등록 경로는 기존 CLI를 유지한다. 새 관리 API로 비밀번호나 계정을 생성하지 않는다.
 
@@ -178,14 +178,48 @@ node --test --test-concurrency=1 test/store.test.js test/web.test.js test/e2e.te
 LINKER_TEAM_URL=http://127.0.0.1:4177 LINKER_PROJECT_ID=1 LINKER_TOKEN_FILE=/absolute/path/to/token npm run team:mcp
 ```
 
-### 팀 MCP 도구 9개
+### v0.2 개발판 API
+
+공유 HTTPS 소유자는 `POST /api/team/invitations`에 `request_key, channel_id`를 보낸다. 원문 토큰은 첫 응답에만 담긴다. 취소는 `POST /api/team/invitations/:id/revoke`와 `request_key`를 사용한다. 가입 화면은 주소의 `#invite=…`를 제거하고 `POST /api/join`에 `token, username, password`를 보낸다. 유효 기간은 24시간이며 복원 시 미사용 링크도 무효화한다.
+
+아래 경로의 공통 접두사는 `/api/projects/:project`다.
+
+- `POST /tasks/start`는 `request_key, title, resources`와 선택 항목 `description, evidence, source_handoff_id`를 받는다. 응답에 `task, overlaps`가 포함된다.
+- `GET /tasks/:id`는 작업, 목표, 원인계, 최근 기록 5개, 접근 가능한 문서·결정 근거와 겹침을 반환한다.
+- `POST /tasks/:id/finish`는 `request_key, expected_revision, result, status`를 받는다. 상태는 `done`, `blocked`, `cancelled` 중 하나다. 선택 항목은 `links`와 `handoff`다. 인계에는 `remaining_work, blocked_points, next_account_id`와 선택 항목 `evidence`를 넣는다. 결과와 상태는 한 트랜잭션에서 저장된다.
+- 내부용 `POST /tasks/:id/scope`는 해당 작업을 만든 AI 연결만 호출한다. `expected_revision, repo_id, paths, truncated`로 최신 관찰을 교체하며 작업 revision과 선언 경로는 유지한다. 진행 중 작업만 겹침에 반영한다. 브라우저 세션은 `GET /activity`로 버전만 받고 권한을 다시 확인해 보드를 읽는다.
+
+### v0.3 작업 요청 API
+
+아래 경로는 `/api/projects/:project` 아래에 있다. 요청과 응답은 해당 프로젝트 공유 자료다. AI에 팀원 명단은 제공하지 않으므로 사용자가 받는 사람의 계정 번호를 알려 준다.
+
+- `POST /work-requests`는 `request_work`에 대응한다. `request_key, recipient_account_id, title`과 `resources`를 보낸다. `description`과 `depends_on_task_id`는 선택 항목이다. `review_task_id`를 주면 리뷰 요청이 되고 범위를 생략할 수 있다. 생략 시 요청 시점의 원작업 등록 범위를 복사한다.
+- `GET /tasks`와 `list_tasks`는 `tasks`와 `work_requests`를 반환한다. `get_task_brief`는 해당 작업과 연결된 요청을 포함한다.
+- `POST /work-requests/:id/respond`는 `respond_work_request`에 대응한다. 요청 번호 `id`, `request_key, expected_revision, decision`과 선택적인 `note`를 쓴다. HTTP 본문에서 `id`는 생략한다. 수신자는 `accept` 또는 `decline`, 발신자는 `cancel`을 사용한다. AI 취소는 발신 연결만 가능하다.
+- 수락 시 서버가 선행 작업의 `done` 상태와 현재 소속을 확인한다. 응답의 `request.task_id`는 수락한 계정과 연결 소유의 새 작업을 가리킨다. `task`와 `overlaps`도 반환한다. 같은 키의 재시도는 기존 결과를 돌려주고 다른 키의 중복 응답은 409를 반환한다. 리뷰 결과는 새 작업의 `finish_work`에 기록한다. 수락한 stdio 세션은 이전 Git 관찰을 멈춘다.
+
+### v0.4 팀 규칙과 작업 맥락 API
+
+아래 경로는 `/api/projects/:project` 기준이다. 관리와 외부 조회는 사람의 세션에서만 가능하다.
+
+- `POST /documents/:id/rule`에 `request_key, enabled, document_revision, expected_revision`을 보낸다. 소유자와 승인자만 지정·재승인·해제할 수 있다. `expected_revision`은 규칙 설정의 버전이며 최초 지정은 0이다. `document_revision`은 현재 문서 버전이다. 수정·복원하면 규칙 적용을 중단한다. 문서 읽기 권한은 그대로다.
+- `POST /tasks/:id/github`에는 저장된 공개 주소 `url`, 작업 버전 `expected_revision`, 조회 결과 버전 `snapshot_revision`을 보낸다. 최초 조회 버전은 0이다. 서버는 GitHub 인증 없이 공개 PR·이슈의 제목과 상태만 읽어 조회 시각과 함께 저장한다. 버전 충돌은 409, 외부 조회 실패는 502다. `GET /tasks`의 `github`에는 현재 연결된 주소의 저장 결과만 포함된다.
+- `get_task_brief`와 AI의 작업 시작·요청 수락 응답에 담긴 `brief`는 `references, rules, related_tasks, decision_changes, github`를 포함한다. 최근 기록은 5개만 보여 주지만 모든 구조화 인계의 근거와 원작업·리뷰 대상·선행 작업의 직접 근거까지 확인한다. 재시도 시 현재 권한으로 다시 구성한다. 원작업의 `work_requests[].review`에는 수락한 리뷰 작업의 상태와 `latest_result`가 담긴다. 결과가 아직 없으면 `null`이다.
+- `list_tasks`의 `decision_ids`와 `get_decision`의 `affected_tasks`는 허가된 결정만 추적한다. 교체 사슬에 읽을 수 없는 결정이 있으면 번호와 `permitted: false`만 표시한다.
+
+### 팀 MCP 도구 14개
 
 | 도구 | 설명 |
 |---|---|
 | `get_project_context` | 허가된 목표·문서·결정·작업 맥락 확인 |
 | `get_context_document` | 허가된 공유 문서 한 건 조회 |
-| `get_decision` | 허가된 프로젝트 결정 한 건 조회 |
-| `list_tasks` | 공유 작업·기록·구조화 인계 조회 |
+| `get_decision` | 허가된 결정의 교체 이력과 관련 작업 조회 |
+| `list_tasks` | 공유 작업·기록·인계와 작업 요청 조회 |
+| `request_work` | 팀원에게 작업 또는 리뷰 요청 |
+| `respond_work_request` | 받은 요청 수락과 작업 맥락 조회, 거절 또는 보낸 요청 취소 |
+| `get_task_brief` | 팀 규칙·근거·결정 변경·관련 작업·저장된 GitHub 상태 조회 |
+| `start_work` | 작업을 시작하고 작업 맥락과 경로 겹침 확인 |
+| `finish_work` | 결과와 상태를 함께 저장하고 필요하면 인계 |
 | `create_task` | 자기 작업 또는 받은 인계의 후속 작업 등록 |
 | `update_task` | 자기 연결의 작업 갱신 |
 | `append_task_entry` | 자기 연결의 작업에 기록 또는 인계 추가 |
@@ -376,7 +410,7 @@ npm run desktop:win
 
 pack는 현재 OS의 풀린 앱 디렉터리, mac은 현재 Mac 아키텍처의 DMG/ZIP, win은 x64 NSIS를 구성한다. 기본 빌드 루트는 프로젝트 하위 `./dist/desktop`이며 output은 `<build-root>/artifacts`, 캐시는 `<build-root>/cache`에 저장된다. 다른 위치나 외장 SSD를 쓰려면 `LINKER_BUILD_ROOT`에 절대 경로를 지정한다. 전역 TMPDIR/TEMP를 변경하지 않는다.
 
-publish는 never, mac identity는 null/notarize:false, Windows signAndEditExecutable:false다. child 환경에서 서명 자격증명 변수를 빼고 인증서 자동 탐색을 끈다. 서명·공증·배포·키 발급은 하지 않는다. 미서명 개발 산출물 구성으로서 배포용 설치 성공을 뜻하지 않는다. 서명·공증, 배포 환경의 Gatekeeper/SmartScreen, Windows 실기기와 ACL은 미검증이다.
+publish는 never, mac identity는 null/notarize:false, Windows 네이티브 빌드에서만 아이콘과 버전 정보를 넣기 위해 signAndEditExecutable을 켠다. child 환경에서 서명 자격증명 변수를 빼고 인증서 자동 탐색을 끈다. 서명·공증·배포·키 발급은 하지 않는다. 미서명 개발 산출물 구성으로서 배포용 설치 성공을 뜻하지 않는다. 서명·공증, 배포 환경의 Gatekeeper/SmartScreen, Windows 실기기와 ACL은 미검증이다.
 
 작업 범위는 `repo_id`와 `kind`(`file`/`dir`), 상대 POSIX `path`를 쓴다. 절대 경로·`..`·빈 경로·글롭은 받지 않는다. `planned`·`active`·`blocked` 작업만 비교한다. 겹침은 경고이며 잠금이 아니다. 자유문장·심볼릭링크·실제 코드 충돌은 판정하지 않는다.
 

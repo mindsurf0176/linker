@@ -222,6 +222,17 @@
   .status-tag { display:inline-block; align-self:center; padding:1px 7px; border:1px solid var(--status-line); border-radius:999px; color:var(--status-ink); background:var(--status-bg); font-size:.8125rem; font-weight:650; white-space:nowrap; }
   .member-work h5, .member-recent h5 { margin:0; color:var(--muted); font-size:.875rem; }
   .work-line { display:flex; align-items:baseline; gap:8px; }
+  .knowledge-section, .rule-controls { margin-block:12px; padding-block-start:12px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+  .knowledge-section .work-line, .github-status, .rule-controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .knowledge-section .work-line + .work-line, .github-status:not(:empty) { margin-block-start:8px; }
+  .knowledge-section .form-error:empty, .rule-controls .form-error:empty { display:none; }
+  .rule-controls p { flex-basis:100%; margin:0; }
+  #project-panel .rule-controls form { margin:0; border:0; padding:0; }
+  .document-card summary .status-tag { margin-inline-start:8px; }
+  #project-panel .decision-warning { grid-column:2 / -1; color:var(--warn); font-weight:600; }
+  .task[open] > summary .decision-warning { display:none; }
+  #project-panel .knowledge-alert .overview-link { display:inline; color:var(--accent-hover); text-decoration:underline; text-underline-offset:3px; }
+  .knowledge-alert { padding:8px 12px; margin-block:8px; border-inline-start:3px solid var(--warn); background:var(--warn-bg); overflow-wrap:anywhere; }
   .work-line .overview-link { min-width:0; }
   .member-work p, .member-recent p, .next-list p { margin:0; font-size:.9375rem; }
   .team-dashboard p.meta { margin:2px 0 0; color:var(--muted); font-size:.875rem; }
@@ -256,6 +267,17 @@
   #project-panel form { padding:9px; }
   #project-panel summary, #project-panel code { overflow-wrap:anywhere; }
   .view-toolbar { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; margin-block-end:12px; }
+  .task-toolbar .filter-chips { margin-inline-start:auto; }
+  .task-toolbar .inline-disclosure[open] { min-width:0; }
+  .request-actions { display:flex; flex-wrap:wrap; gap:8px; }
+  #project-panel .request-actions form { background:transparent; border:0; padding:0; margin:0; }
+  #project-panel .request-actions form:has(+ form) > button { background:var(--accent); color:white; }
+  .request-card .task-meta { max-width:28ch; }
+  .request-card .task-content { gap:8px; }
+  .request-card .task-content p { margin:0; }
+  .request-preview { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  .request-links, .request-card .work-line { flex-wrap:wrap; overflow-wrap:anywhere; }
+  #project-incoming h4 { margin:0; font-size:13px; }
   .view-toolbar h3 { margin:8px 0 0; }
   .view-empty { padding:10px 12px; background:var(--card); border:1px solid var(--line); border-radius:var(--radius-md); }
   .create-disclosure { min-width:0; }
@@ -439,15 +461,17 @@
         <line x1="-2.8" y1="0" x2="2.8" y2="0"/>
       </g>
     </svg>
-    <h2 data-i18n="account.login">로그인</h2>
+    <h2 id="login-title" data-i18n="account.login">로그인</h2>
   </div>
   <form id="login-form" aria-label="로그인" data-i18n-aria="account.login" method="post" action="/api/login">
+    <p hidden id="invite-info" class="meta" data-i18n="invite.signUpHint">새 계정 이름과 12자 이상의 비밀번호를 설정하세요.</p>
     <label for="username" data-i18n="account.username">계정 이름</label>
     <input id="username" name="username" autocomplete="username" spellcheck="false" maxlength="40" required>
     <label for="password" data-i18n="account.password">비밀번호</label>
     <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
     <p id="login-error" role="alert"></p>
-    <button class="send" type="submit" data-i18n="account.login">로그인</button>
+    <button id="login-submit" class="send" type="submit" data-i18n="account.login">로그인</button>
+    <a href="/" hidden id="invite-cancel" data-i18n="invite.cancel">로그인으로 돌아가기</a>
   </form>
 </main>
 <main id="workspace" hidden>
@@ -578,7 +602,7 @@
           <div id="project-team-status"></div>
         </section>
         <section class="my-next" aria-labelledby="incoming-title">
-          <div class="dashboard-heading"><h3 id="incoming-title" data-i18n="team.next">내가 볼 다음 일</h3><span id="project-next-count" class="dashboard-count"></span></div>
+          <div class="dashboard-heading"><h3 id="incoming-title" data-i18n="team.next">내가 볼 다음 일</h3><span id="project-next-count" class="dashboard-count" aria-live="polite"></span></div>
           <div id="project-incoming"></div>
         </section>
       </div>

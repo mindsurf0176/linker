@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { createI18n, detectBrowserLang, normalizeLang } from "../public/i18n.js";
 
 // Load browser modules in the same VM as the DOM and fake clock. Electron tests use native ESM.
-const uiModules = ["dom","overview","connection-guide","connections"].map((name) =>
+const uiModules = ["dom","knowledge","work-requests","overview","connection-guide","connections"].map((name) =>
   readFileSync(new URL(`../public/${name}.js`, import.meta.url), "utf8").replace(/^import .*;$/gm, "").replace(/^export /gm, "")
 ).join("\n");
 
@@ -37,6 +37,7 @@ async function screen(post, {
   proposals = [],
   members = [],
   tasks = [],
+  requests = [],
   goal = null,
   lang = "ko",
   connectionGuide = {},
@@ -66,7 +67,7 @@ async function screen(post, {
           decisions,
           proposals,
         }
-      : url.endsWith("/tasks") ? { tasks } : url.endsWith("/connections") ? { connections } : { audit: [] },
+      : url.endsWith("/tasks") ? { tasks, work_requests: requests } : url.endsWith("/connections") ? { connections } : { audit: [] },
     FormData: class {
       constructor(form) { this.pairs = form.elements.filter((n) => n.name && !n.disabled && (n.type !== "checkbox" || n.checked)).map((n) => [n.name, n.value]); }
       get(name) { return this.pairs.find(([key]) => key === name)?.[1] ?? null; }
@@ -1242,4 +1243,42 @@ test("데스크톱 명령과 수동 설정은 앱 포트 대신 런타임 파일
     assert.match(panel.textContent, /LINKER_RUNTIME_FILE/);
     assert.doesNotMatch(panel.textContent, /--url|LINKER_TEAM_URL|127\.0\.0\.1/);
   }
+});
+
+test("work requests show a live prerequisite, recipient-only actions and links to review results", async () => {
+  const members = [{ id: 1, username: "alice" }, { id: 2, username: "bob" }];
+  const resources = [{ repo_id: "shop", kind: "file", path: "src/cart.js" }];
+  const tasks = [{ id: 10, title: "Cart", owner_account_id: 2, status: "active", entries: [], resources }];
+  const request = { id: 22, revision: 1, title: "<Review>", requester_account_id: 2, recipient_account_id: 1,
+    status: "pending", review_task_id: 10, depends_on_task_id: 10, updated_at: "2026-12-13", resources };
+  const ui = await screen(async () => {}, { members, tasks, requests: [request] });
+  assert.match(ui.get("project-incoming").textContent, /선행 작업 대기.*리뷰 요청.*<Review>/);
+  const buttons = () => walk(ui.get("project-tasks")).find(node => node.id === "work-request-22").elements
+    .filter(node => node.type === "submit").map(button => button.textContent);
+  assert.deepEqual(buttons(), ["거절"]);
+  tasks[0].status = "done";
+  await ui.context.loadProject();
+  assert.deepEqual(buttons(), ["수락하고 시작", "거절"]);
+  const sent = await screen(async () => {}, { members, tasks, requests: [{ ...request, recipient_account_id: 2, requester_account_id: 1 }], lang: "en" });
+  assert.match(sent.get("project-incoming").textContent, /Recent requests sent/);
+  const sentRow = walk(sent.get("project-tasks")).find(node => node.id === "work-request-22");
+  assert.deepEqual(sentRow.elements.filter(node => node.type === "submit").map(node => node.textContent), ["Cancel request"]);
+  request.status = "accepted";
+  request.task_id = 11;
+  tasks.push({ ...tasks[0], id: 11, owner_account_id: 1, title: "Review result" });
+  await ui.context.loadProject();
+  const original = walk(ui.get("project-tasks")).find(node => node.id === "project-task-10");
+  assert.ok(walk(original).some(node => node.href === "#project-task-11"));
+  assert.doesNotMatch(ui.get("project-incoming").textContent, /<Review>/);
+});
+
+test("board times use the viewer's timezone and keep the original machine-readable timestamp", async () => {
+  const ui = await screen(async () => {});
+  const value = "2026-12-13T23:34:00.000-04:00";
+  const local = new Date(value);
+  const pad = n => String(n).padStart(2, "0");
+  const node = ui.context.shortDate(value);
+  assert.equal(node.textContent, pad(local.getMonth() + 1) + "/" + pad(local.getDate()) + " " + pad(local.getHours()) + ":" + pad(local.getMinutes()));
+  assert.equal(node.attrs.datetime, value);
+  assert.equal(ui.context.shortDate("2026-12-12 12:20:00").textContent, "12/12 12:20");
 });

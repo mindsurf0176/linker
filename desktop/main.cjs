@@ -19,6 +19,7 @@ let settings = {}, origin, stopping = false, readyToQuit = false, setupBusy = fa
 let quitRequested = false;
 let activeSharedOrigin = null, sharedUnavailable = false, savedOriginInvalid = false;
 let settingsWrite = Promise.resolve();
+let projectFolder = null, registeringAI = false;
 const currentLang = () => detectDesktopLang(settings.lang, app, process.env);
 const t = (key, vars) => td(currentLang(), key, vars);
 
@@ -228,7 +229,11 @@ async function showSetup() {
   if (setupWindow) { setupWindow.show(); setupWindow.focus(); return; }
   setupWindow = new BrowserWindow({ width: 680, height: 760, show: false, webPreferences: {
     preload: path.join(__dirname, "preload.cjs"), nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false, partition: "linker-setup" } });
-  setupWindow.on("closed", () => { setupWindow = null; if (quitRequested) queueMicrotask(requestQuit); });
+  setupWindow.on("close", (event) => {
+    // The CLI may be rolling back a partial registration.
+    if (registeringAI && !stopping) { event.preventDefault(); quitRequested = false; }
+  });
+  setupWindow.on("closed", () => { projectFolder = null; setupWindow = null; if (quitRequested) queueMicrotask(requestQuit); });
   lockWindow(setupWindow, setupURL, true);
   await setupWindow.loadURL(setupURL);
   setupWindow.show();
@@ -246,7 +251,9 @@ function installSetupHandlers() {
     catch (error) { return { error: error.userMessage || t("setupError") }; }
     finally { setupBusy = false; }
   });
-  const status = () => ({ ...(store?.localSetupStatus() ?? { needs_owner: false, accounts: [] }),
+  const canRegisterAI = () => !savedOriginInvalid && !sharedUnavailable
+    && (settings.sharedOrigin || null) === activeSharedOrigin && Boolean(activeSharedOrigin || server);
+  const status = () => ({ projectFolder, canRegisterAI: canRegisterAI(), ...(store?.localSetupStatus() ?? { needs_owner: false, accounts: [] }),
     localAvailable: Boolean(store), nodePath: settings.nodePath || null, userData: app.getPath("userData"),
     sharedOrigin: settings.sharedOrigin || "", activeSharedOrigin, sharedUnavailable, savedOriginInvalid, lang: currentLang() });
   handler("linker:setup-status", status);
@@ -295,7 +302,7 @@ function installSetupHandlers() {
     store.initializeOwner(input); return status();
   });
   handler("linker:choose-node", async () => {
-    if (!store) throw new Error();
+    if (!store && !activeSharedOrigin) throw new Error();
     const selection = await dialog.showOpenDialog(setupWindow, { title: t("chooseNode"), properties: ["openFile"] });
     if (selection.canceled) return status();
     const nodePath = await validateNode(selection.filePaths[0]);
@@ -304,10 +311,10 @@ function installSetupHandlers() {
     process.env.LINKER_MCP_NODE = nodePath;
     return status();
   });
-  handler("linker:detect-node", async () => {
-    if (!store) throw new Error();
+  async function detectNode() {
+    if (!store && !activeSharedOrigin) throw new Error();
     const binName = process.platform === "win32" ? "node.exe" : "node";
-    const envPaths = (process.env.PATH || "").split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, binName));
+    const envPaths = (process.env.PATH || "").split(path.delimiter).filter(dir => path.isAbsolute(dir)).map((dir) => path.join(dir, binName));
     const defaults = process.platform === "win32"
       ? [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LocalAppData, "C:\\Program Files"]
           .filter(Boolean)
@@ -327,12 +334,74 @@ function installSetupHandlers() {
     if (stopping) throw new Error();
     await saveSettings((previous) => ({ ...previous, nodePath: detected }));
     process.env.LINKER_MCP_NODE = detected;
+    return detected;
+  }
+  handler("linker:detect-node", async () => {
+    await detectNode();
     return { ...status(), nodeDetected: true };
+  });
+  handler("linker:choose-project", async () => {
+    if (!canRegisterAI()) throw new Error();
+    const window = setupWindow;
+    const selection = await dialog.showOpenDialog(window, { title: t("chooseProject"), properties: ["openDirectory"] });
+    if (!selection.canceled) {
+      const folder = await fs.realpath(selection.filePaths[0]);
+      if (!path.isAbsolute(folder) || !(await fs.stat(folder)).isDirectory() || window !== setupWindow) throw new Error();
+      projectFolder = folder;
+    }
+    return status();
+  });
+  handler("linker:register-ai", async (input) => {
+    if (!canRegisterAI() || !input || !["codex", "claude", "both"].includes(input.client)
+      || !Number.isSafeInteger(input.project) || input.project < 1
+      || typeof input.token !== "string" || !/^[a-f0-9]{64}$/.test(input.token)
+      || typeof input.sync !== "boolean" || typeof input.rotate !== "boolean"
+      || (input.sync && (typeof input.repo !== "string" || !/^[A-Za-z0-9_.-]{1,80}$/.test(input.repo)))) {
+      throw setupError(t("invalidAI"));
+    }
+    if (!projectFolder && (input.client !== "codex" || input.sync)) throw setupError(t("folderRequired"));
+    registeringAI = true;
+    try {
+      const node = settings.nodePath ? await validateNode(settings.nodePath) : await detectNode();
+      if (stopping || !canRegisterAI()) throw new Error();
+      const args = [path.join(__dirname, "registration.cjs"),
+        ...(activeSharedOrigin ? ["--url", activeSharedOrigin] : ["--runtime-file", runtimeFile]),
+        "--project", String(input.project), "--client", input.client];
+      if (projectFolder) args.push("--cwd", projectFolder);
+      if (input.sync) args.push("--git-root", projectFolder, "--repo-id", input.repo);
+      if (input.rotate) args.push("--force");
+      await registerAI(node, args, input.token);
+      return { ...status(), aiRegistered: true };
+    } finally { registeringAI = false; }
   });
   handler("linker:finish-setup", async () => {
     if (!store) throw new Error();
     if (store.localSetupStatus().needs_owner) throw setupError(t("ownerRequired"));
     await showTeam(); setupWindow?.close(); return { ok: true };
+  });
+}
+
+function registerAI(node, args, token) {
+  const env = { ...process.env };
+  for (const key of ["NODE_OPTIONS", "NODE_PATH", "ELECTRON_RUN_AS_NODE", "LINKER_RUNTIME_FILE"]) delete env[key];
+  const dirs = (env.PATH || "").split(path.delimiter).filter(dir => path.isAbsolute(dir));
+  dirs.push(path.dirname(node));
+  if (process.platform !== "win32") {
+    if (env.HOME && path.isAbsolute(env.HOME)) dirs.push(path.join(env.HOME, ".local", "bin"));
+    dirs.push("/opt/homebrew/bin", "/usr/local/bin");
+  }
+  env.PATH = [...new Set(dirs)].join(path.delimiter);
+  return new Promise((resolve, reject) => {
+    const child = execFile(node, args, { env, cwd: root, shell: false, windowsHide: true, timeout: 120000, maxBuffer: 4096 }, (error, stdout) => {
+      if (!error && stdout === "registered") return resolve();
+      const code = ["aiMissing", "aiConflict", "aiExisting", "aiConnection", "aiGit"].includes(stdout) ? stdout : "aiFailed";
+      reject(setupError(t(code)));
+    });
+    ownedChildren.add(child);
+    child.once("close", () => ownedChildren.delete(child));
+    // A child that exits before reading can close the pipe. The callback reports failure.
+    child.stdin.on("error", () => {});
+    child.stdin.end(token + "\n");
   });
 }
 

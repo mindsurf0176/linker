@@ -25,7 +25,22 @@ const messages = {
     nodeHelp: "팀 앱은 Electron의 Node를 사용합니다. MCP는 별도 Node 24.22.3 이상(24 계열) 또는 26 계열을 직접 선택합니다. Electron 실행 파일은 받지 않습니다.",
     chooseNode: "Node 실행 파일 직접 선택",
     detectNode: "Node 자동 찾기",
-    secretsHelp: "연결 비밀과 Codex/Claude 설정은 자동 저장하지 않습니다.",
+    aiHeading: "AI 도구 연결",
+    aiTarget: "{team} · Node를 선택하지 않으면 자동으로 찾습니다.",
+    aiUnavailable: "팀을 먼저 연 뒤 앱 메뉴에서 연결 설정을 다시 열어 주세요.",
+    aiClient: "AI 도구",
+    aiProject: "프로젝트 번호",
+    chooseProject: "프로젝트 폴더 선택",
+    folderHint: "Claude Code 또는 Git 공유에 필요합니다.",
+    aiSync: "Git 변경 파일 경로 공유",
+    gitHelp: "Git 저장소의 최상위 폴더를 선택하세요. MCP에서 start_work를 호출하면 최대 2시간 동안 새로 변경된 파일의 상대 경로를 팀과 공유합니다. 다른 작업에서 만든 파일도 포함될 수 있습니다. 파일 내용은 보내지 않습니다.",
+    aiRepo: "팀에서 정한 저장소 ID",
+    aiToken: "내 AI 연결에서 발급한 토큰",
+    aiRotate: "같은 프로젝트의 기존 토큰 교체",
+    secretsHelp: "이 컴퓨터에 토큰을 별도 파일로 저장하고 선택한 AI 도구에 MCP를 등록합니다.",
+    registerAI: "AI 도구 연결",
+    aiWorking: "팀 서버에서 권한을 확인하고 MCP를 등록하고 있습니다.",
+    aiRegistered: "MCP 등록을 마쳤습니다. AI 도구를 다시 열어 연결을 확인하세요.",
     finish: "로컬 팀 열기",
     invalidAddress: "저장된 연결 주소를 읽지 못했습니다. 주소를 다시 저장하거나 로컬 팀을 선택하세요.",
     unreachableServer: "팀 서버에 연결할 수 없습니다: {origin}\n네트워크, 주소, 인증서를 확인하세요. 로컬 팀으로 자동 전환하지 않습니다.",
@@ -63,7 +78,22 @@ const messages = {
     nodeHelp: "The team app uses Electron’s built-in Node. To use MCP, select a separate Node executable from the 24.x series (24.22.3 or later) or the 26.x series. Electron executables are unsupported.",
     chooseNode: "Choose Node executable",
     detectNode: "Find Node automatically",
-    secretsHelp: "Linker does not automatically save connection secrets or Codex and Claude settings.",
+    aiHeading: "Connect AI tools",
+    aiTarget: "{team} · Linker will look for Node if you have not selected it.",
+    aiUnavailable: "Open your team first, then return to setup from the app menu.",
+    aiClient: "AI tool",
+    aiProject: "Project ID",
+    chooseProject: "Choose project folder",
+    folderHint: "Required for Claude Code or Git sharing.",
+    aiSync: "Share changed Git file paths",
+    gitHelp: "Choose the Git repository root. After MCP calls start_work, share relative paths of newly changed files for up to two hours. This can include files from other tasks. File contents stay local.",
+    aiRepo: "Repository ID agreed with your team",
+    aiToken: "Token from My AI connections",
+    aiRotate: "Replace the existing token for this project",
+    secretsHelp: "This saves the token in a separate file on this computer and registers MCP with the selected tools.",
+    registerAI: "Connect AI tools",
+    aiWorking: "Checking access and registering MCP…",
+    aiRegistered: "MCP registered. Reopen your AI tool to check the connection.",
     finish: "Open local team",
     invalidAddress: "Linker couldn’t read the saved server address. Save the address again or choose the local team.",
     unreachableServer: "Couldn’t connect to the team server at {origin}.\nCheck the network, address, and certificate. Choose the local team below if you want to use it.",
@@ -113,6 +143,8 @@ function renderLanguage(lang) {
   else if (sharedUnavailable) connection = "unreachableServer";
   else if (activeSharedOrigin) connection = "sharedConnection";
   $("connection-state").textContent = t(connection, { origin: activeSharedOrigin });
+  $("ai-target").textContent = latestState.canRegisterAI ? t("aiTarget", { team: $("connection-state").textContent }) : t("aiUnavailable");
+  $("project-path").textContent = latestState.projectFolder || t("folderHint");
   $("data-path").textContent = t("dataPath", { path: userData });
   $("node-path").textContent = nodePath || t("noNode");
 }
@@ -123,6 +155,9 @@ function render(state, languageOnly) {
   if (languageOnly) return;
   $("shared-origin").value = state.sharedOrigin;
   $("use-local").hidden = !(state.activeSharedOrigin || state.sharedOrigin || state.savedOriginInvalid);
+  $("ai-settings").hidden = !state.localAvailable && !state.activeSharedOrigin;
+  $("ai-form").hidden = !state.canRegisterAI;
+  if (!state.canRegisterAI) $("ai-token").value = "";
   $("local-settings").hidden = !state.localAvailable;
   $("owner-section").hidden = !state.needs_owner;
   $("make-owner").disabled = !state.needs_owner;
@@ -147,6 +182,7 @@ async function act(callback, { languageOnly = false } = {}) {
     controls.forEach((control, index) => { control.disabled = disabled[index]; });
     if (state.error) {
       setStatus(undefined, state.error, "error");
+      $("status").focus();
       return;
     }
     if (state.ok && state.origin) {
@@ -155,7 +191,11 @@ async function act(callback, { languageOnly = false } = {}) {
       return;
     }
     if (!state.ok) render(state, languageOnly);
-    if (state.connectionSaved) {
+    if (state.aiRegistered) {
+      $("ai-rotate").checked = false;
+      setStatus("aiRegistered", t("aiRegistered"), "ok");
+      $("status").focus();
+    } else if (state.connectionSaved) {
       setStatus("connectionSaved", t("connectionSaved"), "ok");
       $("restart-app").hidden = false;
       $("status").focus();
@@ -198,6 +238,26 @@ $("register").addEventListener("submit", (event) => {
 $("owner").addEventListener("submit", (event) => { event.preventDefault(); const name = $("owner-name").value; act(() => window.linkerSetup.initializeOwner(name)); });
 $("choose-node").addEventListener("click", () => act(() => window.linkerSetup.chooseNode()));
 $("detect-node").addEventListener("click", () => act(() => window.linkerSetup.detectNode()));
+$("choose-project").addEventListener("click", () => act(() => window.linkerSetup.chooseProject()));
+$("ai-sync").addEventListener("change", () => {
+  $("git-settings").hidden = !$("ai-sync").checked;
+  $("ai-repo").required = $("ai-sync").checked;
+  if (!$("ai-sync").checked) $("ai-repo").value = "";
+});
+$("ai-form").addEventListener("submit", event => {
+  event.preventDefault();
+  if (busy) return;
+  const input = {
+    project: Number($("ai-project").value), client: $("ai-client").value, token: $("ai-token").value,
+    sync: $("ai-sync").checked, repo: $("ai-repo").value, rotate: $("ai-rotate").checked,
+  };
+  $("ai-token").value = "";
+  act(() => {
+    setStatus("aiWorking", t("aiWorking"), "ok");
+    $("status").focus();
+    return window.linkerSetup.registerAI(input);
+  });
+});
 $("finish").addEventListener("click", () => act(() => window.linkerSetup.finish()));
 window.linkerSetup.onLangChanged(renderLanguage);
 act(() => window.linkerSetup.status());

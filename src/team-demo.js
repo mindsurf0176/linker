@@ -135,12 +135,12 @@ async function seedDemo(store, lang) {
   return { sender, receiver };
 }
 
-export async function startDemo({ lang } = {}) {
+export async function startDemo({ lang, githubFetch } = {}) {
   const activeLang = normalizeLang(lang ?? process.env.LINKER_LANG);
   const store = openStore(":memory:", undefined, { mode: "team" });
   try {
     const accounts = await seedDemo(store, activeLang);
-    const server = await startWeb({ port: 0, store });
+    const server = await startWeb({ port: 0, store, githubFetch });
     let stopping;
     return {
       url: `http://${server.address().address}:${server.address().port}/?project=${PROJECT_ID}`,

@@ -31,6 +31,12 @@
 
 </div>
 
+**v0.4 개발 중** · 아래 새 기능은 현재 소스에서 사용할 수 있습니다. 위 v0.1.0 설치 파일에는 포함되지 않습니다. [팀원 초대와 데스크톱 AI 연결](docs/linker-dogfood.ko.md#v02)을 마치면 AI가 `start_work`로 작업을 시작하고 `finish_work`로 결과를 넘길 수 있습니다. Git 경로 공유를 켜면 새 변경 경로가 팀원의 작업 범위와 겹칠 때 보드에 표시됩니다.
+
+**작업 → 팀원에게 요청**에서 작업이나 리뷰를 요청하세요. [요청을 수락하고 리뷰 결과를 공유하는 방법](docs/linker-dogfood.ko.md#v03)을 확인할 수 있습니다.
+
+작업을 시작할 때 AI에 허용된 팀 규칙과 근거가 함께 전달됩니다. [변경된 결정의 영향과 공개 GitHub PR·이슈 상태 확인하기](docs/linker-dogfood.ko.md#v04)
+
 <br>
 
 **링커(Linker)**는 2~3인 개발팀이 각자 다른 AI 도구를 쓰면서도 **프로젝트 결정, 파일 단위 작업 현황, 구조화 인계**를 한곳에서 공유하게 해주는 협업 보드입니다.
@@ -55,7 +61,7 @@ flowchart LR
     B["개발자 B (Claude · 데스크톱 앱)"]
   end
 
-  subgraph MCP["허가 범위 팀 MCP (9개 도구)"]
+  subgraph MCP["허가 범위 팀 MCP (14개 도구)"]
     M1["stdio 어댑터 · src/team-mcp.js"]
     M2["Streamable HTTP · /mcp/projects/:id"]
   end
@@ -68,8 +74,8 @@ flowchart LR
 
   A -->|"Bearer 토큰 (범위 제한)"| M1
   B -->|"Bearer 토큰 (범위 제한)"| M2
-  M1 -->|"허가 맥락 조회 / 제안 / 본인 작업 쓰기"| Server
-  M2 -->|"허가 맥락 조회 / 제안 / 본인 작업 쓰기"| Server
+  M1 -->|"허가 맥락 조회 / 제안 / 본인 작업 / 요청"| Server
+  M2 -->|"허가 맥락 조회 / 제안 / 본인 작업 / 요청"| Server
   A <-->|"로그인 세션 (결정 승인 · 권한 관리)"| Server
   B <-->|"로그인 세션 (인계 확인 · 비공유 초안)"| Server
 ```
@@ -118,7 +124,7 @@ npm run demo      # 영어 체험은 `npm run demo:en`
 
 ---
 
-## 팀 MCP 도구 9개
+## 팀 MCP 도구 14개
 
 `npm run team:connect` 한 줄 명령(숨김 입력/stdin으로 토큰을 받아 라이브 서버 확인·`0600` 토큰 파일 저장·Codex/Claude MCP 등록까지 한 번에 처리, 명령 인수·설정 파일에 토큰 미포함)이나 수동 [src/team-mcp.js](src/team-mcp.js) · Streamable HTTP(`https://<팀 서버>/mcp/projects/<프로젝트 번호>`, `Authorization: Bearer <토큰>`)로 연결할 수 있습니다. 상세 설정과 `verify` 점검은 [Codex · Claude MCP 연결](docs/linker-dogfood.ko.md#3-codex--claude-mcp-연결)을 참고하세요.
 
@@ -126,15 +132,20 @@ npm run demo      # 영어 체험은 `npm run demo:en`
 |---|---|---|
 | `get_project_context` | 읽기 | 허가된 목표·문서·결정·작업 맥락과 `context_ref` 조회 |
 | `get_context_document` | 읽기 | 허가된 공유 문서 한 건 조회 |
-| `get_decision` | 읽기 | 허가된 프로젝트 결정 한 건과 교체 사슬 조회 |
-| `list_tasks` | 읽기 | 공유 작업·기록·구조화 인계 조회 |
+| `get_decision` | 읽기 | 허가된 결정의 교체 이력과 관련 작업 조회 |
+| `list_tasks` | 읽기 | 공유 작업·기록·인계와 작업 요청 조회 |
+| `request_work` | 쓰기 | 팀원에게 작업 또는 리뷰 요청 |
+| `respond_work_request` | 쓰기 | 받은 요청 수락과 작업 맥락 조회, 거절 또는 보낸 요청 취소 |
+| `get_task_brief` | 읽기 | 팀 규칙·근거·결정 변경·관련 작업·저장된 GitHub 상태 조회 |
+| `start_work` | 쓰기 | 작업을 시작하고 작업 맥락과 경로 겹침 확인 |
+| `finish_work` | 쓰기 | 결과와 상태를 함께 저장하고 필요하면 인계 |
 | `create_task` | 쓰기 | 자기 작업 또는 `source_handoff_id` 후속 작업 등록 |
 | `update_task` | 쓰기 | 현재 계정·연결 소유 작업 수정 (생략한 설명·상태·링크 유지) |
 | `append_task_entry` | 쓰기 | 작업 결과·제안·구조화 인계 추가 |
 | `check_scope_overlap` | 읽기 | 진행 중 작업의 `repo_id` + `file`/`dir` 범위 겹침 경고 조회 |
 | `propose_change` | 쓰기 | 목표·문서·결정 변경 제안 등록 |
 
-> MCP에는 승인·반려·삭제 도구가 **없습니다**. 제안 확정은 웹 UI에서 사람만 합니다.
+> 작업 요청을 수락해도 프로젝트 결정은 바뀌지 않습니다. 제안 승인·반려는 권한이 있는 사람만 할 수 있습니다.
 
 ---
 

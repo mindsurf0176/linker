@@ -2,6 +2,18 @@
 
 **Language:** English | [한국어](linker-product.ko.md)
 
+## 2026-12-13 · Product roadmap
+
+Focus on two or three people working in one repository. They start work in their own AI clients, coordinate overlapping paths and hand results to the next person.
+
+| Stage | Scope | Check before moving on |
+|---|---|---|
+| v0.2 implemented locally | Single-use invites, desktop AI registration, work lifecycle tools, opt-in Git paths and overlap warnings, task briefs | Two accounts see an overlap on the same file and one continues from the other’s handoff. |
+| v0.3 implemented locally | Work requests and acceptance, dependencies, review requests, feedback and in-app notifications | The recipient can accept work and track blockers and review outcomes. |
+| v0.4 implemented locally | Automatic task briefs, manual status checks for public GitHub PRs and issues, impact of changed decisions and team development rules | A changed decision leads to affected tasks and their supporting evidence. |
+
+During the pilot, record time from invitation to the second connection, the share of tasks requiring manual status updates, repeated explanations per handoff and reuse the following week. Revisit hosting and mobile after the pilot. The v1 label below refers to the original product brief.
+
 2026-12-11 · v1 scope
 
 ## Product definition

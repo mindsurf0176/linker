@@ -32,6 +32,8 @@ export function langFromRequest(req) {
 }
 
 const englishMessages = new Map([
+  ["사용할 수 없는 초대입니다. 소유자에게 새 링크를 요청하세요.", "This invitation is no longer valid. Ask the owner for a new link."],
+  ["로그아웃한 뒤 초대 링크를 다시 여세요.", "Sign out and reopen the invitation link."],
   ["Content-Type은 application/json만 받는다.", "Content-Type must be application/json."],
   ["본문이 너무 크다.", "Request body is too large."],
   ["JSON을 읽지 못했다.", "Invalid JSON."],
@@ -93,6 +95,14 @@ const englishMessages = new Map([
   ["지정된 다음 담당자가 자기 후속 작업만 만들 수 있습니다.", "Only the designated next assignee can create their own follow-up task."],
   ["다음 담당자가 현재 프로젝트 소속이 아닙니다.", "The next assignee is not a member of this project."],
   ["없는 문서 버전입니다.", "Document revision not found."],
+  ["작업에 저장된 GitHub PR 또는 이슈 주소를 선택하세요.", "Select a GitHub PR or issue URL already saved on this task."],
+  ["공개 GitHub 항목을 확인하지 못했습니다. 주소와 요청 한도를 확인하세요.", "Could not check the public GitHub item. Check the URL and rate limit."],
+  ["이 요청에 응답할 권한이 없습니다.", "You cannot respond to this request."],
+  ["같은 프로젝트의 다른 팀원을 선택하세요.", "Choose another member of this project."],
+  ["요청할 작업 범위를 입력하세요.", "Enter a scope for the requested work."],
+  ["이미 처리한 요청입니다.", "This request has already been resolved."],
+  ["요청자가 프로젝트에서 나갔습니다.", "The requester has left the project."],
+  ["선행 작업이 완료되면 수락할 수 있습니다.", "Complete the prerequisite task before accepting this request."],
   ["담당 계정을 바꿀 수 없습니다.", "You cannot change the assignee account."],
   ["담당 계정을 사용할 수 없습니다.", "The assignee account is unavailable."],
   ["구조화 인계와 상태 변경은 인계 기록에서만 받습니다.", "Only handoff entries accept structured handoffs and status changes."],

@@ -1,3 +1,4 @@
+import { publicGithub } from "./github-links.js";
 import policy from "./connection-policy.cjs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { openStore } from "./store.js";
 import { agentNameSchema, humanMessageSchema, messageSchema, statusChangeSchema, proposalSchema } from "./limits.js";
-import { createSessions, readSessionCookie, sessionCookie, verifyPassword } from "./team-auth.js";
+import { createSessions, hashPassword, readSessionCookie, sessionCookie, verifyPassword } from "./team-auth.js";
 import { ProjectError } from "./team-ai.js";
 import { handleTeamMcpHttp } from "./team-mcp-http.js";
 import { decisionMarkdown, langFromRequest, translateServerMessage } from "./i18n.js";
@@ -24,7 +25,10 @@ const STATIC = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
+  ["/invitations.js", ["invitations.js", "text/javascript; charset=utf-8"]],
   ["/dom.js", ["dom.js", "text/javascript; charset=utf-8"]],
+  ["/work-requests.js", ["work-requests.js", "text/javascript; charset=utf-8"]],
+  ["/knowledge.js", ["knowledge.js", "text/javascript; charset=utf-8"]],
   ["/overview.js", ["overview.js", "text/javascript; charset=utf-8"]],
   ["/connection-guide.js", ["connection-guide.js", "text/javascript; charset=utf-8"]],
   ["/connections.js", ["connections.js", "text/javascript; charset=utf-8"]],
@@ -37,6 +41,9 @@ const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
 };
 const loginSchema = z.object({ username: agentNameSchema, password: z.string().min(1).max(256) });
+const joinSchema = loginSchema.extend({
+  token: z.string().regex(/^[a-f0-9]{64}$/), password: z.string().min(12).max(256).regex(/^[^\r\n]+$/),
+}).strict();
 const teamMessageSchema = messageSchema.extend({
   requestKey: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
   channelId: z.number().int().positive().safe().default(1),
@@ -138,7 +145,7 @@ function connectionGuide(sharedOrigin, port, projectId) {
   };
 }
 
-export function createWebServer(store, { sessionNow, runtimeVerifier, shared } = {}) {
+export function createWebServer(store, { sessionNow, runtimeVerifier, shared, githubFetch } = {}) {
   const team = typeof store.findMember === "function";
   const settings = sharedSettings(shared);
   if (settings && (!team || runtimeVerifier)) throw new Error("공유 TLS 모드는 독립 팀 서버에서만 지원합니다.");
@@ -217,6 +224,14 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
   function pumpStream(client) {
     const { res } = client;
     if (!streamAllowed(client) || res.writableNeedDrain) return;
+    if (client.activity) {
+      const latest = store.taskVersion(client.channelId);
+      if (latest !== client.version) {
+        client.version = latest;
+        res.write(`event: tasks\ndata: ${latest}\n\n`);
+      }
+      return;
+    }
     const messages = team
       ? store.readChannelMessages({ ...client, afterId: client.cursor, limit: MESSAGE_PAGE_SIZE })
       : store.readMessages({ afterId: client.cursor, limit: MESSAGE_PAGE_SIZE });
@@ -302,13 +317,34 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
       return res.end(markdown ? decisionMarkdown(bundle, langFromRequest(req)) : `${JSON.stringify(bundle, null, 2)}\n`);
     }
 
-    const projectRoute = url.pathname.match(/^\/api\/projects\/(\d+)\/(context|connection-summary|documents|decisions|tasks|overlaps|proposals|goal|connections|audit)(?:\/(\d+))?(?:\/(entries|resolve|revoke|history|restore))?$/);
+    const githubRoute = url.pathname.match(/^\/api\/projects\/(\d+)\/tasks\/(\d+)\/github$/);
+    if (team && githubRoute && method === "POST") {
+      if (req.headers.authorization !== undefined) throw new HttpError(403, "사람만 바꿀 수 있습니다.");
+      if (url.search) throw new HttpError(400, "지원하지 않는 필터");
+      const project = parseId(githubRoute[1]);
+      const input = await readJsonBody(req);
+      if (!input || typeof input !== "object" || Array.isArray(input) || Object.hasOwn(input, "id")) throw new HttpError(400, "입력 형식이 맞지 않습니다.");
+      const args = { ...input, id: parseId(githubRoute[2]) };
+      const auth = { accountId: requireMember(sessionFrom(req)).id };
+      const target = store.projectRequest(auth, project, "prepare_github", args);
+      let snapshot;
+      try { snapshot = await publicGithub(target, githubFetch); }
+      catch { throw new HttpError(502, "공개 GitHub 항목을 확인하지 못했습니다. 주소와 요청 한도를 확인하세요."); }
+      if (requireMember(sessionFrom(req)).id !== auth.accountId) throw new HttpError(403, "접근할 수 없습니다.");
+      return sendJson(res, 200, store.projectRequest(auth, project, "save_github", { ...args, ...snapshot }));
+    }
+
+    const projectRoute = url.pathname.match(/^\/api\/projects\/(\d+)\/(context|connection-summary|documents|decisions|tasks|work-requests|overlaps|proposals|goal|connections|audit)(?:\/(\d+))?(?:\/(entries|resolve|revoke|history|restore|scope|start|finish|respond|rule))?$/);
     if (team && projectRoute) {
       if (url.search) throw new HttpError(400, "지원하지 않는 필터");
       const [, project, resource, item, suffix] = projectRoute;
       const actions = {
+        "POST:documents:item:rule": "set_rule",
         "GET:connection-summary": "get_connection_summary",
         "GET:context": "get_project_context", "GET:documents:item": "get_context_document", "GET:decisions:item": "get_decision",
+        "POST:work-requests": "request_work", "POST:work-requests:item:respond": "respond_work_request",
+        "GET:tasks:item": "get_task_brief", "POST:tasks:start": "start_work",
+        "POST:tasks:item:finish": "finish_work", "POST:tasks:item:scope": "report_git_scope",
         "GET:tasks": "list_tasks", "POST:tasks": "create_task", "POST:tasks:item": "update_task",
         "POST:tasks:item:entries": "append_task_entry", "POST:overlaps": "check_scope_overlap",
         "POST:proposals": "propose_change", "POST:proposals:item:resolve": "resolve_proposal",
@@ -326,6 +362,7 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
       const auth = authorization !== undefined ? { bearer: authorization.startsWith("Bearer ") ? authorization.slice(7) : "" }
         : { accountId: requireMember(sessionFrom(req)).id };
       const result = store.projectRequest(auth, parseId(project), action, { ...body, ...(item ? { id: parseId(item) } : {}) });
+      if (action === "list_tasks" && auth.accountId !== undefined) result.task_version = store.taskVersion(Number(project));
       if (action === "get_project_context" && auth.accountId !== undefined) {
         result.connection_guide = connectionGuide(settings?.url.origin, req.socket.localPort, Number(project));
       }
@@ -338,14 +375,22 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
     if (team && url.search && !["/api/messages", "/api/events", "/api/threads", "/api/messages/search"].includes(url.pathname) && !/^\/api\/messages\/\d+$/.test(url.pathname)) {
       throw new HttpError(400, "지원하지 않는 필터");
     }
-    if (team && url.pathname === "/api/login" && method === "POST") {
-      const { username, password } = parseOrThrow(loginSchema, await readJsonBody(req));
+    const joining = settings && url.pathname === "/api/join";
+    if (team && (url.pathname === "/api/login" || joining) && method === "POST") {
+      const { username, password, token: invitation } = parseOrThrow(joining ? joinSchema : loginSchema, await readJsonBody(req));
       if (pendingLogins >= 4) throw new HttpError(429, "잠시 후 다시 로그인해 주세요.");
-      const account = store.findAccount(username);
+      let account;
       pendingLogins++;
       try {
-        if (!(await verifyPassword(password, account?.password_hash))) {
-          throw new HttpError(401, "계정 이름이나 비밀번호가 맞지 않습니다.");
+        if (joining) {
+          if (sessions.get(token)) throw new HttpError(409, "로그아웃한 뒤 초대 링크를 다시 여세요.");
+          store.checkInvitation(invitation);
+          account = store.acceptInvitation(invitation, username, await hashPassword(password));
+        } else {
+          account = store.findAccount(username);
+          if (!(await verifyPassword(password, account?.password_hash))) {
+            throw new HttpError(401, "계정 이름이나 비밀번호가 맞지 않습니다.");
+          }
         }
       } finally {
         pendingLogins--;
@@ -371,6 +416,17 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
     }
 
     member();
+    const activity = url.pathname.match(/^\/api\/projects\/(\d+)\/activity$/);
+    if (team && activity && method === "GET") {
+      const channelId = parseId(activity[1]);
+      requireScope(member().id, channelId, null);
+      const client = { res, token, channelId, threadId: null, activity: true };
+      res.writeHead(200, { ...SECURITY_HEADERS, "Content-Type": "text/event-stream", Connection: "keep-alive" });
+      clients.add(client);
+      res.on("close", () => clients.delete(client));
+      pumpStream(client);
+      return;
+    }
     const draftRoute = url.pathname.match(/^\/api\/drafts\/(\d+)(?:\/([a-z0-9:_-]{1,80}))?$/);
     if (team && draftRoute) {
       const [, project, target] = draftRoute;
@@ -387,7 +443,15 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
       throw new HttpError(404, "없는 경로");
     }
     if (team && url.pathname === "/api/team" && method === "GET") {
-      return sendJson(res, 200, store.teamAdministration(member().id));
+      return sendJson(res, 200, store.teamAdministration(member().id, { invitations: Boolean(settings) }));
+    }
+    const inviteRoute = url.pathname.match(/^\/api\/team\/invitations(?:\/(\d+)\/revoke)?$/);
+    if (settings && inviteRoute && method === "POST") {
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.hasOwn(body, "id")) throw new HttpError(400, "입력 형식이 맞지 않습니다.");
+      const id = inviteRoute[1];
+      const result = store.teamAdminRequest(member().id, id ? "revoke_invite" : "invite", id ? { ...body, id: parseId(id) } : body);
+      return sendJson(res, 200, result);
     }
     const adminRoute = url.pathname.match(/^\/api\/team\/(channels|accounts)(?:\/(\d+))?(?:\/(members))?$/);
     if (team && adminRoute && method === "POST") {
@@ -545,13 +609,13 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared } =
   return server;
 }
 
-export function startWeb({ port = process.env.PORT === undefined ? 4177 : Number(process.env.PORT), store, sessionNow, runtimeVerifier, shared } = {}) {
+export function startWeb({ port = process.env.PORT === undefined ? 4177 : Number(process.env.PORT), store, sessionNow, runtimeVerifier, shared, githubFetch } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("포트는 0~65535 정수여야 합니다.");
   const settings = sharedSettings(shared);
   const ownsStore = store === undefined;
   store ??= openStore(process.env.TEAM_DB || "./team.db", undefined, { mode: "team" });
   let server;
-  try { server = createWebServer(store, { sessionNow, runtimeVerifier, shared }); }
+  try { server = createWebServer(store, { sessionNow, runtimeVerifier, shared, githubFetch }); }
   catch (error) { if (ownsStore) store.close(); throw error; }
   if (ownsStore) server.once("close", () => store.close());
   return new Promise((resolve, reject) => {

@@ -1,11 +1,12 @@
 const messages = {
   ko: {
+    gitError: "Git 공유에는 --git-root로 저장소 루트 절대 경로와 --repo-id를 지정하세요. Git 설치를 확인하고 Claude local 또는 user 범위를 사용하세요.",
     usage:
       "사용법:\n" +
       "  npm run team:connect -- (--url <서버 주소> | --runtime-file <절대 경로>) --project <번호> [--client codex|claude|both|print]\n" +
       "                          [--name <이름>] [--token-file <절대 경로>] [--ca <인증서 경로>]\n" +
       "                          [--claude-scope local|user|project] [--cwd <폴더>] [--lang ko|en]\n" +
-      "                          [--force] [--print-only]\n" +
+      "                          [--git-root <path> --repo-id <id>] [--force] [--print-only]\n" +
       "  npm run team:connect -- verify (--url <서버 주소> | --runtime-file <절대 경로>) --project <번호> --token-file <절대 경로>\n" +
       "                                 [--ca <인증서 경로>] [--lang ko|en]\n\n" +
       "보안상 --token 인수는 받지 않습니다. 연결 토큰(64자리 16진수)은 프롬프트나 표준 입력으로 전달하세요.",
@@ -56,12 +57,13 @@ const messages = {
     connectVerifyHint: "언제든 다시 확인하려면 실행: {command}",
   },
   en: {
+    gitError: "Git sharing requires Git, an absolute repository root (--git-root), a --repo-id, and local or user scope for Claude.",
     usage:
       "Usage:\n" +
       "  npm run team:connect -- (--url <server-origin> | --runtime-file <abs-path>) --project <id> [--client codex|claude|both|print]\n" +
       "                          [--name <server-name>] [--token-file <abs-path>] [--ca <cert-path>]\n" +
       "                          [--claude-scope local|user|project] [--cwd <dir>] [--lang ko|en]\n" +
-      "                          [--force] [--print-only]\n" +
+      "                          [--git-root <path> --repo-id <id>] [--force] [--print-only]\n" +
       "  npm run team:connect -- verify (--url <server-origin> | --runtime-file <abs-path>) --project <id> --token-file <abs-path>\n" +
       "                                 [--ca <cert-path>] [--lang ko|en]\n\n" +
       "For security, --token is rejected on the command line. Provide the 64-hex secret via the hidden prompt or stdin.",
