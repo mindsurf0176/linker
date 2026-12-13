@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
+import { aclEnvironment } from "../src/windows-acl-env.js";
 
 const SystemRoot = process.env.SystemRoot;
 const directory = mkdtempSync(join(process.env.LOCALAPPDATA, "linker permissions "));
@@ -11,11 +12,12 @@ function check(path, policy) {
   const start = Date.now();
   const result = spawnSync(join(SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
-      env: { SystemRoot, WINDIR: SystemRoot, LINKER_ACL_FILE: path, LINKER_ACL_POLICY: policy },
-      encoding: "utf8", timeout: 20000,
+      env: aclEnvironment(path, policy), stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8", timeout: 5000,
     });
   console.log(policy, Date.now() - start, result.status, result.stdout.trim(), result.error?.code);
   if (result.stderr) console.log("PowerShell diagnostic bytes", result.stderr.length);
+  assert.ifError(result.error);
   return result.status === 0 && JSON.parse(result.stdout).ok;
 }
 try {

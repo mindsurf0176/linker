@@ -1,3 +1,4 @@
+import { aclEnvironment } from "./windows-acl-env.js";
 import metadata from "../package.json" with { type: "json" };
 import { gitReporter } from "./git-reporter.js";
 import policy from "./connection-policy.cjs";
@@ -102,10 +103,11 @@ async function checkWindowsAcl(path, policy, lang) {
   await new Promise((resolve, reject) => {
     // Fixed commands; the user path is data in the environment, never PowerShell code.
     // No ExecutionPolicy, profile or approval settings are changed.
-    execFile(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
+    const child = execFile(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
       shell: false, windowsHide: true, timeout: 5000, maxBuffer: 1024,
-      env: { SystemRoot: systemRoot, WINDIR: systemRoot, LINKER_ACL_FILE: path, LINKER_ACL_POLICY: policy }
+      env: aclEnvironment(path, policy)
     }, (error, stdout) => { try { if (error || JSON.parse(stdout).ok !== true) throw new Error(); resolve(); } catch { reject(new Error(aclError)); } });
+    child.stdin?.end();
   });
 }
 
