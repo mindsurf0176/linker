@@ -381,6 +381,28 @@ async function assertNoSymlinkParent(dir, lang) {
 }
 
 // Keep the original in place until every client has accepted its configuration.
+// Create the file exclusively and restrict it before any sensitive bytes are written.
+async function writePrivateStagingFile(tempFile, value, lang) {
+  const handle = await open(tempFile, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
+  try {
+    try {
+      if (process.platform === "win32") await restrictNewWindowsToken(tempFile, lang);
+      await handle.writeFile(value);
+      await handle.sync();
+    } finally { await handle.close(); }
+  } catch (error) {
+    await unlink(tempFile).catch(() => {});
+    throw error;
+  }
+}
+
+export async function writeRuntimeFile(runtimeFile, value, lang) {
+  const tempFile = runtimeFile + "." + randomBytes(12).toString("hex") + ".tmp";
+  await writePrivateStagingFile(tempFile, value, lang);
+  try { await link(tempFile, runtimeFile); }
+  finally { await unlink(tempFile); }
+}
+
 async function stageToken(tokenFile, token, { force = false, lang = "ko" }) {
   if (!isAbsolute(tokenFile)) throw new ConnectError(msg(lang, "tokenFileNotAbsolute"), "INVALID_ARGS");
   if (!TOKEN_RE.test(token)) throw new ConnectError(msg(lang, "invalidTokenInput"), "INVALID_TOKEN");
@@ -395,17 +417,14 @@ async function stageToken(tokenFile, token, { force = false, lang = "ko" }) {
   }
 
   const tempFile = join(dir, `.${basename(tokenFile)}.${randomBytes(12).toString("hex")}.tmp`);
-  const handle = await open(tempFile, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
   const discard = () => unlink(tempFile).catch(error => { if (error.code !== "ENOENT") throw error; });
+  let created = false;
   try {
-    try {
-      if (process.platform === "win32") await restrictNewWindowsToken(tempFile, lang);
-      await handle.writeFile(token + "\n");
-      await handle.sync();
-    } finally { await handle.close(); }
+    await writePrivateStagingFile(tempFile, token + "\n", lang);
+    created = true;
     if (await readConnectionSecret(tempFile, { lang }) !== token) throw new Error("token mismatch");
   } catch (error) {
-    await discard();
+    if (created) await discard();
     throw new ConnectError(msg(lang, "tokenFileAclFailed", { detail: error.message }), "TOKEN_VERIFY_FAILED");
   }
   return {

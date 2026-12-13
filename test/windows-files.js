@@ -25,12 +25,14 @@ try {
   const token = join(directory, ".test.1234567890abcdef12345678.tmp");
   writeFileSync(runtime, "{}");
   writeFileSync(token, "");
-  const inherited = check(runtime, "runtime");
+  assert.equal(check(runtime, "new-token"), false, "existing runtime must not be modified");
   const restricted = check(token, "new-token");
   const readable = check(token, "token");
   assert.equal(check(runtime, "token"), false, "inherited ACL accepted for a token");
   assert.ok(restricted && readable, "restricted token ACL not usable");
-  assert.ok(inherited, "default runtime ACL not usable");
+  assert.equal(check(token, "runtime"), true, "restricted runtime ACL not usable");
+  writeFileSync(token, "synthetic");
+  assert.equal(check(token, "new-token"), false, "nonempty file must not be modified");
 } finally {
   rmSync(directory, { recursive: true, force: true });
 }

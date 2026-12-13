@@ -6,11 +6,14 @@ try {
     $item = [IO.FileInfo]::new($path)
     if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid' }
     $acl = [IO.File]::GetAccessControl($path)
-    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $me) { throw 'owner' }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $me = $identity.User.Value
     if ($policy -eq 'new-token') {
         if ($item.Length -ne 0 -or $item.Name -notmatch '\.[a-f0-9]{24}\.tmp$') { throw 'staging' }
-        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        # Newly created files may initially belong to the process token's
+        # default owner group. Only normalize our exclusive empty staging file.
+        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @($me, $identity.Owner.Value)) { throw 'owner' }
+        $sid = $identity.User
         $restricted = [Security.AccessControl.FileSecurity]::new()
         $restricted.SetOwner($sid)
         $restricted.SetAccessRuleProtection($true, $false)
@@ -19,6 +22,7 @@ try {
         $acl = [IO.File]::GetAccessControl($path)
         $policy = 'token'
     }
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $me) { throw 'owner' }
     $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
     if ($null -eq $descriptor.DiscretionaryAcl) { throw 'null-dacl' }
     if ($policy -eq 'token' -and -not $acl.AreAccessRulesProtected) { throw 'inheritance' }

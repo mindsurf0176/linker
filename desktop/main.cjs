@@ -209,8 +209,14 @@ async function showTeam() {
     const starting = await startWeb({ port: 0, store, runtimeVerifier: verifier });
     origin = `http://127.0.0.1:${starting.address().port}`;
     try {
-      await fs.writeFile(runtimeFile, JSON.stringify({ base_url: origin, verifier }), { mode: 0o600, flag: "wx" });
-      await fs.chmod(runtimeFile, 0o600);
+      const runtime = JSON.stringify({ base_url: origin, verifier });
+      if (process.platform === "win32") {
+        const { writeRuntimeFile } = await import(pathToFileURL(path.join(root, "src/team-connect.js")));
+        await writeRuntimeFile(runtimeFile, runtime, currentLang());
+      } else {
+        await fs.writeFile(runtimeFile, runtime, { mode: 0o600, flag: "wx" });
+        await fs.chmod(runtimeFile, 0o600);
+      }
       server = starting;
     } catch (error) { await starting.stop(); throw error; }
   }
