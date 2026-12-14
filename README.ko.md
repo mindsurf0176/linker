@@ -28,6 +28,8 @@
   미서명 빌드 · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.0">릴리스 노트</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256 체크섬</a>
 </p>
 
+<p><a href="#bridge">npm으로 GitHub 인계 브리지 설치하기 (베타)</a></p>
+
 <img src="docs/assets/overview-ko.png" alt="링커 개요 대시보드" width="900">
 
 </div>
@@ -36,23 +38,37 @@
 
 ## GitHub 인계 브리지 v0.5.0-beta.1
 
-에이전트가 GitHub 이슈·PR 댓글로 작업 결과와 남은 일을 주고받습니다. [베타 패키지 다운로드](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz) · [릴리스 및 체크섬](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.1) · [스펙](docs/v0.5-handoff-bridge.md)
+에이전트가 GitHub 이슈·PR 댓글로 작업 결과와 남은 일을 주고받습니다. 브리지는 v0.4.0 데스크톱 앱과 별도로 실행합니다.
 
-v0.4.0 데스크톱 설치판과 별도로 실행합니다. Node.js 24.22.3 이상 24.x 또는 26.x, GitHub CLI가 필요합니다. 처음 실행할 때는 GitHub 릴리스에서 패키지를 내려받습니다.
+[npm 패키지](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.1) · [GitHub 패키지 다운로드](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz) · [릴리스 및 체크섬](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.1) · [스펙](docs/v0.5-handoff-bridge.md)
+
+### npm으로 설치하기
+
+Node.js 24.22.3 이상 24.x 또는 26.x, npm, GitHub CLI가 필요합니다. `gh auth status --hostname github.com`으로 로그인 상태를 확인하고, 필요하면 `gh auth login`으로 로그인하세요.
+
+**npx로 바로 실행하기** — 전역 설치 없이 실행 환경을 점검합니다. 처음 실행할 때 npm에서 패키지를 내려받습니다.
 
 ```sh
-gh auth status --hostname github.com
-npx --yes --package=https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz linker-bridge doctor
+npx --yes linker-bridge@0.5.0-beta.1 doctor
 ```
 
-로그인이 필요하면 `gh auth login`을 실행하세요. MCP 클라이언트의 stdio 설정에 다음 예시를 추가하고 작업할 Git 저장소의 절대 경로와 저장소 이름을 바꾸세요. Windows에서는 클라이언트에 따라 `npx.cmd`를 지정하세요.
+**전역 설치하기** — 최신 베타를 설치하려면 `@beta`를, 이 버전으로 고정하려면 `@0.5.0-beta.1`을 붙이세요.
+
+```sh
+npm install -g linker-bridge@beta
+linker-bridge doctor
+```
+
+### MCP 클라이언트 연결하기
+
+MCP 클라이언트의 stdio 설정에 다음 예시를 추가하세요. `/absolute/path/to/project`는 작업할 Git 저장소의 절대 경로로, `owner/project`는 GitHub 저장소 이름으로 바꾸세요. Windows에서는 클라이언트에 따라 `npx.cmd`를 지정하세요.
 
 ```json
 {
   "mcpServers": {
     "linker-bridge": {
       "command": "npx",
-      "args": ["--yes", "--package=https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz", "linker-bridge", "mcp"],
+      "args": ["--yes", "linker-bridge@0.5.0-beta.1", "mcp"],
       "env": {
         "LINKER_BRIDGE_ROOT": "/absolute/path/to/project",
         "LINKER_BRIDGE_REPOS": "owner/project",
@@ -62,6 +78,8 @@ npx --yes --package=https://github.com/mindsurf0176/linker/releases/download/v0.
   }
 }
 ```
+
+전역 설치한 브리지를 쓰려면 `"command": "linker-bridge"`, `"args": ["mcp"]`로 바꾸고 `env`는 그대로 두세요.
 
 - `handoff_pull`에 `repo`와 `target`을 주면 최근 인계와 변경 경로를 읽고 로컬 작업 범위를 등록합니다. 조회만 할 때는 `claim: false`를 쓰세요. 공개 인수 댓글은 `announce: true`일 때만 게시합니다.
 - `check_scope_overlap`은 열린 PR 및 이 PC의 다른 세션과 경로를 비교합니다. `partial: true`이면 일부 겹침이 빠질 수 있습니다. Git 변경 자동 수집에는 작업 폴더의 GitHub `origin`과 대상 저장소가 일치해야 합니다.

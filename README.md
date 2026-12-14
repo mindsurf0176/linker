@@ -28,6 +28,8 @@
   Unsigned builds · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.0">Release notes</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
 
+<p><a href="#bridge">Install the GitHub handoff bridge via npm (beta)</a></p>
+
 <img src="docs/assets/overview-en.png" alt="Linker Overview Dashboard" width="900">
 
 </div>
@@ -36,23 +38,37 @@
 
 ## GitHub handoff bridge v0.5.0-beta.1
 
-Exchange results and remaining work through GitHub issue or PR comments. [Download the beta](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz) · [Release and checksums](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.1) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
+Exchange results and remaining work through GitHub issue or PR comments. The bridge runs independently of the v0.4.0 desktop app.
 
-Run the bridge separately from the v0.4.0 desktop installers. Use Node.js 24.x from 24.22.3 or Node.js 26.x and the GitHub CLI. The first run downloads the package from GitHub Releases.
+[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.1) · [GitHub tarball](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz) · [Release and checksums](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.1) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
+
+### Install via npm
+
+Use Node.js 24.x from 24.22.3 or 26.x, npm and the GitHub CLI. Run `gh auth status --hostname github.com` to check your login. If needed, sign in with `gh auth login`.
+
+**Quick start with npx** — Run the setup check without a global install. The first run downloads the package from npm.
 
 ```sh
-gh auth status --hostname github.com
-npx --yes --package=https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz linker-bridge doctor
+npx --yes linker-bridge@0.5.0-beta.1 doctor
 ```
 
-If needed, run `gh auth login`. Add the following stdio server to your MCP client and replace the absolute path to your Git working tree and repository name. Some Windows clients require `npx.cmd`.
+**Global install** — Use `@beta` to install the current beta or `@0.5.0-beta.1` to pin this version.
+
+```sh
+npm install -g linker-bridge@beta
+linker-bridge doctor
+```
+
+### Connect your MCP client
+
+Add this stdio server to your MCP client. Replace `/absolute/path/to/project` with the absolute path to your Git working tree and `owner/project` with your GitHub repository. Some Windows clients require `npx.cmd`.
 
 ```json
 {
   "mcpServers": {
     "linker-bridge": {
       "command": "npx",
-      "args": ["--yes", "--package=https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz", "linker-bridge", "mcp"],
+      "args": ["--yes", "linker-bridge@0.5.0-beta.1", "mcp"],
       "env": {
         "LINKER_BRIDGE_ROOT": "/absolute/path/to/project",
         "LINKER_BRIDGE_REPOS": "owner/project",
@@ -62,6 +78,8 @@ If needed, run `gh auth login`. Add the following stdio server to your MCP clien
   }
 }
 ```
+
+To use the global install, set `"command": "linker-bridge"` and `"args": ["mcp"]`. Keep the same `env` settings.
 
 - Call `handoff_pull` with `repo` and `target` to read the latest handoff, inspect changes and record local scope. Set `claim: false` for read-only lookup. Only `announce: true` posts a public acknowledgment.
 - `check_scope_overlap` compares paths with open PRs and other sessions on this computer. When `partial: true`, some matches may be missing. Automatic Git tracking requires the working tree’s GitHub `origin` to match the target repository.
