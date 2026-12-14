@@ -32,6 +32,49 @@
 
 </div>
 
+<a id="bridge"></a>
+
+## GitHub 인계 브리지 v0.5.0-beta.1
+
+에이전트가 GitHub 이슈·PR 댓글로 작업 결과와 남은 일을 주고받습니다. [베타 패키지 다운로드](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz) · [릴리스 및 체크섬](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.1) · [스펙](docs/v0.5-handoff-bridge.md)
+
+v0.4.0 데스크톱 설치판과 별도로 실행합니다. Node.js 24.22.3 이상 24.x 또는 26.x, GitHub CLI가 필요합니다. 처음 실행할 때는 GitHub 릴리스에서 패키지를 내려받습니다.
+
+```sh
+gh auth status --hostname github.com
+npx --yes --package=https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz linker-bridge doctor
+```
+
+로그인이 필요하면 `gh auth login`을 실행하세요. MCP 클라이언트의 stdio 설정에 다음 예시를 추가하고 작업할 Git 저장소의 절대 경로와 저장소 이름을 바꾸세요. Windows에서는 클라이언트에 따라 `npx.cmd`를 지정하세요.
+
+```json
+{
+  "mcpServers": {
+    "linker-bridge": {
+      "command": "npx",
+      "args": ["--yes", "--package=https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz", "linker-bridge", "mcp"],
+      "env": {
+        "LINKER_BRIDGE_ROOT": "/absolute/path/to/project",
+        "LINKER_BRIDGE_REPOS": "owner/project",
+        "LINKER_LANG": "ko"
+      }
+    }
+  }
+}
+```
+
+- `handoff_pull`에 `repo`와 `target`을 주면 최근 인계와 변경 경로를 읽고 로컬 작업 범위를 등록합니다. 조회만 할 때는 `claim: false`를 쓰세요. 공개 인수 댓글은 `announce: true`일 때만 게시합니다.
+- `check_scope_overlap`은 열린 PR 및 이 PC의 다른 세션과 경로를 비교합니다. `partial: true`이면 일부 겹침이 빠질 수 있습니다. Git 변경 자동 수집에는 작업 폴더의 GitHub `origin`과 대상 저장소가 일치해야 합니다.
+- `handoff_push`는 먼저 댓글을 미리 보여줍니다. 본문과 숨은 마커에 포함된 경로·브랜치·SHA도 GitHub에 공개됩니다. 사용자가 게시를 지시하면 10분 안에 같은 연결과 입력으로 `dry_run: false`와 `preview_id`를 보내세요. 재시도에는 같은 `request_key`를 사용하세요.
+
+`LINKER_BRIDGE_REPOS`를 생략하면 읽기와 미리보기만 가능합니다. 설정하면 쉼표로 구분한 저장소에서만 읽고 씁니다. Slack은 `LINKER_SLACK_WEBHOOK` 환경변수와 `notify_slack: true`를 모두 설정한 경우에만 게시 후 상태와 링크를 보냅니다. 토큰이나 웹훅 주소를 저장소에 넣지 마세요.
+
+저장소에서 AI 작성자 표시를 요구하면 `LINKER_BRIDGE_ATTRIBUTION`에 `[AI:Codex for Example]`처럼 공개 가능한 표기를 설정하세요. 인계와 인수 댓글 첫 줄에 표시됩니다.
+
+소스에서 실행하려면 `npm ci --ignore-scripts` 후 `node bin/linker-bridge.js mcp`를 사용하세요. `npm run test:bridge`는 모의 GitHub와 임시 Git 저장소로 검사합니다. `npm run bridge:pack`은 로컬 설치용 개발 패키지를 `dist/`에 만듭니다.
+
+## v0.4.0 협업 보드
+
 [팀원 초대와 데스크톱 AI 연결](docs/linker-dogfood.ko.md#v02)을 마치면 AI가 `start_work`로 작업을 시작하고 `finish_work`로 결과를 넘길 수 있습니다. Git 경로 공유를 켜면 새 변경 경로가 팀원의 작업 범위와 겹칠 때 보드에 표시됩니다.
 
 **작업 → 팀원에게 요청**에서 작업이나 리뷰를 요청하세요. [요청을 수락하고 리뷰 결과를 공유하는 방법](docs/linker-dogfood.ko.md#v03)을 확인할 수 있습니다.

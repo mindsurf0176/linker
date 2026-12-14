@@ -32,6 +32,49 @@
 
 </div>
 
+<a id="bridge"></a>
+
+## GitHub handoff bridge v0.5.0-beta.1
+
+Exchange results and remaining work through GitHub issue or PR comments. [Download the beta](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz) · [Release and checksums](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.1) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
+
+Run the bridge separately from the v0.4.0 desktop installers. Use Node.js 24.x from 24.22.3 or Node.js 26.x and the GitHub CLI. The first run downloads the package from GitHub Releases.
+
+```sh
+gh auth status --hostname github.com
+npx --yes --package=https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz linker-bridge doctor
+```
+
+If needed, run `gh auth login`. Add the following stdio server to your MCP client and replace the absolute path to your Git working tree and repository name. Some Windows clients require `npx.cmd`.
+
+```json
+{
+  "mcpServers": {
+    "linker-bridge": {
+      "command": "npx",
+      "args": ["--yes", "--package=https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz", "linker-bridge", "mcp"],
+      "env": {
+        "LINKER_BRIDGE_ROOT": "/absolute/path/to/project",
+        "LINKER_BRIDGE_REPOS": "owner/project",
+        "LINKER_LANG": "en"
+      }
+    }
+  }
+}
+```
+
+- Call `handoff_pull` with `repo` and `target` to read the latest handoff, inspect changes and record local scope. Set `claim: false` for read-only lookup. Only `announce: true` posts a public acknowledgment.
+- `check_scope_overlap` compares paths with open PRs and other sessions on this computer. When `partial: true`, some matches may be missing. Automatic Git tracking requires the working tree’s GitHub `origin` to match the target repository.
+- `handoff_push` previews the comment first. Paths, branch and commit IDs in the hidden marker are visible to GitHub readers. Only after the user requests publication, repeat the input on the same connection within ten minutes with `dry_run: false` and the `preview_id`. Reuse the same `request_key` for retries.
+
+Omit `LINKER_BRIDGE_REPOS` to allow only reads and previews. When set, the comma-separated list restricts both reads and writes. Slack only receives the status and link after publishing if both the `LINKER_SLACK_WEBHOOK` environment variable and `notify_slack: true` are set. Keep tokens and webhook URLs out of the repository.
+
+If your repository requires a byline, set `LINKER_BRIDGE_ATTRIBUTION` to a public label such as `[AI:Codex for Example]`. This appears on the first line of handoffs and acknowledgments.
+
+To run from source, use `npm ci --ignore-scripts` followed by `node bin/linker-bridge.js mcp`. `npm run test:bridge` uses a simulated GitHub service and temporary Git repositories. `npm run bridge:pack` creates a local development package in `dist/`.
+
+## v0.4.0 collaboration board
+
 [Invite a teammate and connect an AI tool on desktop](docs/linker-dogfood.md#v02), then use `start_work` and `finish_work` to track implementation and hand off results. Opt in to Git path sharing to see new changes that overlap a teammate’s work on the board.
 
 Open **Tasks → Ask a teammate** to request work or a review. [See how to accept and share feedback](docs/linker-dogfood.md#v03).

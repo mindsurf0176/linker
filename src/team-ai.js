@@ -1,3 +1,5 @@
+import { resourceSchema, key, handoffText } from "./handoff.js";
+export { resourceSchema } from "./handoff.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { projectKnowledge } from "./project-knowledge.js";
@@ -12,16 +14,10 @@ const id = z.number().int().positive().safe();
 const text = z.string().trim().min(1).max(4000);
 const title = z.string().trim().min(1).max(200);
 const revision = z.number().int().nonnegative().safe();
-const key = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+
 const write = { request_key: key };
 const edit = { ...write, expected_revision: revision };
 const states = ["planned", "active", "blocked", "done", "cancelled"];
-export const resourceSchema = z.object({
-  repo_id: z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/),
-  kind: z.enum(["file", "dir"]),
-  path: z.string().min(1).max(500).refine((p) => p.trim().length > 0 && !p.includes("\\") && !/[:*?\[\]{}\x00-\x1f]/.test(p)
-    && p.split("/").every((s) => s && s !== "." && s !== ".."), "상대 POSIX 경로가 필요합니다."),
-}).strict();
 const httpLink = z.string().max(1000).refine((v) => {
   try { const u = new URL(v); return ["http:", "https:"].includes(u.protocol) && !u.username && !u.password; }
   catch { return false; }
@@ -37,7 +33,7 @@ const provenance = {
   origin_channel_id: id.nullable().optional(), origin_message_id: id.nullable().optional(), origin_thread_id: id.nullable().optional(),
   evidence: evidence.optional(), blocked_reason: z.string().trim().max(2000).optional(),
 };
-const handoffSchema = z.object({ result: text, remaining_work: z.string().max(4000), blocked_points: z.string().max(2000),
+const handoffSchema = z.object({ ...handoffText,
   next_account_id: id, evidence: evidence.default([]) }).strict();
 const task = { title, resources: z.array(resourceSchema).min(1).max(20), owner_account_id: id.optional(), ...provenance };
 const description = z.string().max(4000);

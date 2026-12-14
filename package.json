@@ -3,7 +3,12 @@
   "version": "0.4.0",
   "description": "Shared collaboration board, structured handoffs, and Team MCP server for small dev teams using Codex & Claude.",
   "main": "desktop/main.cjs",
+  "bin": { "linker-bridge": "bin/linker-bridge.js" },
   "scripts": {
+    "bridge": "node bin/linker-bridge.js mcp",
+    "bridge:pack": "node bin/pack-bridge.js",
+    "bridge:doctor": "node bin/linker-bridge.js doctor",
+    "test:bridge": "node --test test/bridge-*.test.js",
     "test": "node --test test/*.test.js",
     "start": "node src/server.js",
     "web": "node src/web.js",

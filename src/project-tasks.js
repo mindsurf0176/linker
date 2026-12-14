@@ -1,5 +1,4 @@
-const overlaps = (a, b) => a.repo_id === b.repo_id && (a.path === b.path
-  || (a.kind === "dir" && b.path.startsWith(`${a.path}/`)) || (b.kind === "dir" && a.path.startsWith(`${b.path}/`)));
+import { overlaps } from "./handoff.js";
 
 function effectiveScope(task) {
   const git = task.git_scope;

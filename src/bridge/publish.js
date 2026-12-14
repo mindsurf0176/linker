@@ -1,0 +1,157 @@
+import { createHash, randomBytes } from "node:crypto";
+import { mkdir, lstat, open, unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { parseComment, renderComment } from "./comment.js";
+
+export function fail(code, details = {}) {
+  throw Object.assign(new Error(code), { code, ...details });
+}
+const same = (a, b) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+const sameBody = (actual, expected) => actual?.replaceAll("\r\n", "\n") === expected;
+const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const stamp = row => row && hash([row.id, row.updated_at, row.body]);
+
+// A machine-local lock serializes writes through cooperating adapters. It is
+// not a GitHub transaction. Check the remote again after any mutation.
+async function locked(dir, scope, operation) {
+  const path = join(dir, hash(scope) + ".lock");
+  let handle;
+  try {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const stat = await lstat(dir);
+    if (!stat.isDirectory() || (process.platform !== "win32" && (stat.uid !== process.getuid() || stat.mode & 0o077))) fail("LOCAL_STATE_UNAVAILABLE");
+    handle = await open(path, "wx", 0o600);
+  } catch (error) {
+    fail(error.code === "EEXIST" ? "WRITE_BUSY" : "LOCAL_STATE_UNAVAILABLE");
+  }
+  try { return await operation(); }
+  finally { await handle.close().catch(() => {}); await unlink(path).catch(() => {}); }
+}
+
+export function history(page, repo, target) {
+  const rows = [];
+  for (const comment of page.items) {
+    const parsed = parseComment(comment, repo, target);
+    if (parsed) rows.push({ ...parsed, comment });
+  }
+  return rows.sort((a, b) => Date.parse(b.comment.created_at) - Date.parse(a.comment.created_at)
+    || b.comment.id - a.comment.id);
+}
+
+function inspect(page, args, login) {
+  if (page.partial) fail("PARTIAL_COMMENTS");
+  const rows = history(page, args.repo, args.target);
+  const valid = new Set(rows.map(row => row.comment.id));
+  const unsafe = page.items.some(row => same(row.user?.login, login) && !valid.has(row.id)
+    && row.body.includes("linker:handoff") && row.body.includes(args.request_key));
+  if (unsafe) fail("MARKER_CONFLICT");
+  const own = rows.filter(({ marker }) => same(marker.from, login) && marker.request_key === args.request_key);
+  if (own.length > 1) fail("DUPLICATE", { comment_ids: own.map(row => row.comment.id) });
+  const prior = args.previous_handoff_id;
+  if (prior && (prior === own[0]?.comment.id || !valid.has(prior))) fail("INVALID_PARENT");
+  return { existing: own[0], rows };
+}
+
+async function mutate(operation) {
+  try { return await operation(); }
+  catch (error) {
+    if (["GH_PERMISSION", "GH_AUTH", "GH_RATE_LIMIT", "GH_NOT_FOUND"].includes(error.code)) throw error;
+    fail("WRITE_UNCERTAIN");
+  }
+}
+
+async function sendSlack(webhook, url, status, request) {
+  if (!/^https:\/\/hooks\.slack\.com\/services\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+$/.test(webhook ?? "")) return "unavailable";
+  try {
+    const response = await request(webhook, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "Linker · " + status + " · " + url }),
+    });
+    return response.ok && (await response.text()).trim() === "ok" ? "sent" : "failed";
+  } catch { return "failed"; }
+}
+
+export function publisher({ gh, local, dir, now, lang, webhook, request, allowed, attribution }) {
+  const previews = new Map();
+  function requireWrite(repo) {
+    if (!allowed.has(repo)) fail("REPO_DENIED");
+  }
+
+  async function preview(args, prepare) {
+    const { repo, target, request_key, task, result, status, handoff, agent, tests } = args;
+    const login = await gh.login();
+    const destination = await gh.target(repo, target);
+    const { existing, rows } = inspect(await gh.comments(repo, target), args, login);
+    const { files, git, overlaps, parent, claimKey } = await prepare(existing?.marker);
+    const previous = existing ? existing.marker.previous_handoff_id
+      : parent === undefined ? rows[0]?.comment.id : parent;
+    if (previous && !args.previous_handoff_id && !rows.some(row => row.comment.id === previous)) fail("INVALID_PARENT");
+    const { body, marker } = renderComment({
+      v: 1, repo, target, request_key, task, result, status, ...handoff, from: login, agent: agent ?? null, files, git,
+      previous_handoff_id: args.previous_handoff_id ?? previous ?? null,
+      created_at: existing?.marker.created_at ?? new Date(now()).toISOString(),
+    }, tests, lang, attribution);
+    const preview_id = randomBytes(16).toString("hex");
+    const action = !existing ? "create" : sameBody(existing.comment.body, body) ? "unchanged" : "update";
+    if (previews.size >= 16) previews.delete(previews.keys().next().value);
+    previews.set(preview_id, { input: hash(args), body, login, marker, overlaps, url: destination.url,
+      claimKey, stamp: stamp(existing?.comment), expires: now() + 600000 });
+    return { dry_run: true, preview_id, action, body, marker, files: marker.files, overlaps,
+      can_publish: allowed.has(repo), notify_slack: args.notify_slack };
+  }
+
+  async function push(args, prepare) {
+    if (args.dry_run) return preview(args, prepare);
+    const { preview_id, repo, target, request_key, notify_slack } = args;
+    requireWrite(repo);
+    const plan = previews.get(preview_id);
+    if (!plan || plan.expires <= now() || plan.input !== hash({ ...args, dry_run: true, preview_id: undefined })) fail("PREVIEW_REQUIRED");
+    previews.delete(preview_id);
+    const { body, login, marker, overlaps } = plan;
+    return locked(dir, [repo, target, login.toLowerCase(), request_key], async () => {
+      if ((await gh.target(repo, target)).url !== plan.url || !same(await gh.login(), login)) fail("PREVIEW_CHANGED");
+      const page = await gh.comments(repo, target);
+      const { existing, rows } = inspect(page, args, login);
+      if (marker.previous_handoff_id && !rows.some(row => row.comment.id === marker.previous_handoff_id)) fail("INVALID_PARENT");
+      if ((await local.current(repo, target))?.request_key !== plan.claimKey) fail("PREVIEW_CHANGED");
+      let row = existing?.comment;
+      let action = "unchanged";
+      if (!sameBody(row?.body, body)) {
+        if (plan.stamp !== stamp(row)) fail("PREVIEW_CHANGED");
+        action = row ? "updated" : "created";
+        row = await mutate(() => row ? gh.patch(repo, row.id, body) : gh.post(repo, target, body));
+        let confirmed;
+        try {
+          confirmed = inspect(await gh.comments(repo, target), args, login).existing?.comment;
+        } catch (error) {
+          if (error.code === "DUPLICATE") throw error;
+          fail("WRITE_UNCERTAIN");
+        }
+        if (confirmed?.id !== row.id || !sameBody(confirmed.body, body)) fail("WRITE_UNCERTAIN");
+      }
+      const url = plan.url + "#issuecomment-" + row.id;
+      const released = Boolean(plan.claimKey) && await local.release(repo, target, plan.claimKey).catch(() => false);
+      const slack = notify_slack && action !== "unchanged" ? await sendSlack(webhook, url, marker.status, request) : "skipped";
+      return { dry_run: false, action, url, comment_id: row.id, marker, files: marker.files, overlaps, released, slack };
+    });
+  }
+
+  async function announce(repo, target, commentId) {
+    requireWrite(repo);
+    if (!commentId) fail("INVALID_PARENT");
+    const body = (attribution ? attribution + "\n\n" : "") + (lang === "en" ? "Linker · Picked up handoff " : "링커 · 인계를 이어받았습니다 ") + "#issuecomment-" + commentId;
+    const login = await gh.login();
+    return locked(dir, [repo, target, login.toLowerCase(), "announce", commentId], async () => {
+      const page = await gh.comments(repo, target);
+      if (page.partial) fail("PARTIAL_COMMENTS");
+      if (!history(page, repo, target).some(row => row.comment.id === commentId)) fail("INVALID_PARENT");
+      const prior = page.items.find(row => same(row.user?.login, login) && row.body === body);
+      if (prior) return prior.id;
+      if (!same(await gh.login(), login)) fail("PREVIEW_CHANGED");
+      const row = await mutate(() => gh.post(repo, target, body));
+      if (!same(row.user?.login, login) || !sameBody(row.body, body)) fail("WRITE_UNCERTAIN");
+      return row.id;
+    });
+  }
+  return { push, announce };
+}

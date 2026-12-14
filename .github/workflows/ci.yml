@@ -33,7 +33,7 @@ jobs:
 
       - name: Check JavaScript syntax
         run: |
-          for file in src/*.js src/*.cjs public/*.js desktop/*.cjs desktop/*.js test/*.js test/*.cjs; do
+          for file in bin/*.js src/bridge/*.js src/*.js src/*.cjs public/*.js desktop/*.cjs desktop/*.js test/*.js test/*.cjs; do
             node --check "$file"
           done
 
@@ -42,3 +42,28 @@ jobs:
 
       - name: Run test suite
         run: npm test
+
+  bridge-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run test:bridge
+      - run: npm run bridge:pack
+      - name: Install and run the bridge package
+        shell: pwsh
+        run: |
+          $archive = (Get-Item dist/linker-bridge-*.tgz).FullName
+          $dir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "linker-smoke")
+          Set-Location $dir
+          npm install --ignore-scripts --no-audit --no-fund $archive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (Test-Path node_modules/electron) { throw "Unexpected desktop dependency" }
+          .\node_modules\.bin\linker-bridge.cmd --help

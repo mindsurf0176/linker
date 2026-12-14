@@ -1,0 +1,265 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createBridge } from "../src/bridge/service.js";
+import { createBridgeServer } from "../src/bridge/tool.js";
+
+const repo = "example/repo";
+const target = { kind: "issue", number: 42 };
+const base = { repo, target };
+const paths = [{ kind: "dir", path: "src" }];
+const input = { ...base, task: "인계 테스트", request_key: "work-1", result: "수정 완료", status: "done",
+  handoff: { remaining_work: "확인", blocked_points: "", next: "bob", evidence: ["https://github.com/example/repo/issues/42"] },
+  tests: ["테스트 통과"] };
+const push = (bridge, args = input) => bridge.invoke("handoff_push", args);
+const confirm = (bridge, preview, args = input) => push(bridge, { ...args, preview_id: preview.preview_id, dry_run: false });
+
+function setup(t) {
+  const temp = mkdtempSync(join(process.env.LINKER_TEST_TMPDIR || tmpdir(), "bridge-flow-"));
+  const root = join(temp, "work");
+  mkdirSync(root);
+  let time = Date.parse("2026-12-14T00:00:00Z");
+  const page = { items: [], partial: false };
+  const pulls = { items: [], partial: false };
+  const writes = [];
+  const gh = {
+    user: "alice",
+    login: async () => gh.user,
+    target: async (repo, target) => ({ repo, ...target, title: "Target", state: "open",
+      url: "https://github.com/" + repo + "/" + (target.kind === "issue" ? "issues" : "pull") + "/" + target.number }),
+    comments: async () => structuredClone(page),
+    openPulls: async () => pulls,
+    files: async () => ({ paths: ["src/code.js"], truncated: false }),
+    async post(repo, target, body) {
+      const created_at = new Date(time).toISOString();
+      const row = { id: page.items.length + 1, user: { login: gh.user }, body, created_at, updated_at: created_at };
+      page.items.push(row);
+      writes.push("POST");
+      return row;
+    },
+    async patch(repo, id, body) {
+      writes.push("PATCH");
+      return Object.assign(page.items.find(item => item.id === id), { body, updated_at: new Date(time).toISOString() });
+    },
+  };
+  const options = { root, gh, dir: join(temp, "state"), now: () => time, repos: "Example/REPO", lang: "ko", webhook: "", attribution: "" };
+  const clients = [];
+  const client = overrides => {
+    const instance = createBridge({ ...options, ...overrides });
+    clients.push(instance);
+    return instance;
+  };
+  t.after(async () => {
+    await Promise.all(clients.map(bridge => bridge.close()));
+    rmSync(temp, { recursive: true, force: true });
+  });
+  return { root, gh, page, pulls, writes, client, options, tick: ms => { time += ms; } };
+}
+
+test("two sessions hand off real Git commits, compare scope and preserve the selected parent", async t => {
+  const { root, client, gh, writes, page } = setup(t);
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+    "-c", "commit.gpgSign=false", "-c", "core.hooksPath=" + devNull, ...args], { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("remote", "add", "origin", "https://github.com/example/repo.git");
+  const commit = name => {
+    writeFileSync(join(root, name), "file content");
+    git("add", "-f", name);
+    git("commit", "-qm", "commit message");
+    return git("rev-parse", "HEAD");
+  };
+  const initial = commit("readme");
+  mkdirSync(join(root, "src"));
+  const a = client(), b = client();
+  const start = await a.invoke("handoff_pull", { ...base, paths });
+  assert.equal(start.handoff, null);
+  const scope = () => b.invoke("check_scope_overlap", { repo, paths });
+  assert.equal((await scope()).items[0].request_key, start.claim_key);
+  const first = commit("src/code.js");
+  const plan = await push(a);
+  assert.deepEqual(plan.marker.git, { branch: "main", head_sha: first, base_sha: initial });
+  assert.deepEqual(plan.files, { paths: ["src/code.js"], truncated: false });
+  assert.equal(writes.length, 0);
+  assert.equal((await confirm(a, plan)).action, "created");
+  assert.equal(page.items[0].body, plan.body);
+  assert.deepEqual((await scope()).items, []);
+  const again = await push(a);
+  assert.equal((await confirm(a, again)).action, "unchanged");
+  commit("src/review.js");
+  gh.user = "bob";
+  const received = await b.invoke("handoff_pull", base);
+  assert.equal(received.handoff.result, input.result);
+  assert.equal(received.handoff.author_verified, true);
+  assert.match(received.visible_summary, /테스트 통과/);
+  assert.equal(received.handoff.tests, undefined);
+  assert.equal(received.changes_since_handoff.commit_count, 1);
+  assert.deepEqual(received.changes_since_handoff.paths, ["src/review.js"]);
+  const response = { ...input, result: "reviewed", handoff: { ...input.handoff, next: null } };
+  const reply = await push(b, response);
+  assert.equal(reply.marker.previous_handoff_id, 1);
+  await confirm(b, reply, response);
+  const latest = await a.invoke("handoff_pull", { ...base, claim: false });
+  assert.equal(latest.handoff.from, "bob");
+  assert.equal(latest.older_handoffs, 1);
+  assert.equal((await a.invoke("handoff_pull", { ...base, from: "Alice" })).handoff.comment_id, 1);
+  assert.equal((await push(a, { ...input, request_key: "other" })).marker.previous_handoff_id, 1);
+  assert.deepEqual(writes, ["POST", "POST"]);
+});
+
+test("previews bind payload, connection, time, target, author and prior comment", async t => {
+  const { client, gh, page, tick, writes } = setup(t);
+  const bridge = client();
+  const plan = await push(bridge);
+  await assert.rejects(confirm(client(), plan), { code: "PREVIEW_REQUIRED" });
+  await assert.rejects(confirm(bridge, plan, { ...input, result: "other" }), { code: "PREVIEW_REQUIRED" });
+  tick(600000);
+  await assert.rejects(confirm(bridge, plan), { code: "PREVIEW_REQUIRED" });
+  const second = await push(bridge);
+  gh.user = "bob";
+  await assert.rejects(confirm(bridge, second), { code: "PREVIEW_CHANGED" });
+  gh.user = "alice";
+  await confirm(bridge, await push(bridge));
+  const update = { ...input, result: "second" };
+  const edit = await push(bridge, update);
+  page.items[0].body = "manual edit\n" + page.items[0].body;
+  await assert.rejects(confirm(bridge, edit, update), { code: "PREVIEW_CHANGED" });
+  assert.equal((await confirm(bridge, await push(bridge, update), update)).action, "updated");
+  page.items.push({ ...page.items[0], id: 2 });
+  await assert.rejects(push(bridge), { code: "DUPLICATE", comment_ids: [2, 1] });
+  page.partial = true;
+  await assert.rejects(push(bridge), { code: "PARTIAL_COMMENTS" });
+  assert.deepEqual(writes, ["POST", "PATCH"]);
+});
+
+test("prohibit writes without explicit repo, reject sensitive inputs and never retry uncertain writes", async t => {
+  const { client, gh, writes } = setup(t);
+  const read = client({ repos: "" });
+  const plan = await push(read);
+  assert.equal(plan.can_publish, false);
+  await assert.rejects(confirm(read, plan), { code: "REPO_DENIED" });
+  await assert.rejects(read.invoke("handoff_pull", { ...base, announce: true }), { code: "REPO_DENIED" });
+  const bridge = client();
+  await assert.rejects(push(bridge, { ...input, repo: "other/repo" }), { code: "REPO_DENIED" });
+  await assert.rejects(push(bridge, { ...input, paths: [".env"] }), { code: "INVALID_INPUT" });
+  await assert.rejects(push(bridge, { ...input, tests: ["ghp_sample"] }), { code: "SECRET_DETECTED" });
+  const post = gh.post;
+  gh.post = async (...args) => { await post(...args); throw new Error("timeout"); };
+  await assert.rejects(confirm(bridge, await push(bridge)), { code: "WRITE_UNCERTAIN" });
+  assert.equal((await push(bridge)).action, "unchanged");
+  assert.deepEqual(writes, ["POST"]);
+});
+
+test("PR warnings exclude the PR itself, flag missing results and honor read-only lookup", async t => {
+  const { client, pulls, writes, page } = setup(t);
+  const bridge = client();
+  pulls.items = [42, 43].map(number => ({ number, paths: ["src/code.js", ".env"], truncated: true }));
+  page.partial = true;
+  const result = await bridge.invoke("handoff_pull", { repo, target: { kind: "pull", number: 42 }, claim: false });
+  assert.deepEqual(result.overlaps.items.map(item => item.number), [43]);
+  assert.equal(result.overlaps.partial, true);
+  assert.equal(result.partial, true);
+  assert.equal(result.claim_key, null);
+  assert.deepEqual(writes, []);
+});
+
+test("Slack failure preserves GitHub success, retries and explicit acknowledgments are idempotent", async t => {
+  const { client, writes } = setup(t);
+  const sent = [];
+  const bridge = client({ webhook: "https://hooks.slack.com/services/example/demo/test",
+    request: async (_, options) => { sent.push(JSON.parse(options.body)); return { ok: false }; } });
+  const args = { ...input, notify_slack: true };
+  const posted = await confirm(bridge, await push(bridge, args), args);
+  assert.equal(posted.slack, "failed");
+  assert.equal((await confirm(bridge, await push(bridge, args), args)).slack, "skipped");
+  assert.deepEqual(sent, [{ text: "Linker · done · " + posted.url }]);
+  for (let n = 0; n < 2; n++) assert.equal((await bridge.invoke("handoff_pull", { ...base, announce: true })).announcement_id, 2);
+  assert.deepEqual(writes, ["POST", "POST"]);
+});
+
+test("MCP tools preview and publish with defaults, validation and internal errors stay private", async t => {
+  const { options, gh } = setup(t);
+  const server = createBridgeServer(options);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test", version: "1" });
+  await server.connect(a);
+  await client.connect(b);
+  t.after(() => client.close());
+  const call = async args => JSON.parse((await client.callTool({ name: "handoff_push", arguments: args })).content[0].text);
+  const preview = await call(input);
+  assert.equal(preview.dry_run, true);
+  assert.equal((await call({ ...input, dry_run: false, preview_id: preview.preview_id })).action, "created");
+  assert.equal((await call({ ...input, ghp_private: true })).code, "INVALID_INPUT");
+  gh.login = async () => { throw new Error("private"); };
+  const error = await call(input);
+  assert.equal(error.code, "BRIDGE_ERROR");
+  assert.doesNotMatch(JSON.stringify(error), /private/);
+});
+
+test("real stdio entry point lists only the three bridge tools and rejects unlisted repos offline", async t => {
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [resolve("bin/linker-bridge.js"), "mcp"],
+    env: { LINKER_LANG: "en", LINKER_BRIDGE_REPOS: repo } }));
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["check_scope_overlap", "handoff_pull", "handoff_push"]);
+  assert.equal(tools.find(tool => tool.name === "handoff_push").inputSchema.properties.dry_run.default, true);
+  const result = await client.callTool({ name: "handoff_pull", arguments: { ...base, repo: "other/repo" } });
+  assert.equal(result.isError, true);
+  assert.equal(JSON.parse(result.content[0].text).code, "REPO_DENIED");
+});
+
+test("simultaneous confirmations serialize locally and detect remote duplicate writes", async t => {
+  const { client, gh, writes, page } = setup(t);
+  const a = client(), b = client();
+  const [one, two] = await Promise.all([push(a), push(b)]);
+  const post = gh.post;
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  gh.post = async (...args) => {
+    started.resolve();
+    await resume.promise;
+    const row = await post(...args);
+    page.items.push({ ...row, id: 2 });
+    return row;
+  };
+  const publishing = confirm(a, one);
+  await started.promise;
+  try { await assert.rejects(confirm(b, two), { code: "WRITE_BUSY" }); }
+  finally { resume.resolve(); }
+  await assert.rejects(publishing, { code: "DUPLICATE", comment_ids: [2, 1] });
+  assert.deepEqual(writes, ["POST"]);
+});
+
+test("a new claim invalidates an older preview and explicit paths cannot carry secrets", async t => {
+  const { client, writes } = setup(t);
+  const bridge = client();
+  const plan = await push(bridge);
+  await assert.rejects(push(bridge, { ...input, paths: ["src/ghp_example"] }), { code: "SECRET_DETECTED" });
+  await assert.rejects(bridge.invoke("handoff_pull", { ...base, announce: true }), { code: "INVALID_PARENT" });
+  await bridge.invoke("handoff_pull", { ...base, paths });
+  await assert.rejects(confirm(bridge, plan), { code: "PREVIEW_CHANGED" });
+  assert.deepEqual(writes, []);
+});
+
+test("a configured attribution heads previews, GitHub posts and announcements without changing marker authorship", async t => {
+  const { client, page } = setup(t);
+  const attribution = "[AI:Codex for 예시]";
+  const bridge = client({ attribution });
+  const plan = await push(bridge);
+  assert.ok(plan.body.startsWith(attribution + "\n\n## "));
+  assert.equal(plan.marker.from, "alice");
+  await confirm(bridge, plan);
+  const read = await bridge.invoke("handoff_pull", { ...base, announce: true });
+  assert.ok(read.visible_summary.startsWith(attribution));
+  assert.equal(read.handoff.author_verified, true);
+  assert.ok(page.items[1].body.startsWith(attribution + "\n\n"));
+  assert.throws(() => client({ attribution: attribution + "\n@someone" }), { code: "INVALID_ATTRIBUTION" });
+  assert.throws(() => client({ attribution: "[AI:ghp_example for Test]" }), { code: "SECRET_DETECTED" });
+  await assert.rejects(push(bridge, { ...input, attribution }), { code: "INVALID_INPUT" });
+});

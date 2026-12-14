@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderComment, parseComment } from "../src/bridge/comment.js";
+import { checkText } from "../src/bridge/redact.js";
+
+const repo = "demo/shop";
+const target = { kind: "pull", number: 17 };
+const login = "sample-user";
+const marker = {
+  v: 1, request_key: "checkout-total", repo, target, from: login, agent: "codex", next: "receiver",
+  task: "배송비 계산", status: "blocked", result: "Added new totals.\nRun the regression test.",
+  remaining_work: "재검토", blocked_points: "배송료 기준 확인", evidence: ["https://github.com/demo/shop/issues/1"],
+  git: { branch: "feat/cart", head_sha: "a".repeat(40), base_sha: "b".repeat(64) },
+  previous_handoff_id: 7, created_at: "2026-12-14T00:00:00Z",
+  files: { paths: ["src/결제.js"], truncated: false },
+};
+const comment = (body, author = login) => ({ id: 25, user: { login: author }, body });
+const parse = body => parseComment(comment(body), repo, target);
+const wrap = json => "Summary\n\n<!-- linker:handoff " + json + " -->";
+const payload = body => body.split("\n").at(-1).slice("<!-- linker:handoff ".length, -" -->".length);
+
+test("handoff comments round-trip structured results with visible-only tests in both languages", () => {
+  for (const lang of ["ko", "en"]) {
+    const { body } = renderComment(marker, ["npm test passed"], lang);
+    assert.deepEqual(JSON.parse(payload(body)), marker);
+    assert.ok(!payload(body).includes("npm test"));
+    const handoff = parseComment(comment(body + "\n ", login.toUpperCase()), repo.toUpperCase(), target);
+    assert.deepEqual(handoff.marker, marker);
+    assert.equal(handoff.author_verified, true);
+    assert.ok(handoff.visible_summary.startsWith(lang === "en" ? "## Handoff" : "## 인계"));
+    assert.match(handoff.visible_summary, /npm test passed/);
+    assert.match(handoff.visible_summary, /배송료 기준 확인/);
+    assert.doesNotMatch(handoff.visible_summary, /linker:handoff/);
+    assert.deepEqual(parse(body.replaceAll("\n", "\r\n")), handoff);
+  }
+});
+
+test("markers require a matching author and destination, one terminal JSON line and a strict schema", () => {
+  const json = JSON.stringify(marker);
+  const body = wrap(json);
+  assert.ok(parse(body));
+  assert.equal(parseComment(comment(body, "different"), repo, target), null);
+  assert.equal(parseComment(comment(body), "demo/other", target), null);
+  assert.equal(parseComment(comment(body), repo, { ...target, number: 18 }), null);
+  assert.equal(parseComment(comment(body), repo, { ...target, kind: "issue" }), null);
+  for (const invalid of [
+    body + "\nmore", body + "\n" + body, body + "\u0000", body.replace("<!--", "  <!--"),
+    "<!-- linker:handoff {} -->\n" + body, wrap("{"), wrap(json.replace(",", ",\n")),
+    wrap(json.replace(",", ",\t")), wrap(json.replace("{", '{"v":0,')),
+    wrap(json.replace('"number":17', '"number":0,"\\u006eumber":17')),
+    wrap(json.replace("재검토", "\\u002d\\u002d\\u003e")), wrap(json.replace("재검토", "\\u0001")),
+    wrap(" ".repeat(8000) + json), "ghp_example\n" + body,
+  ]) assert.equal(parse(invalid), null);
+  for (const invalid of [
+    { v: 2 }, { result: undefined }, { tests: [] }, { git: { ...marker.git, head_sha: "short" } },
+    { files: { paths: [".env"], truncated: false } }, { evidence: ["https://example.org"] },
+    { result: "bad -->" }, { result: "bad <!--" }, { result: "bad --!>" }, { remaining_work: "x\u202ey" },
+  ]) {
+    assert.equal(parse(wrap(JSON.stringify({ ...marker, ...invalid }))), null);
+    assert.throws(() => renderComment({ ...marker, ...invalid }), { code: "MARKER_INVALID" });
+  }
+});
+
+test("secret checks cover both surfaces, give a line number and never echo the match", () => {
+  for (const secret of [
+    "ghp" + "_example", "github_pat" + "_example", "sk-" + "example", "AKIA" + "EXAMPLE",
+    "-----BEGIN RSA PRIVATE KEY-----", "https://hooks.slack.com/services/EXAMPLE",
+    "Bearer synthetic_credential", "api_key=demo", "f".repeat(40),
+  ]) {
+    const value = "First line\n" + secret;
+    const predicate = error => error.code === "SECRET_DETECTED" && error.line === 2 &&
+      !error.message.includes(secret) && !JSON.stringify(error).includes(secret);
+    assert.throws(() => checkText(value), predicate);
+    assert.throws(() => renderComment({ ...marker, result: value }), predicate);
+    assert.throws(() => renderComment(marker, [value]), predicate);
+    assert.equal(parse(wrap(JSON.stringify({ ...marker, remaining_work: value }))), null);
+  }
+  assert.throws(() => renderComment({ ...marker, git: { ...marker.git, branch: "a".repeat(40) } }),
+    { code: "SECRET_DETECTED" });
+  assert.throws(() => renderComment(marker, Array(10).fill("&".repeat(1000)).map(s => s + "x")),
+    { code: "MARKER_INVALID" });
+});
+
+test("prune only sorted paths to fit 8,000 code points, check even dropped paths, preserve input", () => {
+  const paths = Array.from({ length: 100 }, (_, index) => String(index).padStart(3, "0") + "🐈".repeat(120)).reverse();
+  const large = { ...marker, files: { paths, truncated: false } };
+  const { body, marker: saved } = renderComment(large);
+  assert.ok(Array.from(payload(body)).length <= 8000);
+  assert.ok(payload(body).length > 8000);
+  assert.equal(saved.files.truncated, true);
+  assert.ok(saved.files.paths.length > 0 && saved.files.paths.length < 100);
+  assert.deepEqual(saved.files.paths, [...paths].sort().slice(0, saved.files.paths.length));
+  assert.deepEqual(parse(body).marker, saved);
+  assert.equal(paths.length, 100);
+  assert.equal(large.files.truncated, false);
+  paths[0] = "z-" + "a".repeat(40);
+  assert.throws(() => renderComment(large), { code: "SECRET_DETECTED" });
+  assert.throws(() => renderComment({ ...marker, result: "X".repeat(4000), remaining_work: "Y".repeat(4000) }),
+    { code: "MARKER_TOO_LARGE" });
+});
+
+test("untrusted markdown cannot add mentions, markup or headings to the generated template", () => {
+  const result = "# @extra <img src=x> [link](https://example.org) &lt;";
+  const { body } = renderComment({ ...marker, result, next: null });
+  const handoff = parse(body);
+  assert.equal(handoff.marker.result, result);
+  assert.doesNotMatch(handoff.visible_summary, /@extra|<img|\[link\]/);
+  assert.match(handoff.visible_summary, /&#64;extra &lt;img/);
+});
