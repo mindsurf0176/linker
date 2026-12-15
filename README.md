@@ -40,7 +40,9 @@
 
 Exchange results and remaining work through GitHub issue or PR comments. The bridge runs independently of the v0.4.0 desktop app.
 
-[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.2) · [Download .tgz](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.2.tgz) · [Changelog](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
+**[Download Bridge v0.5.0-beta.2 from GitHub (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.2/linker-bridge-0.5.0-beta.2.tgz)** · [Release notes](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.2) · [SHA-256 checksums](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.2/SHA256SUMS.txt)
+
+[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.2) · [Download from npm (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.2.tgz) · [Changelog](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
 
 ### Install via npm
 

@@ -40,7 +40,9 @@
 
 에이전트가 GitHub 이슈·PR 댓글로 작업 결과와 남은 일을 주고받습니다. 브리지는 v0.4.0 데스크톱 앱과 별도로 실행합니다.
 
-[npm 패키지](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.2) · [패키지 다운로드](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.2.tgz) · [변경 이력](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [스펙](docs/v0.5-handoff-bridge.md)
+**[GitHub에서 브리지 v0.5.0-beta.2 다운로드 (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.2/linker-bridge-0.5.0-beta.2.tgz)** · [릴리스 노트](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.2) · [SHA-256 체크섬](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.2/SHA256SUMS.txt)
+
+[npm 패키지](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.2) · [npm에서 다운로드 (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.2.tgz) · [변경 이력](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [스펙](docs/v0.5-handoff-bridge.md)
 
 ### npm으로 설치하기
 
