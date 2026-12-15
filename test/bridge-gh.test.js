@@ -55,6 +55,14 @@ test("gh pins GitHub, isolates the login and sends Unicode comments only via std
   }
 });
 
+test("repository discovery checks canonical identity and returns only its name", async () => {
+  const { gh, calls } = fixture({ data: { full_name: "example/Demo", secret: "hidden" } }, { data: { full_name: "elsewhere/demo" } });
+  await assert.rejects(gh.repository("owner/.."), denied("GH_TARGET_MISMATCH"));
+  assert.deepEqual(await gh.repository(repo), { full_name: "example/Demo" });
+  await assert.rejects(gh.repository(repo), denied("GH_TARGET_MISMATCH"));
+  assert.deepEqual(calls.map(call => call.args.slice(5)), Array(2).fill(["GET", "repos/" + repo]));
+});
+
 test("gh validates repository, target kind and comment origin before accepting results", async () => {
   const { gh, calls } = fixture({ data: issue }, { data: { ...issue, html_url: "https://github.com/unrelated/demo/pull/7" } },
     { data: [{ ...comment(2), issue_url: "https://api.github.com/repos/example/demo/issues/4" }] },
@@ -113,7 +121,11 @@ test("GitHub errors return a fixed error code and reset time without retrying or
     [{ status: 429, headers: "X-RateLimit-Reset: 1800000000\r\n" }, "GH_RATE_LIMIT"],
     [{ status: 403, headers: "x-ratelimit-remaining: 0\r\nX-RateLimit-Reset: 1800000000\r\n" }, "GH_RATE_LIMIT"],
     [{ data: { errors: [{ type: "RATE_LIMITED" }] }, headers: "X-RateLimit-Reset: 1800000000\r\n" }, "GH_RATE_LIMIT"],
-    [{ stdout: "garbage", error: { killed: true } }, "GH_FAILED"],
+    [{ stdout: "garbage" }, "GH_FAILED"],
+    [{ stdout: "", error: { killed: true } }, "GH_NETWORK"],
+    [{ stdout: "", stderr: "sensitive dial tcp: timeout" }, "GH_NETWORK"],
+    [{ stdout: "", stderr: "sensitive bad credentials" }, "GH_AUTH"],
+    [{ status: 503 }, "GH_SERVER"],
   ];
   for (const [response, code] of cases) {
     const { gh, calls } = fixture({ error: new Error("sensitive"), stderr: "sensitive", data: { message: "sensitive" }, ...response });

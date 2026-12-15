@@ -5,7 +5,7 @@ import { overlaps } from "../handoff.js";
 import { normalizeLang } from "../i18n.js";
 import { createGh } from "./gh.js";
 import { createLocal } from "./local.js";
-import { fail, history, publisher } from "./publish.js";
+import { fail, history, inspect, publisher } from "./publish.js";
 import { checkText } from "./redact.js";
 import { schemas, repoSchema } from "./schema.js";
 
@@ -75,18 +75,29 @@ export function createBridge({ gh = createGh(), dir = join(homedir(), ".local", 
   }
 
   async function pull(args, scope) {
-    const { repo, target, from, since, claim, announce } = args;
+    const { repo, target, from, since, claim = true, announce, request_key } = args;
+    // A key lookup reconciles an earlier write, even after a client restart.
+    // Never claim a task, announce, or filter an old edit out by timestamp.
+    if (request_key) {
+      if (args.claim || announce || from || since || args.paths) fail("INVALID_INPUT");
+      checkText(request_key);
+    }
     if (announce && !allowed.has(repo)) fail("REPO_DENIED");
     const destination = await gh.target(repo, target);
     try { checkText(destination.title); } catch { destination.title = null; }
     const page = await gh.comments(repo, target);
-    const rows = history(page, repo, target).filter(({ marker, comment }) =>
+    const rows = request_key ? [] : history(page, repo, target).filter(({ marker, comment }) =>
       (!from || marker.from.toLowerCase() === from.toLowerCase()) && (!since || Date.parse(comment.created_at) >= Date.parse(since)));
-    const selected = rows[0];
+    const selected = request_key ? inspect(page, args, await gh.login()).existing : rows[0];
     if (announce && page.partial) fail("PARTIAL_COMMENTS");
     if (announce && !selected) fail("INVALID_PARENT");
     const handoff = selected ? { ...selected.marker, comment_id: selected.comment.id,
       created_at: selected.comment.created_at, updated_at: selected.comment.updated_at, author_verified: true } : null;
+    if (request_key) return {
+      publication: selected ? "found" : "not_found", handoff, visible_summary: selected?.visible_summary ?? null,
+      url: selected ? destination.url + "#issuecomment-" + selected.comment.id : null,
+      claim_key: null, announcement_id: null, notice,
+    };
     const pr = target.kind === "pull" ? publicFiles(await gh.files(repo, target.number)) : null;
     const files = publicFiles({ paths: [...(handoff?.files.paths ?? []), ...(pr?.paths ?? [])],
       truncated: Boolean(handoff?.files.truncated || pr?.truncated) });
@@ -112,6 +123,11 @@ export function createBridge({ gh = createGh(), dir = join(homedir(), ".local", 
 
   async function prepare(args, existing, scope) {
     const { repo, target } = args;
+    if (args.retry_slack) {
+      if (!existing) fail("SLACK_RETRY_MISMATCH");
+      // Reconstruct the posted handoff, not the worktree or a new session's claim.
+      return { files: args.paths ? publicFiles({ paths: args.paths }) : existing.files, git: existing.git };
+    }
     const claim = await local.current(repo, target);
     const current = await local.matchesOrigin(repo) ? await local.snapshot() : null;
     const baseline = claim?.baseline;

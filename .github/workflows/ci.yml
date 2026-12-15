@@ -67,3 +67,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (Test-Path node_modules/electron) { throw "Unexpected desktop dependency" }
           .\node_modules\.bin\linker-bridge.cmd --help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git init -q
+          git remote add origin https://github.com/example/bridge-smoke.git
+          $status = .\node_modules\.bin\linker-bridge.cmd pilot status --json | ConvertFrom-Json
+          if ($LASTEXITCODE -or $status.observations -ne 0 -or $status.checklist_complete -ne $false) {
+            throw "Expected an empty pilot checklist in the installed bridge"
+          }

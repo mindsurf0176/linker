@@ -36,11 +36,11 @@
 
 <a id="bridge"></a>
 
-## GitHub handoff bridge v0.5.0-beta.1
+## GitHub handoff bridge v0.5.0-beta.2
 
 Exchange results and remaining work through GitHub issue or PR comments. The bridge runs independently of the v0.4.0 desktop app.
 
-[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.1) · [GitHub tarball](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz) · [Release and checksums](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.1) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
+[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.2) · [Download .tgz](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.2.tgz) · [Changelog](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
 
 ### Install via npm
 
@@ -49,10 +49,10 @@ Use Node.js 24.x from 24.22.3 or 26.x, npm and the GitHub CLI. Run `gh auth stat
 **Quick start with npx** — Run the setup check without a global install. The first run downloads the package from npm.
 
 ```sh
-npx --yes linker-bridge@0.5.0-beta.1 doctor
+npx --yes linker-bridge@0.5.0-beta.2 doctor
 ```
 
-**Global install** — Use `@beta` to install the current beta or `@0.5.0-beta.1` to pin this version.
+**Global install** — Pin this version with `linker-bridge@0.5.0-beta.2`.
 
 ```sh
 npm install -g linker-bridge@beta
@@ -68,7 +68,7 @@ Add this stdio server to your MCP client. Replace `/absolute/path/to/project` wi
   "mcpServers": {
     "linker-bridge": {
       "command": "npx",
-      "args": ["--yes", "linker-bridge@0.5.0-beta.1", "mcp"],
+      "args": ["--yes", "linker-bridge@0.5.0-beta.2", "mcp"],
       "env": {
         "LINKER_BRIDGE_ROOT": "/absolute/path/to/project",
         "LINKER_BRIDGE_REPOS": "owner/project",
@@ -88,6 +88,31 @@ To use the global install, set `"command": "linker-bridge"` and `"args": ["mcp"]
 Omit `LINKER_BRIDGE_REPOS` to allow only reads and previews. When set, the comma-separated list restricts both reads and writes. Slack only receives the status and link after publishing if both the `LINKER_SLACK_WEBHOOK` environment variable and `notify_slack: true` are set. Keep tokens and webhook URLs out of the repository.
 
 If your repository requires a byline, set `LINKER_BRIDGE_ATTRIBUTION` to a public label such as `[AI:Codex for Example]`. This appears on the first line of handoffs and acknowledgments.
+
+### Automatic setup and diagnostics
+
+Run from the root of a Git repository with a GitHub `origin`. Set `LINKER_LANG=en` for English output.
+
+```sh
+linker-bridge doctor
+linker-bridge init --dry-run
+linker-bridge init --client codex
+```
+
+Choose `codex`, `claude` or `both`. Review the repository and client scope before confirming. For unattended registration, specify both `--client` and `--yes`. Codex registers the server at user scope and Claude Code at local project scope. Start your client in the selected worktree. Automatic registrations check the worktree and GitHub origin at startup and refuse conflicting entries. Restart the client after registration and check that all three tools appear.
+
+### Recover a handoff
+
+If GitHub delivery is uncertain, call `handoff_pull` with only the original `repo`, `target` and `request_key`. This checks your own publication without claiming work. Compare the returned handoff with the preview before retrying. For a failed Slack alert, check the channel first. To resend only the alert, preview the original `handoff_push` with `notify_slack: true` and `retry_slack: true`, then confirm with a fresh `preview_id` and `dry_run: false` after approval.
+
+### Track a pilot
+
+```sh
+linker-bridge pilot status
+linker-bridge pilot --help
+```
+
+Record the measured seconds from installation to the first pull with `pilot setup <seconds>`. After a real handoff, use `pilot record pr <number>` or `pilot record issue <number>` with the four required observations shown in help. Only `record` reads GitHub. The local checklist counts the latest observation per PR or issue, with separate manual checks for cross-account collaboration and recovery. Use `pilot status --json` for structured results. The checklist never publishes a release.
 
 To run from source, use `npm ci --ignore-scripts` followed by `node bin/linker-bridge.js mcp`. `npm run test:bridge` uses a simulated GitHub service and temporary Git repositories. `npm run bridge:pack` creates a local development package in `dist/`.
 

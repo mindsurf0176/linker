@@ -31,13 +31,16 @@ function decode({ error, stdout, stderr }) {
     const codes = errors.map(item => item?.type);
     if (status === 429 || codes.includes("RATE_LIMITED") || (status === 403 &&
       (headers.get("x-ratelimit-remaining") === "0" || headers.has("retry-after") || /rate limit/i.test(data?.message)))) {
-      const reset = headers.has("retry-after") ? Date.now() + Number(headers.get("retry-after")) * 1000
-        : Number(headers.get("x-ratelimit-reset")) * 1000;
+      const retry = headers.get("retry-after");
+      const reset = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000
+        : Date.parse(retry) || Number(headers.get("x-ratelimit-reset")) * 1000;
       fail("GH_RATE_LIMIT", reset);
     }
-    if (status === 401 || error?.code === 4 || (!head && /gh auth login|not logged in/i.test(stderr))) fail("GH_AUTH");
+    if (status === 401 || error?.code === 4 || (!head && /gh auth login|not logged in|bad credentials|token (?:has )?expired/i.test(stderr))) fail("GH_AUTH");
     if (status === 403 || codes.includes("FORBIDDEN")) fail("GH_PERMISSION");
     if (status === 404 || codes.includes("NOT_FOUND")) fail("GH_NOT_FOUND");
+    if (status >= 500 && status < 600) fail("GH_SERVER");
+    if (status === 408 || (!head && (error?.killed || /timed? ?out|deadline exceeded|dial tcp|connection (?:refused|reset)|no such host|network is unreachable|error connecting/i.test(stderr)))) fail("GH_NETWORK");
     fail();
   }
   return { data, headers };
@@ -106,6 +109,12 @@ export function createGh({ executable = "gh", env = process.env, run = execFile 
   }
 
   return {
+    async repository(repo) {
+      if (!repoSchema.safeParse(repo).success) fail("GH_TARGET_MISMATCH");
+      const { data } = await api("repos/" + repo);
+      if (!same(data.full_name, repo)) fail("GH_TARGET_MISMATCH");
+      return { full_name: data.full_name };
+    },
     async login() {
       const { data } = await api("user");
       if (typeof data.login !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(data.login)) fail("GH_AUTH");

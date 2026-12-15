@@ -33,11 +33,12 @@ export const schemas = {
     ...content, handoff: z.object({ next, remaining_work, blocked_points, evidence: evidence.default([]) }).strict(),
     tests: z.array(z.string().trim().min(1).max(1000)).max(10).default([]), paths: paths.optional(),
     agent: agent.optional(), previous_handoff_id: id.optional(), notify_slack: z.boolean().default(false),
+    retry_slack: z.boolean().default(false),
     dry_run: z.boolean().default(true), preview_id: z.string().regex(/^[a-f0-9]{32}$/).optional(),
   }).strict(),
   handoff_pull: z.object({
     ...destination, from: login.optional(), since: z.string().datetime({ offset: true }).optional(),
-    claim: z.boolean().default(true), paths: resources.optional(), announce: z.boolean().default(false),
+    request_key: key.optional(), claim: z.boolean().optional(), paths: resources.optional(), announce: z.boolean().default(false),
   }).strict(),
   check_scope_overlap: z.object({ repo: repoSchema, paths: resources, exclude_request_key: key.optional() }).strict(),
 };

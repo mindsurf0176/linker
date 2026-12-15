@@ -7,6 +7,8 @@
   "scripts": {
     "bridge": "node bin/linker-bridge.js mcp",
     "bridge:pack": "node bin/pack-bridge.js",
+    "bridge:prepare": "node bin/bridge-release.js",
+    "bridge:pack:release": "node bin/pack-bridge.js --release",
     "bridge:doctor": "node bin/linker-bridge.js doctor",
     "test:bridge": "node --test test/bridge-*.test.js",
     "test": "node --test test/*.test.js",

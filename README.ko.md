@@ -36,11 +36,11 @@
 
 <a id="bridge"></a>
 
-## GitHub 인계 브리지 v0.5.0-beta.1
+## GitHub 인계 브리지 v0.5.0-beta.2
 
 에이전트가 GitHub 이슈·PR 댓글로 작업 결과와 남은 일을 주고받습니다. 브리지는 v0.4.0 데스크톱 앱과 별도로 실행합니다.
 
-[npm 패키지](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.1) · [GitHub 패키지 다운로드](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.1/linker-bridge-0.5.0-beta.1.tgz) · [릴리스 및 체크섬](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.1) · [스펙](docs/v0.5-handoff-bridge.md)
+[npm 패키지](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.2) · [패키지 다운로드](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.2.tgz) · [변경 이력](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [스펙](docs/v0.5-handoff-bridge.md)
 
 ### npm으로 설치하기
 
@@ -49,10 +49,10 @@ Node.js 24.22.3 이상 24.x 또는 26.x, npm, GitHub CLI가 필요합니다. `gh
 **npx로 바로 실행하기** — 전역 설치 없이 실행 환경을 점검합니다. 처음 실행할 때 npm에서 패키지를 내려받습니다.
 
 ```sh
-npx --yes linker-bridge@0.5.0-beta.1 doctor
+npx --yes linker-bridge@0.5.0-beta.2 doctor
 ```
 
-**전역 설치하기** — 최신 베타를 설치하려면 `@beta`를, 이 버전으로 고정하려면 `@0.5.0-beta.1`을 붙이세요.
+**전역 설치하기** — 버전을 고정하려면 `linker-bridge@0.5.0-beta.2`를 사용하세요.
 
 ```sh
 npm install -g linker-bridge@beta
@@ -68,7 +68,7 @@ MCP 클라이언트의 stdio 설정에 다음 예시를 추가하세요. `/absol
   "mcpServers": {
     "linker-bridge": {
       "command": "npx",
-      "args": ["--yes", "linker-bridge@0.5.0-beta.1", "mcp"],
+      "args": ["--yes", "linker-bridge@0.5.0-beta.2", "mcp"],
       "env": {
         "LINKER_BRIDGE_ROOT": "/absolute/path/to/project",
         "LINKER_BRIDGE_REPOS": "owner/project",
@@ -88,6 +88,31 @@ MCP 클라이언트의 stdio 설정에 다음 예시를 추가하세요. `/absol
 `LINKER_BRIDGE_REPOS`를 생략하면 읽기와 미리보기만 가능합니다. 설정하면 쉼표로 구분한 저장소에서만 읽고 씁니다. Slack은 `LINKER_SLACK_WEBHOOK` 환경변수와 `notify_slack: true`를 모두 설정한 경우에만 게시 후 상태와 링크를 보냅니다. 토큰이나 웹훅 주소를 저장소에 넣지 마세요.
 
 저장소에서 AI 작성자 표시를 요구하면 `LINKER_BRIDGE_ATTRIBUTION`에 `[AI:Codex for Example]`처럼 공개 가능한 표기를 설정하세요. 인계와 인수 댓글 첫 줄에 표시됩니다.
+
+### 자동 설정과 진단
+
+GitHub `origin`이 있는 Git 저장소 루트에서 실행하세요.
+
+```sh
+linker-bridge doctor
+linker-bridge init --dry-run
+linker-bridge init --client codex
+```
+
+`codex`, `claude`, `both` 중 하나를 선택하고 저장소와 등록 범위를 확인한 뒤 승인하세요. 비대화식 등록에는 `--client`와 `--yes`가 모두 필요합니다. Codex는 사용자 설정에, Claude Code는 해당 프로젝트의 로컬 설정에 등록합니다. 기존 설정과 충돌하면 덮어쓰지 않습니다. 자동 등록한 브리지는 시작할 때 작업 폴더와 GitHub 원격 주소를 확인합니다. 선택한 작업 폴더에서 클라이언트를 다시 시작하고 도구 3개가 표시되는지 확인하세요.
+
+### 인계 복구
+
+GitHub 게시 여부가 불확실하면 기존 `repo`, `target`, `request_key`만 넣어 `handoff_pull`을 호출하세요. 작업을 인수하지 않고 본인의 게시 결과를 확인합니다. 반환된 인계와 미리보기를 대조한 뒤 재시도 여부를 결정하세요. Slack 알림만 실패했다면 먼저 채널을 확인하세요. 알림을 다시 보내려면 기존 `handoff_push` 입력에 `notify_slack: true`와 `retry_slack: true`를 설정해 미리 보고, 승인 후 새 `preview_id`와 `dry_run: false`를 전달하세요.
+
+### 실사용 기록
+
+```sh
+linker-bridge pilot status
+linker-bridge pilot --help
+```
+
+설치부터 첫 인수까지 걸린 시간은 `pilot setup <초>`로 남깁니다. 실제 인계 후 `pilot record pr <번호>` 또는 `pilot record issue <번호>`에 도움말의 네 가지 평가값을 붙여 기록하세요. `record`만 GitHub를 조회합니다. 로컬 체크리스트는 PR·이슈별 최신 기록을 집계하며 계정 간 협업과 장애 복구는 직접 확인합니다. `pilot status --json`으로 결과를 확인할 수 있습니다. 체크리스트를 완료해도 자동 배포되지 않습니다.
 
 소스에서 실행하려면 `npm ci --ignore-scripts` 후 `node bin/linker-bridge.js mcp`를 사용하세요. `npm run test:bridge`는 모의 GitHub와 임시 Git 저장소로 검사합니다. `npm run bridge:pack`은 로컬 설치용 개발 패키지를 `dist/`에 만듭니다.
 

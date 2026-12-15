@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createBridge } from "../src/bridge/service.js";
-import { createBridgeServer } from "../src/bridge/tool.js";
+import { createBridgeServer, diagnostic } from "../src/bridge/tool.js";
 
 const repo = "example/repo";
 const target = { kind: "issue", number: 42 };
@@ -150,9 +150,38 @@ test("prohibit writes without explicit repo, reject sensitive inputs and never r
   await assert.rejects(push(bridge, { ...input, tests: ["ghp_sample"] }), { code: "SECRET_DETECTED" });
   const post = gh.post;
   gh.post = async (...args) => { await post(...args); throw new Error("timeout"); };
-  await assert.rejects(confirm(bridge, await push(bridge)), { code: "WRITE_UNCERTAIN" });
+  assert.equal((await confirm(bridge, await push(bridge))).recovered, true);
   assert.equal((await push(bridge)).action, "unchanged");
   assert.deepEqual(writes, ["POST"]);
+});
+
+test("uncertain edits reconcile by author and key without a second write, claim or Slack delivery", async t => {
+  const { client, gh, writes, page } = setup(t);
+  const bridge = client();
+  const read = (extra = {}) => client().invoke("handoff_pull", { ...base, request_key: input.request_key, ...extra });
+  assert.equal((await read()).publication, "not_found");
+  await confirm(bridge, await push(bridge));
+  gh.patch = async () => { writes.push("PATCH"); throw Object.assign(new Error("private"), { code: "GH_NETWORK" }); };
+  const edit = { ...input, result: "updated" };
+  await assert.rejects(confirm(bridge, await push(bridge, edit), edit), error => {
+    const message = diagnostic(error, "en");
+    assert.equal(message.code, "WRITE_UNCERTAIN");
+    assert.equal(message.reason, "GH_NETWORK");
+    assert.doesNotMatch(JSON.stringify(message), /private/);
+    return true;
+  });
+  const result = await read();
+  assert.equal(result.publication, "found");
+  assert.equal(result.handoff.result, input.result);
+  assert.equal(result.claim_key, null);
+  assert.match(result.url, /#issuecomment-1$/);
+  for (const args of [{ claim: true }, { announce: true }, { from: "alice" }])
+    await assert.rejects(read(args), { code: "INVALID_INPUT" });
+  gh.user = "bob";
+  assert.equal((await read()).publication, "not_found");
+  page.partial = true;
+  await assert.rejects(read(), { code: "PARTIAL_COMMENTS" });
+  assert.deepEqual(writes, ["POST", "PATCH"]);
 });
 
 test("PR warnings exclude the PR itself, flag missing results and honor read-only lookup", async t => {
@@ -180,6 +209,34 @@ test("Slack failure preserves GitHub success, retries and explicit acknowledgmen
   assert.deepEqual(sent, [{ text: "Linker · done · " + posted.url }]);
   for (let n = 0; n < 2; n++) assert.equal((await bridge.invoke("handoff_pull", { ...base, announce: true })).announcement_id, 2);
   assert.deepEqual(writes, ["POST", "POST"]);
+});
+
+test("Slack-only retry requires a fresh confirmation and an unchanged verified GitHub comment", async t => {
+  const { client, writes, page } = setup(t);
+  const sent = [];
+  const bridge = client({ webhook: "https://hooks.slack.com/services/example/demo/test",
+    request: async (_, options) => {
+      sent.push(JSON.parse(options.body));
+      if (sent.length === 1) throw new Error("timeout");
+      return { ok: true, text: async () => "ok" };
+    } });
+  const args = { ...input, notify_slack: true };
+  const retry = { ...args, retry_slack: true };
+  await assert.rejects(push(bridge, retry), { code: "SLACK_RETRY_MISMATCH" });
+  const first = await confirm(bridge, await push(bridge, args), args);
+  assert.equal(first.slack, "uncertain");
+  await assert.rejects(push(bridge, { ...retry, notify_slack: false }), { code: "INVALID_INPUT" });
+  await assert.rejects(push(bridge, { ...retry, result: "changed" }), { code: "SLACK_RETRY_MISMATCH" });
+  const plan = await push(bridge, retry);
+  assert.equal(plan.action, "retry_slack");
+  await assert.rejects(confirm(bridge, plan, args), { code: "PREVIEW_REQUIRED" });
+  assert.equal((await confirm(bridge, plan, retry)).slack, "sent");
+  await assert.rejects(confirm(bridge, plan, retry), { code: "PREVIEW_REQUIRED" });
+  const next = await push(bridge, retry);
+  page.items.length = 0;
+  await assert.rejects(confirm(bridge, next, retry), { code: "PREVIEW_CHANGED" });
+  assert.deepEqual(sent, Array(2).fill({ text: "Linker · done · " + first.url }));
+  assert.deepEqual(writes, ["POST"]);
 });
 
 test("MCP tools preview and publish with defaults, validation and internal errors stay private", async t => {

@@ -38,7 +38,7 @@ export function history(page, repo, target) {
     || b.comment.id - a.comment.id);
 }
 
-function inspect(page, args, login) {
+export function inspect(page, args, login) {
   if (page.partial) fail("PARTIAL_COMMENTS");
   const rows = history(page, args.repo, args.target);
   const valid = new Set(rows.map(row => row.comment.id));
@@ -55,8 +55,8 @@ function inspect(page, args, login) {
 async function mutate(operation) {
   try { return await operation(); }
   catch (error) {
-    if (["GH_PERMISSION", "GH_AUTH", "GH_RATE_LIMIT", "GH_NOT_FOUND"].includes(error.code)) throw error;
-    fail("WRITE_UNCERTAIN");
+    if (["GH_PERMISSION", "GH_AUTH", "GH_RATE_LIMIT", "GH_NOT_FOUND", "GH_UNAVAILABLE"].includes(error.code)) throw error;
+    fail("WRITE_UNCERTAIN", { reason: error.code });
   }
 }
 
@@ -68,7 +68,7 @@ async function sendSlack(webhook, url, status, request) {
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "Linker · " + status + " · " + url }),
     });
     return response.ok && (await response.text()).trim() === "ok" ? "sent" : "failed";
-  } catch { return "failed"; }
+  } catch { return "uncertain"; }
 }
 
 export function publisher({ gh, local, dir, now, lang, webhook, request, allowed, attribution }) {
@@ -79,6 +79,7 @@ export function publisher({ gh, local, dir, now, lang, webhook, request, allowed
 
   async function preview(args, prepare) {
     const { repo, target, request_key, task, result, status, handoff, agent, tests } = args;
+    if (args.retry_slack && !args.notify_slack) fail("INVALID_INPUT");
     const login = await gh.login();
     const destination = await gh.target(repo, target);
     const { existing, rows } = inspect(await gh.comments(repo, target), args, login);
@@ -92,7 +93,9 @@ export function publisher({ gh, local, dir, now, lang, webhook, request, allowed
       created_at: existing?.marker.created_at ?? new Date(now()).toISOString(),
     }, tests, lang, attribution);
     const preview_id = randomBytes(16).toString("hex");
-    const action = !existing ? "create" : sameBody(existing.comment.body, body) ? "unchanged" : "update";
+    const unchanged = sameBody(existing?.comment.body, body);
+    if (args.retry_slack && !unchanged) fail("SLACK_RETRY_MISMATCH");
+    const action = args.retry_slack ? "retry_slack" : !existing ? "create" : unchanged ? "unchanged" : "update";
     if (previews.size >= 16) previews.delete(previews.keys().next().value);
     previews.set(preview_id, { input: hash(args), body, login, marker, overlaps, url: destination.url,
       claimKey, stamp: stamp(existing?.comment), expires: now() + 600000 });
@@ -113,26 +116,45 @@ export function publisher({ gh, local, dir, now, lang, webhook, request, allowed
       const page = await gh.comments(repo, target);
       const { existing, rows } = inspect(page, args, login);
       if (marker.previous_handoff_id && !rows.some(row => row.comment.id === marker.previous_handoff_id)) fail("INVALID_PARENT");
-      if ((await local.current(repo, target))?.request_key !== plan.claimKey) fail("PREVIEW_CHANGED");
       let row = existing?.comment;
+      if (args.retry_slack) {
+        // Never POST/PATCH or release a new claim during a Slack retry.
+        if (!row || stamp(row) !== plan.stamp || !sameBody(row.body, body)) fail("PREVIEW_CHANGED");
+        const url = plan.url + "#issuecomment-" + row.id;
+        const slack = await sendSlack(webhook, url, marker.status, request);
+        return { dry_run: false, action: "retry_slack", url, comment_id: row.id, released: false, slack };
+      }
+      if ((await local.current(repo, target))?.request_key !== plan.claimKey) fail("PREVIEW_CHANGED");
       let action = "unchanged";
+      let recovered = false;
       if (!sameBody(row?.body, body)) {
         if (plan.stamp !== stamp(row)) fail("PREVIEW_CHANGED");
         action = row ? "updated" : "created";
-        row = await mutate(() => row ? gh.patch(repo, row.id, body) : gh.post(repo, target, body));
+        // One mutation only. Reconcile lost responses against the author,
+        // key, full body and (for edits) original comment ID.
+        let response, reason;
+        try {
+          response = await mutate(() => row ? gh.patch(repo, row.id, body) : gh.post(repo, target, body));
+        } catch (error) {
+          if (error.code !== "WRITE_UNCERTAIN") throw error;
+          recovered = true;
+          reason = error.reason;
+        }
         let confirmed;
         try {
           confirmed = inspect(await gh.comments(repo, target), args, login).existing?.comment;
         } catch (error) {
           if (error.code === "DUPLICATE") throw error;
-          fail("WRITE_UNCERTAIN");
+          fail("WRITE_UNCERTAIN", { reason: error.code, reset_at: error.reset_at });
         }
-        if (confirmed?.id !== row.id || !sameBody(confirmed.body, body)) fail("WRITE_UNCERTAIN");
+        if (!confirmed || (response && confirmed.id !== response.id) || (row && confirmed.id !== row.id)
+          || !sameBody(confirmed.body, body)) fail("WRITE_UNCERTAIN", { reason });
+        row = confirmed;
       }
       const url = plan.url + "#issuecomment-" + row.id;
       const released = Boolean(plan.claimKey) && await local.release(repo, target, plan.claimKey).catch(() => false);
       const slack = notify_slack && action !== "unchanged" ? await sendSlack(webhook, url, marker.status, request) : "skipped";
-      return { dry_run: false, action, url, comment_id: row.id, marker, files: marker.files, overlaps, released, slack };
+      return { dry_run: false, action, recovered, url, comment_id: row.id, marker, files: marker.files, overlaps, released, slack };
     });
   }
 

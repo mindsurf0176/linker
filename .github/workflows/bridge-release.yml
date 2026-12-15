@@ -1,0 +1,123 @@
+name: Bridge release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Prepared bridge version without v
+        required: true
+        type: string
+      publish:
+        description: Publish to npm and GitHub after checks
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+concurrency:
+  group: bridge-release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+      - name: Check version, run tests and package
+        run: |
+          test "$VERSION" = "$(node -p "require('./src/bridge/metadata.json').version")"
+          npm ci --ignore-scripts
+          npm test
+          npm run bridge:pack:release -- dist/release
+      - name: Verify public package and isolated install
+        working-directory: dist/release
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          archive="$PWD/linker-bridge-$VERSION.tgz"
+          npm publish "$archive" --dry-run --access public --ignore-scripts --tag dry-run
+          cd "$(mktemp -d)"
+          npm install --ignore-scripts --no-audit --no-fund "$archive"
+          node -e 'const p = require("./node_modules/linker-bridge/package.json"); require("node:assert")(p.version === process.env.VERSION && !p.private && !p.devDependencies && !p.main)'
+          test ! -d node_modules/electron
+          ./node_modules/.bin/linker-bridge --help
+          node --input-type=module -e '
+            import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+            import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+            import assert from "node:assert/strict";
+            import "./node_modules/linker-bridge/src/bridge/setup.js";
+            import "./node_modules/linker-bridge/src/bridge/pilot.js";
+            const client = new Client({name: "release-check", version: "1"});
+            try {
+              await client.connect(new StdioClientTransport({command: "./node_modules/.bin/linker-bridge", args: ["mcp"]}));
+              assert.equal(client.getServerVersion().version, process.env.VERSION);
+              assert.deepEqual((await client.listTools()).tools.map(t => t.name).sort(),
+                ["check_scope_overlap", "handoff_pull", "handoff_push"]);
+            } finally { await client.close(); }'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bridge
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: verify
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'mindsurf0176/linker'
+    environment: bridge-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bridge
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+      - name: Publish once and verify both downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          file="linker-bridge-$VERSION.tgz"
+          tag="v$VERSION"
+          repo="$GITHUB_REPOSITORY"
+          test "$(gh api "repos/$repo/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          refs=$(gh api "repos/$repo/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if echo "$refs" | grep -Fx "refs/tags/$tag"; then
+            echo "Tag already exists. Inspect the release before proceeding."
+            exit 1
+          fi
+          flags=(--latest=false)
+          case "$VERSION" in
+            *-beta.*) channel=beta; flags+=(--prerelease) ;;
+            *-rc.*) channel=rc; flags+=(--prerelease) ;;
+            *) channel=latest ;;
+          esac
+          registry=https://registry.npmjs.org/linker-bridge
+          curl -fsS "$registry?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -o registry.json
+          if ! jq -e --arg v "$VERSION" '.versions | has($v)' registry.json > /dev/null; then
+            npm publish "./$file" --ignore-scripts --provenance --access public --tag "$channel"
+          fi
+          # A rerun after a partial publication must match the exact uploaded bytes.
+          curl --retry 5 --retry-all-errors -fsS "$registry/-/$file?run=$GITHUB_RUN_ID" -o npm.tgz
+          cmp "$file" npm.tgz
+          curl -fsS "$registry?verify=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -o registry.json
+          jq -e --arg key "$channel" --arg v "$VERSION" '.["dist-tags"][$key] == $v' registry.json
+          gh release create "$tag" "$file" SHA256SUMS.txt --repo "$repo" --target "$GITHUB_SHA" \
+            --title "Linker Bridge $tag" --notes-file release-notes.md "${flags[@]}"
+          gh release download "$tag" --repo "$repo" --dir downloaded --pattern "$file" --pattern SHA256SUMS.txt
+          cmp "$file" "downloaded/$file"
+          cmp SHA256SUMS.txt downloaded/SHA256SUMS.txt

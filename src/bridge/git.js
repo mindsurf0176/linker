@@ -1,4 +1,5 @@
 import { inspectWorktree, readGit, shareable } from "../git-scope.js";
+import { repoSchema } from "./schema.js";
 
 const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const incomplete = () => ({ paths: [], truncated: false, partial: true, commit_count: null });
@@ -7,16 +8,19 @@ export function snapshot(root) {
   return readGit(root, inspectWorktree).catch(() => null);
 }
 
-export async function matchesOrigin(root, repo) {
-  if (typeof repo !== "string" || !/^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i.test(repo)) return false;
+export async function originRepo(root) {
   return readGit(root, async git => {
     // Reject credentials, alternate hosts, path escapes and ambiguous multiple
     // origins. Never include the local URL in an error or a handoff.
     const url = (await git("remote", "get-url", "--all", "origin")).replace(/\r?\n$/, "").toLowerCase();
     const match = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([a-z0-9-]+\/[a-z0-9_.-]+)\/?$/.exec(url);
     const slug = match?.[1].replace(/\.git$/, "");
-    return slug === repo.toLowerCase();
-  }).catch(() => false);
+    return repoSchema.safeParse(slug).success ? slug : null;
+  }).catch(() => null);
+}
+
+export async function matchesOrigin(root, repo) {
+  return repoSchema.safeParse(repo).success && await originRepo(root) === repo.toLowerCase();
 }
 
 // Verify every parent before gathering names. Rewrites, merges, shallow
