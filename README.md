@@ -48,17 +48,21 @@ Exchange results and remaining work through GitHub issue or PR comments. The bri
 
 Use Node.js 24.x from 24.22.3 or 26.x, npm and the GitHub CLI. Run `gh auth status --hostname github.com` to check your login. If needed, sign in with `gh auth login`.
 
-**Quick start with npx** — Run the setup check without a global install. The first run downloads the package from npm.
+**Install globally**
+
+If you omit the version, npm installs the version tagged `latest`. After installation, run `doctor` from the root of your GitHub checkout to check the connection.
 
 ```sh
-npx --yes linker-bridge@0.5.0-beta.4 doctor
+npm install -g linker-bridge
+linker-bridge doctor
 ```
 
-**Global install** — Pin this version with `linker-bridge@0.5.0-beta.4`.
+To pin this release, run `npm install -g linker-bridge@0.5.0-beta.4`.
+
+**Run without a global install**
 
 ```sh
-npm install -g linker-bridge@beta
-linker-bridge doctor
+npx linker-bridge doctor
 ```
 
 ### Connect your MCP client

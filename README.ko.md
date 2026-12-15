@@ -48,17 +48,21 @@
 
 Node.js 24.22.3 이상 24.x 또는 26.x, npm, GitHub CLI가 필요합니다. `gh auth status --hostname github.com`으로 로그인 상태를 확인하고, 필요하면 `gh auth login`으로 로그인하세요.
 
-**npx로 바로 실행하기** — 전역 설치 없이 실행 환경을 점검합니다. 처음 실행할 때 npm에서 패키지를 내려받습니다.
+**전역 설치**
+
+버전을 지정하지 않으면 npm의 `latest` 태그가 가리키는 버전을 설치합니다. 설치 후 GitHub 저장소 루트에서 `doctor`로 연결을 확인하세요.
 
 ```sh
-npx --yes linker-bridge@0.5.0-beta.4 doctor
+npm install -g linker-bridge
+linker-bridge doctor
 ```
 
-**전역 설치하기** — 버전을 고정하려면 `linker-bridge@0.5.0-beta.4`를 사용하세요.
+이 버전으로 고정하려면 `npm install -g linker-bridge@0.5.0-beta.4`를 실행하세요.
+
+**전역 설치 없이 실행하기**
 
 ```sh
-npm install -g linker-bridge@beta
-linker-bridge doctor
+npx linker-bridge doctor
 ```
 
 ### MCP 클라이언트 연결하기
