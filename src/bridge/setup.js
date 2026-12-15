@@ -45,7 +45,10 @@ async function worktree(cwd) {
 // silently use the original repository's posting permission.
 export async function checkBoundProject(cwd = process.cwd(), env = process.env) {
   const root = await worktree(cwd);
-  if (!root || root !== env.LINKER_BRIDGE_ROOT || !env.LINKER_BRIDGE_REPOS ||
+  // Compare native paths on both sides, including Windows short path aliases.
+  const configured = env.LINKER_BRIDGE_ROOT;
+  if (!root || !configured || !isAbsolute(configured) ||
+      await realpath(configured).catch(() => null) !== root || !env.LINKER_BRIDGE_REPOS ||
       await originRepo(root) !== env.LINKER_BRIDGE_REPOS) {
     throw Object.assign(new Error("REPO_DENIED"), { code: "REPO_DENIED" });
   }

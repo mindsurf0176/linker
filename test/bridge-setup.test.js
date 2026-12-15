@@ -8,7 +8,7 @@ import { checkBoundProject, runSetup } from "../src/bridge/setup.js";
 
 const repo = "example/shop";
 function fixture(t) {
-  const home = realpathSync(mkdtempSync(join(process.env.LINKER_TEST_TMPDIR || tmpdir(), "setup-")));
+  const home = realpathSync.native(mkdtempSync(join(process.env.LINKER_TEST_TMPDIR || tmpdir(), "setup-")));
   t.after(() => rmSync(home, { force: true, recursive: true }));
   const root = join(home, "test repo");
   const cwd = join(root, "sub");
@@ -59,7 +59,7 @@ test("init discovers a subdirectory's project, connects via stdio and requires e
   const { io, root, git, execute, registrations } = fixture(t);
   delete io.testConnection;
   const { code, report } = await execute();
-  assert.equal(code, 0);
+  assert.equal(code, 0, JSON.stringify(report.issues));
   assert.equal(report.applied, false);
   assert.equal(report.mcp, true);
   assert.equal(report.plan.env.LINKER_BRIDGE_ROOT, root);
@@ -81,6 +81,8 @@ test("init discovers a subdirectory's project, connects via stdio and requires e
   }
   assert.deepEqual(registrations, []);
   await checkBoundProject(io.cwd, report.plan.env);
+  await checkBoundProject(io.cwd, { ...report.plan.env, LINKER_BRIDGE_ROOT: root + "/." });
+  await assert.rejects(checkBoundProject(io.cwd, { ...report.plan.env, LINKER_BRIDGE_ROOT: "." }), { code: "REPO_DENIED" });
   await assert.rejects(checkBoundProject(io.cwd, { ...report.plan.env, LINKER_BRIDGE_ROOT: io.cwd }), { code: "REPO_DENIED" });
   git("remote", "set-url", "origin", "https://github.com/example/Other");
   await assert.rejects(checkBoundProject(io.cwd, report.plan.env), { code: "REPO_DENIED" });
@@ -89,7 +91,8 @@ test("init discovers a subdirectory's project, connects via stdio and requires e
 test("init rereads client settings, reuses matching registrations and refuses unknown or conflicting config", async t => {
   const { io, execute, registrations } = fixture(t);
   const args = ["--client", "both", "--yes"];
-  assert.equal((await execute(args)).report.applied, true);
+  const first = await execute(args);
+  assert.equal(first.report.applied, true, JSON.stringify(first.report.issues));
   assert.deepEqual((await execute(args)).report.clients, { codex: "same", claude: "same" });
   io.invoke = async () => ({ code: 0, stdout: JSON.stringify({ name: "linker-bridge", enabled: true, transport: { command: "other" } }) });
   assert.equal((await execute(args)).report.clients.codex, "conflict");
