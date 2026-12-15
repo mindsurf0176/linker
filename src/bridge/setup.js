@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { inspectRegistration } from "../client-registration.js";
+import { diagnoseRegistration, inspectRegistration } from "../client-registration.js";
 import { createGh } from "./gh.js";
 import { originRepo } from "./git.js";
 import metadata from "./metadata.json" with { type: "json" };
@@ -213,6 +213,27 @@ export async function runSetup(command, args, lang, {
     if (!report.mcp) issue("MCP", "브리지 설치와 Node.js 버전을 확인하세요.", "Check the bridge installation and Node.js version.");
   }
   if (!init) {
+    report.registrations = {};
+    for (const client of clients) {
+      const status = executables[client] ? await diagnoseRegistration(client,
+        args => invoke(executables[client], args, root ?? cwd), { cwd: root ?? cwd, env, root, repo: report.repo }) : "missing_cli";
+      const hints = {
+        missing_cli: tr("선택 사항입니다. 사용하려면 클라이언트 CLI를 설치하세요.", "Optional client. Install its CLI if needed."),
+        not_configured: tr("이 프로젝트에서 init --client " + client + "를 실행하세요.", "Run init --client " + client + " in this project."),
+        ready: tr("등록 경로와 프로젝트 설정을 확인했습니다. 클라이언트에서 도구 연결을 확인하세요.", "Registration paths and project settings checked. Verify tool connectivity in the client."),
+        other_project: tr("다른 프로젝트의 등록입니다. 해당 작업 폴더에서 doctor를 실행하세요.", "Registered for another project. Run doctor in that checkout."),
+        disabled: tr("클라이언트 MCP 설정에서 linker-bridge를 활성화하고 다시 시작하세요.", "Enable linker-bridge in the client's MCP settings and restart the client."),
+        moved_project: tr("등록된 작업 폴더가 없습니다. MCP 등록의 LINKER_BRIDGE_ROOT를 현재 프로젝트 경로로 수정하세요.", "Registered checkout is missing. Update LINKER_BRIDGE_ROOT in the MCP registration to the current project path."),
+        project_mismatch: tr("MCP 등록의 LINKER_BRIDGE_ROOT와 LINKER_BRIDGE_REPOS를 현재 프로젝트에 맞게 수정하세요.", "Update LINKER_BRIDGE_ROOT and LINKER_BRIDGE_REPOS in the MCP registration for this project."),
+        missing_path: tr("등록된 실행 파일이나 스크립트가 없습니다. 클라이언트의 linker-bridge 명령 경로를 수정하거나 브리지를 다시 설치하세요.", "Registered executable or script is missing. Fix the client's linker-bridge command path or reinstall the bridge."),
+        unsupported: tr("등록된 전송 방식과 명령을 직접 확인하세요. doctor는 등록 명령을 실행하지 않습니다.", "Review the registered transport and command manually. Doctor does not execute registered commands."),
+        unknown: tr("클라이언트 MCP 설정 파일의 형식과 읽기 권한을 확인하세요.", "Check the client MCP configuration format and read permissions."),
+      };
+      report.registrations[client] = { status, hint: hints[status] };
+      if (!["ready", "not_configured", "missing_cli", "other_project"].includes(status)) {
+        report.issues.push({ code: "CLIENT_REGISTRATION", client, status, message: hints[status] });
+      }
+    }
     if (!report.allowed_repos.length && !env.LINKER_BRIDGE_REPOS) report.hint = tr("기본 설정은 조회와 미리보기만 허용합니다. 게시 설정은 init을 실행하세요.",
       "Reads and previews only. Run init to configure posting.");
     const projectRequired = explicitRoot || report.allowed_repos.length;

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkBoundProject, runSetup } from "../src/bridge/setup.js";
@@ -47,12 +47,12 @@ function fixture(t) {
       return { code: 0 };
     },
   };
-  async function execute(args = [], cmd = "init") {
+  async function execute(args = [], cmd = "init", lang = "en") {
     let output;
-    const code = await runSetup(cmd, args, "en", { ...io, print: text => { output = text; } });
+    const code = await runSetup(cmd, args, lang, { ...io, print: text => { output = text; } });
     return { code, report: code === 2 ? output : JSON.parse(output) };
   }
-  return { io, execute, root, git, registrations };
+  return { io, execute, root, home, git, registrations, setCodex: value => { codex = value; } };
 }
 
 test("init discovers a subdirectory's project, connects via stdio and requires explicit consent", async t => {
@@ -166,6 +166,8 @@ test("doctor distinguishes GitHub login, repository access, and missing optional
   assert.deepEqual(report.allowed_repos, [repo]);
   assert.equal(report.repository_access, true);
   assert.deepEqual(report.clients, { codex: "missing", claude: "missing" });
+  assert.equal(report.registrations.codex.status, "missing_cli");
+  assert.equal(report.registrations.claude.status, "missing_cli");
   assert.equal((await execute()).code, 1);
   io.gh.repository = async () => { throw { code: "GH_PERMISSION" }; };
   const result = await execute([], "doctor");
@@ -173,6 +175,133 @@ test("doctor distinguishes GitHub login, repository access, and missing optional
   assert.equal(result.report.repository_access, false);
   assert.equal(result.report.issues[0].code, "GH_PERMISSION");
   assert.deepEqual(registrations, []);
+});
+
+test("doctor reports absent and installed registrations separately from CLI and its own MCP probe", async t => {
+  const { io, execute, registrations } = fixture(t);
+  const absent = await execute([], "doctor");
+  assert.equal(absent.code, 0);
+  assert.equal(absent.report.registrations.codex.status, "not_configured");
+  assert.equal(absent.report.registrations.claude.status, "not_configured");
+  assert.match(absent.report.registrations.codex.hint, /init --client codex/);
+  await execute(["--client", "both", "--yes"]);
+  const installed = await execute([], "doctor");
+  assert.equal(installed.code, 0);
+  assert.equal(installed.report.registrations.codex.status, "ready");
+  assert.equal(installed.report.registrations.claude.status, "ready");
+  io.testConnection = async () => false;
+  const failed = await execute([], "doctor");
+  assert.equal(failed.report.mcp, false);
+  assert.equal(failed.report.registrations.codex.status, "ready");
+  assert.deepEqual(failed.report.issues.map(issue => issue.code), ["MCP"]);
+  assert.deepEqual(registrations, ["codex", "claude"]);
+});
+
+test("doctor diagnoses disabled, moved, broken and unknown Codex entries without running or echoing them", async t => {
+  const { io, execute, setCodex, root, home } = fixture(t);
+  const plan = (await execute()).report.plan;
+  const entry = { type: "stdio", command: plan.command, args: plan.args, env: plan.env };
+  const register = (transport = entry, enabled = true) => setCodex({ name: "linker-bridge", enabled, transport });
+  register(entry, false);
+  let result = await execute([], "doctor");
+  assert.equal(result.code, 1);
+  assert.equal(result.report.clients.codex, "detected");
+  assert.equal(result.report.mcp, true);
+  assert.equal(result.report.registrations.codex.status, "disabled");
+  assert.match(result.report.registrations.codex.hint, /Enable linker-bridge/);
+  register({ ...entry, args: [join(root, "missing", "linker-bridge.js"), "mcp"] });
+  assert.equal((await execute([], "doctor")).report.registrations.codex.status, "missing_path");
+  register({ ...entry, command: join(root, "missing", process.platform === "win32" ? "node.exe" : "node") });
+  assert.equal((await execute([], "doctor")).report.registrations.codex.status, "missing_path");
+  register({ ...entry, command: join(root, "missing-node") });
+  assert.equal((await execute([], "doctor")).report.registrations.codex.status, "unsupported");
+  register({ ...entry, env: { ...entry.env, LINKER_BRIDGE_ROOT: join(home, "moved") } });
+  assert.equal((await execute([], "doctor")).report.registrations.codex.status, "moved_project");
+  register({ ...entry, env: { ...entry.env, LINKER_BRIDGE_REPOS: "example/other" } });
+  assert.equal((await execute([], "doctor")).report.registrations.codex.status, "project_mismatch");
+  const other = join(home, "other project");
+  mkdirSync(other);
+  register({ ...entry, env: { ...entry.env, LINKER_BRIDGE_ROOT: other } });
+  result = await execute([], "doctor");
+  assert.equal(result.code, 0);
+  assert.equal(result.report.registrations.codex.status, "other_project");
+  register({ ...entry, command: "secret-wrapper", env: { ...entry.env, TOKEN: "config-secret" } });
+  const calls = [];
+  const invoke = io.invoke;
+  io.invoke = async (executable, args, cwd) => { calls.push([executable, args]); return invoke(executable, args, cwd); };
+  result = await execute([], "doctor", "ko");
+  assert.equal(result.report.registrations.codex.status, "unsupported");
+  assert.match(result.report.registrations.codex.hint, /직접 확인/);
+  assert.doesNotMatch(JSON.stringify(result), /secret-wrapper|config-secret/);
+  assert.deepEqual(calls, [[["codex"], ["mcp", "get", "linker-bridge", "--json"]]]);
+  io.invoke = async () => ({ code: 1, stderr: "private-config-secret" });
+  result = await execute([], "doctor");
+  assert.equal(result.report.registrations.codex.status, "unknown");
+  assert.doesNotMatch(JSON.stringify(result), /private-config-secret/);
+});
+
+test("doctor accepts compatible npx, global and alternate development paths without executing registrations", async t => {
+  const { io, execute, setCodex, root, home } = fixture(t);
+  const tools = join(home, "tools");
+  mkdirSync(tools);
+  const launcher = join(tools, process.platform === "win32" ? "npx.cmd" : "npx");
+  writeFileSync(launcher, "must never run");
+  chmodSync(launcher, 0o755);
+  const direct = join(tools, process.platform === "win32" ? "linker-bridge.cmd" : "linker-bridge");
+  writeFileSync(direct, "must never run");
+  chmodSync(direct, 0o755);
+  const script = join(home, "dev", "bin", "linker-bridge.js");
+  mkdirSync(join(home, "dev", "bin"), { recursive: true });
+  writeFileSync(script, "must never run");
+  io.env.PATH = tools;
+  io.testConnection = async config => {
+    assert.notEqual(config.command, launcher);
+    assert.notEqual(config.command, direct);
+    assert.notEqual(config.args[0], script);
+    return true;
+  };
+  for (const launch of [
+    { command: launcher, args: ["--yes", "linker-bridge@0.5.0-beta.1", "mcp"] },
+    { command: "npx", args: ["-y", "linker-bridge", "mcp"] },
+    { command: direct, args: ["mcp"] },
+    { command: process.execPath, args: [script, "mcp"] },
+  ]) {
+    setCodex({ name: "linker-bridge", enabled: true, transport: { type: "stdio", ...launch, env: { LINKER_BRIDGE_ROOT: root, LINKER_BRIDGE_REPOS: repo, EXTRA: "private-secret" } } });
+    const result = await execute([], "doctor");
+    assert.equal(result.code, 0, JSON.stringify(result.report));
+    assert.equal(result.report.registrations.codex.status, "ready");
+    assert.doesNotMatch(JSON.stringify(result), /private-secret/);
+  }
+});
+
+test("doctor reads effective Claude scopes and disabled project settings without invoking Claude", async t => {
+  const { io, execute, root, home } = fixture(t);
+  const plan = (await execute()).report.plan;
+  const entry = { type: "stdio", command: plan.command, args: plan.args, env: plan.env };
+  const name = "linker-bridge";
+  const save = value => writeFileSync(join(home, ".claude.json"), JSON.stringify(value));
+  const status = async () => (await execute([], "doctor")).report.registrations.claude.status;
+  io.invoke = async ([client]) => {
+    assert.equal(client, "codex");
+    return { code: 1, stderr: "Error: No MCP server named 'linker-bridge' found." };
+  };
+  save({ mcpServers: { [name]: entry }, projects: { [join(home, "unrelated")]: { mcpServers: { [name]: { command: "unrelated" } } } } });
+  assert.equal(await status(), "ready");
+  writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { [name]: { ...entry, args: [join(home, "missing", "linker-bridge.js"), "mcp"] } } }));
+  assert.equal(await status(), "missing_path");
+  save({ projects: { [root]: { mcpServers: { [name]: entry }, disabledMcpServers: [name] } } });
+  assert.equal(await status(), "disabled");
+  save({ projects: { [root]: { mcpServers: { [name]: entry } } } });
+  assert.equal(await status(), "ready");
+  save({});
+  mkdirSync(join(root, ".claude"));
+  writeFileSync(join(root, ".claude", "settings.local.json"), JSON.stringify({ disabledMcpjsonServers: [name] }));
+  assert.equal(await status(), "disabled");
+  writeFileSync(join(home, ".claude.json"), "private-invalid-json");
+  const result = await execute([], "doctor");
+  assert.equal(result.code, 1);
+  assert.equal(result.report.registrations.claude.status, "unknown");
+  assert.doesNotMatch(JSON.stringify(result), /private-invalid-json/);
 });
 
 test("doctor refuses an unrelated bound checkout and reports missing gh separately", async t => {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderComment, parseComment } from "../src/bridge/comment.js";
 import { checkText } from "../src/bridge/redact.js";
+import { renderLegacySummary } from "../src/bridge/render.js";
 
 const repo = "demo/shop";
 const target = { kind: "pull", number: 17 };
@@ -27,6 +28,7 @@ test("handoff comments round-trip structured results with visible-only tests in 
     const handoff = parseComment(comment(body + "\n ", login.toUpperCase()), repo.toUpperCase(), target);
     assert.deepEqual(handoff.marker, marker);
     assert.equal(handoff.author_verified, true);
+    assert.equal(handoff.summary_matches, true);
     const [summary, details] = handoff.visible_summary.split("<details>");
     assert.ok(summary.startsWith(lang === "en" ? "## Blocked · 배송비 계산" : "## 진행 불가 · 배송비 계산"));
     assert.match(summary, /Added new totals[\s\S]*배송료 기준 확인[\s\S]*@receiver[\s\S]*- 재검토/);
@@ -118,6 +120,7 @@ test("prune only sorted paths to fit 8,000 code points, check even dropped paths
   assert.ok(saved.files.paths.length > 0 && saved.files.paths.length < 100);
   assert.deepEqual(saved.files.paths, [...paths].sort().slice(0, saved.files.paths.length));
   assert.deepEqual(parse(body).marker, saved);
+  assert.equal(parse(body).summary_matches, true);
   assert.equal(paths.length, 100);
   assert.equal(large.files.truncated, false);
   paths[0] = "z-" + "a".repeat(40);
@@ -133,4 +136,72 @@ test("untrusted markdown cannot add mentions, markup or headings to the generate
   assert.equal(handoff.marker.result, result);
   assert.doesNotMatch(handoff.visible_summary, /@extra|<img|\[link\]/);
   assert.match(handoff.visible_summary, /&#64;extra &lt;img/);
+  assert.equal(handoff.summary_matches, true);
+});
+
+test("summary matching accepts v1 layouts, attribution, visible-only tests and CRLF", () => {
+  const tests = ["npm test passed\nSecond line\n\n**Result** @someone </details>", "Next steps checked"];
+  for (const lang of ["ko", "en"]) {
+    for (const data of [marker, { ...marker, status: "done", agent: null, next: null,
+      remaining_work: "", blocked_points: "", files: { paths: [], truncated: false }, evidence: [] },
+    { ...marker, status: "cancelled", files: { paths: ["a`b.js", "src/view.js"], truncated: true } },
+    { ...marker, result: "LINKERVISIBLETESTPLACEHOLDER\nMultiline result",
+      blocked_points: "Check\nAgain", remaining_work: "Check\nThen verify" }]) {
+      for (const results of [[], tests, Array(10).fill("passed")]) {
+        for (const attribution of ["", "[AI:Codex for 예시]"]) {
+          const current = renderComment(data, results, lang, attribution).body;
+          const legacy = (attribution ? attribution + "\n\n" : "") +
+            renderLegacySummary(data, results, lang) + "\n\n<!-- linker:handoff " + JSON.stringify(data) + " -->";
+          for (const body of [current, legacy]) {
+            assert.equal(parse(body).summary_matches, true, body);
+            assert.equal(parse(body.replaceAll("\n", "\r\n")).summary_matches, true);
+            const editedTests = body.replace("npm test passed", "npm test failed");
+            assert.equal(parse(editedTests).summary_matches, true);
+          }
+        }
+      }
+    }
+  }
+  // Valid v1 markers remain readable even when the visible format is unknown.
+  const unknown = parse(wrap(JSON.stringify(marker)));
+  assert.equal(unknown.summary_matches, false);
+  assert.equal(unknown.visible_summary, "Summary");
+  assert.deepEqual(unknown.marker, marker);
+});
+
+test("visible edits and marker-only edits flag drift without discarding either surface", () => {
+  for (const lang of ["ko", "en"]) {
+    const modern = renderComment(marker, ["passed"], lang, "[AI:Codex for 예시]").body;
+    const legacy = renderLegacySummary(marker, ["passed"], lang) +
+      "\n\n<!-- linker:handoff " + JSON.stringify(marker) + " -->";
+    for (const body of [modern, legacy]) {
+      const end = body.lastIndexOf("\n\n<!-- linker:handoff ");
+      const visible = body.slice(0, end), tail = body.slice(end);
+      const edits = [
+        visible.replace("Added new totals.", "Added wrong totals."),
+        visible.replace("재검토", "배포"),
+        visible.replace("배송료 기준 확인", "문제 해결"),
+        visible.replace(lang === "ko" ? "진행 불가" : "Blocked", lang === "ko" ? "완료" : "Done"),
+        visible.replace("@receiver", "@another"),
+        visible.replace("배송비 계산", "결제 계산"),
+        visible + "\n\nAdditional result",
+      ];
+      for (const changed of edits) {
+        const parsed = parse(changed + tail);
+        assert.equal(parsed.summary_matches, false, changed);
+        assert.equal(parsed.author_verified, true);
+        assert.deepEqual(parsed.marker, marker);
+        assert.equal(parsed.visible_summary, changed);
+      }
+      for (const patch of [{ result: "Different result" }, { status: "done" },
+        { remaining_work: "배포" }, { blocked_points: "" }, { next: null },
+        { files: { paths: [], truncated: true } }, { evidence: [] }]) {
+        const changed = visible + "\n\n<!-- linker:handoff " + JSON.stringify({ ...marker, ...patch }) + " -->";
+        const parsed = parse(changed);
+        assert.equal(parsed.summary_matches, false, JSON.stringify(patch));
+        assert.deepEqual(parsed.marker, { ...marker, ...patch });
+        assert.equal(parsed.visible_summary, visible);
+      }
+    }
+  }
 });

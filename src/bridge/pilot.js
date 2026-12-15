@@ -7,6 +7,7 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { z } from "zod";
 import { originRepo } from "./git.js";
 
+const minimumTargets = 5;
 const criteria = {
   team: ["다른 계정·기기에서 양방향 인계", "Round trip across accounts and devices"],
   agents: ["Codex와 Claude Code의 인계 결과 일치", "Codex and Claude Code agree on the handoff"],
@@ -173,18 +174,21 @@ export function summarizePilot(events) {
     observations: records.length, unique_targets: latest.length, passed_targets: passed.length,
     pending_readability: latest.filter(e => e.readable === null).length,
     elapsed_days: days, setup_seconds: seconds, manual_checks: checks, samples,
-    checklist_complete: passed.length >= 5 && passed.length === latest.length && days >= 14 &&
+    checklist_complete: passed.length >= minimumTargets && passed.length === latest.length && days >= 14 &&
       seconds !== null && seconds <= 180 && Object.values(checks).every(Boolean),
   };
 }
 
 function report(summary, en) {
   const { observations, unique_targets, passed_targets, elapsed_days, setup_seconds, manual_checks, samples } = summary;
+  const rate = unique_targets ? " (" + Math.round(100 * passed_targets / unique_targets) + "%)" : "";
   const state = v => v === null ? (en ? "pending" : "미확인") : v ? (en ? "pass" : "통과") : (en ? "fail" : "미통과");
   const lines = [
     en ? "Local pilot checklist (includes self-reported results)" : "로컬 실사용 체크리스트 (직접 평가한 항목 포함)",
-    en ? `Observations ${observations} · distinct PRs/issues ${unique_targets} · passed ${passed_targets}/5 · span ${elapsed_days}/14 days`
-      : `기록 ${observations}회 · PR·이슈 ${unique_targets}건 · 통과 ${passed_targets}/5건 · 사용 기간 ${elapsed_days}/14일`,
+    en ? `Observations ${observations} · PRs/issues passed ${passed_targets}/${unique_targets}${rate} · span ${elapsed_days}/14 days`
+      : `기록 ${observations}회 · PR·이슈 통과 ${passed_targets}/${unique_targets}건${rate} · 사용 기간 ${elapsed_days}/14일`,
+    en ? `Goal: at least ${minimumTargets} distinct PRs/issues, all passing`
+      : `목표 · 서로 다른 PR·이슈 최소 ${minimumTargets}건, 전부 통과`,
     (en ? "Install to first pull" : "설치부터 첫 인수까지") + " " + (setup_seconds ?? "–") + "/180s",
   ];
   for (const sample of samples) {

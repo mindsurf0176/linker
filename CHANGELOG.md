@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.5.0-beta.5 - 2026-12-15
+
+- Report each Codex and Claude Code registration in `doctor` under `registrations` as ready, missing, disabled, moved or pointing at another project, with a fix hint. CLI detection and the local self-test keep their meaning. Doctor only reads client settings and never starts the registered command.
+- Compare the visible handoff summary with its handoff data. `handoff_pull` returns `summary_matches` and, on a mismatch, shows both versions, sets `partial`, and refuses to claim, announce or reply until the author corrects the comment.
+- Stop publishing with `PREVIEW_CHANGED` when the handoff, PR commit, overlapping paths, target state or discussion changed after the preview. The approved body is never replaced silently.
+- Order handoffs by their latest GitHub edit and apply `since` to that time. The pilot checklist shows passed targets against all distinct targets with the minimum goal on its own line.
+
 ## 0.5.0-beta.4 - 2026-12-15
 
 - Check for new or edited GitHub discussion comments after a handoff. `handoff_pull` reports the count and links to the most recent update without copying its contents.

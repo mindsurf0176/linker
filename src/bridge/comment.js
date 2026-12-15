@@ -65,6 +65,27 @@ function stringCount(json) {
   return json.match(/"(?:[^"\\]|\\.)*"/g)?.length ?? 0;
 }
 
+function summaryMatches(summary, marker) {
+  // Attribution and tests have no marker counterpart. Allow only the supported
+  // byline and the renderer's test slot; compare every other visible field.
+  const visible = summary.replace(/^\[AI:[\p{L}\p{N} ._-]{1,32} for [\p{L}\p{N} ._-]{1,48}\]\n\n/u, "");
+  const normalized = visible.replace(/<summary>Tests \((?:[1-9]|10)\)/, "<summary>Tests (1)")
+    .replace(/<summary>검증 (?:[1-9]|10)건/, "<summary>검증 1건");
+  for (const lang of ["ko", "en"]) {
+    for (const render of [renderSummary, renderLegacySummary]) {
+      const canonical = tests => render(marker, tests, lang).replaceAll("\r\n", "\n").trimEnd();
+      if (visible === canonical([])) return true;
+      // NUL is forbidden in marker fields. Use it to locate the test slot
+      // without turning untrusted comment text into a regular expression.
+      const [before, after] = canonical(["\0"]).split("\0");
+      if (!normalized.startsWith(before) || !normalized.endsWith(after)) continue;
+      const tests = normalized.slice(before.length, normalized.length - after.length);
+      if (tests && !tests.includes("**") && !tests.includes("</details>")) return true;
+    }
+  }
+  return false;
+}
+
 export function parseComment(comment, repo, target) {
   try {
     const body = comment.body;
@@ -85,7 +106,7 @@ export function parseComment(comment, repo, target) {
     if (stringCount(json) !== stringCount(JSON.stringify(data))) return null;
     if (marker.repo.toLowerCase() !== repo.toLowerCase() || marker.target.kind !== target.kind ||
       marker.target.number !== target.number || marker.from.toLowerCase() !== comment.user.login.toLowerCase()) return null;
-    return { marker, visible_summary, author_verified: true };
+    return { marker, visible_summary, author_verified: true, summary_matches: summaryMatches(visible_summary, marker) };
   } catch {
     // A malformed comment must not prevent reading other valid handoffs.
     return null;

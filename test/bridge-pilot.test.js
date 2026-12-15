@@ -22,10 +22,10 @@ function fixture(t) {
       close: async () => calls.push("closed"),
     }),
   };
-  async function run(command, expected = 0) {
+  async function run(command, expected = 0, lang = "en") {
     const lines = [];
     const log = s => lines.push(s);
-    const code = await runPilot(command.split(" "), "en", { ...context, log, error: log });
+    const code = await runPilot(command.split(" "), lang, { ...context, log, error: log });
     assert.equal(code, expected, command + " " + lines.join("\n"));
     return lines.join("\n");
   }
@@ -62,11 +62,13 @@ test("pilot records only local metrics about verified read-only pulls and keeps 
 
 test("pilot keeps failures visible and counts repeated edits once, even across the two week window", async t => {
   const { data, record, run, status, days } = fixture(t);
+  assert.doesNotMatch(await run("status"), /NaN|Infinity|100%/);
   await run("setup 181");
   for (const key of Object.keys((await status()).manual_checks)) await run("check " + key + " pass");
   for (let n = 1; n <= 5; n++) await record(n);
   await run("record issue 6 --copies 1 --secrets 1 --readable no --complete no");
   assert.match(await run("status"), /secrets=1/);
+  assert.match(await run("status"), /passed 5\/6 \(83%\).*\nGoal: at least 5/);
   const retry = () => run("record issue 6 --copies 0 --secrets 0 --readable yes --complete yes");
   data.partial = true;
   await retry();
@@ -81,6 +83,7 @@ test("pilot keeps failures visible and counts repeated edits once, even across t
   await retry();
   const current = await status();
   assert.equal(current.unique_targets, 6);
+  assert.match(await run("status", 0, "ko"), /통과 6\/6건 \(100%\).*\n목표 .*최소 5건/);
   assert.equal(current.observations, 9);
   assert.equal(current.elapsed_days, 14);
   assert.equal(current.checklist_complete, true);

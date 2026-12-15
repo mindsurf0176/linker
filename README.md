@@ -36,13 +36,13 @@
 
 <a id="bridge"></a>
 
-## GitHub handoff bridge v0.5.0-beta.4
+## GitHub handoff bridge v0.5.0-beta.5
 
 Exchange results and remaining work through GitHub issue or PR comments. The bridge runs independently of the v0.4.0 desktop app.
 
-**[Download Bridge v0.5.0-beta.4 from GitHub (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.4/linker-bridge-0.5.0-beta.4.tgz)** · [Release notes](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.4) · [SHA-256 checksums](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.4/SHA256SUMS.txt)
+**[Download Bridge v0.5.0-beta.5 from GitHub (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.5/linker-bridge-0.5.0-beta.5.tgz)** · [Release notes](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.5) · [SHA-256 checksums](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.5/SHA256SUMS.txt)
 
-[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.4) · [Download from npm (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.4.tgz) · [Changelog](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
+[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.5) · [Download from npm (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.5.tgz) · [Changelog](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
 
 ### Install via npm
 
@@ -57,7 +57,7 @@ npm install -g linker-bridge
 linker-bridge doctor
 ```
 
-To pin this release, run `npm install -g linker-bridge@0.5.0-beta.4`.
+To pin this release, run `npm install -g linker-bridge@0.5.0-beta.5`.
 
 **Run without a global install**
 
@@ -74,7 +74,7 @@ Add this stdio server to your MCP client. Replace `/absolute/path/to/project` wi
   "mcpServers": {
     "linker-bridge": {
       "command": "npx",
-      "args": ["--yes", "linker-bridge@0.5.0-beta.4", "mcp"],
+      "args": ["--yes", "linker-bridge@0.5.0-beta.5", "mcp"],
       "env": {
         "LINKER_BRIDGE_ROOT": "/absolute/path/to/project",
         "LINKER_BRIDGE_REPOS": "owner/project",
@@ -108,9 +108,13 @@ linker-bridge init --client codex
 
 Choose `codex`, `claude` or `both`. Review the repository and client scope before confirming. For unattended registration, specify both `--client` and `--yes`. Codex registers the server at user scope and Claude Code at local project scope. Start your client in the selected worktree. Automatic registrations check the worktree and GitHub origin at startup and refuse conflicting entries. Restart the client after registration and check that all three tools appear.
 
+`doctor` reports each client registration separately from CLI detection under `registrations`: `ready`, `missing_cli`, `not_configured`, `disabled`, `moved_project`, `other_project`, `project_mismatch`, `missing_path`, `unsupported` or `unknown`, each with a hint. A disabled, moved or broken registration adds a `CLIENT_REGISTRATION` issue. Doctor only reads client settings and never starts the registered command.
+
 ### Recover a handoff
 
 If GitHub delivery is uncertain, call `handoff_pull` with only the original `repo`, `target` and `request_key`. This checks your own publication without claiming work. Compare the returned handoff with the preview before retrying. For a failed Slack alert, check the channel first. To resend only the alert, preview the original `handoff_push` with `notify_slack: true` and `retry_slack: true`, then confirm with a fresh `preview_id` and `dry_run: false` after approval.
+
+If the handoff, PR commit, overlapping paths or discussion change after a preview, publishing stops with `PREVIEW_CHANGED`. Review the changes and approve a new preview.
 
 ### Track a pilot
 
@@ -123,7 +127,7 @@ Record the measured seconds from installation to the first pull with `pilot setu
 
 ### Read and assess a handoff
 
-Read the outcome, constraints and next steps at the top of the comment. Expand the details for checks, file paths and evidence. If your project requires an AI byline, set `LINKER_BRIDGE_ATTRIBUTION` before running `init` and review the public text in the registration preview.
+Read the outcome, constraints and next steps at the top of the comment. Expand the details for checks, file paths and evidence. If someone edits the visible text so it no longer matches the handoff data, `handoff_pull` returns `summary_matches: false` with both versions and marks the result `partial`. It won't claim, announce or accept a reply until the author corrects the comment. If your project requires an AI byline, set `LINKER_BRIDGE_ATTRIBUTION` before running `init` and review the public text in the registration preview.
 
 Use `--readable pending` with `pilot record` while waiting for a reader. Ask whether the comment alone explains the outcome and next steps. Use the rating ID from `pilot status` to run `linker-bridge pilot rate <rating_id> yes` or replace `yes` with `no`. The assessment keeps the original observation count and time span.
 

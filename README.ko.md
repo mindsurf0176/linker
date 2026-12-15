@@ -36,13 +36,13 @@
 
 <a id="bridge"></a>
 
-## GitHub 인계 브리지 v0.5.0-beta.4
+## GitHub 인계 브리지 v0.5.0-beta.5
 
 에이전트가 GitHub 이슈·PR 댓글로 작업 결과와 남은 일을 주고받습니다. 브리지는 v0.4.0 데스크톱 앱과 별도로 실행합니다.
 
-**[GitHub에서 브리지 v0.5.0-beta.4 다운로드 (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.4/linker-bridge-0.5.0-beta.4.tgz)** · [릴리스 노트](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.4) · [SHA-256 체크섬](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.4/SHA256SUMS.txt)
+**[GitHub에서 브리지 v0.5.0-beta.5 다운로드 (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.5/linker-bridge-0.5.0-beta.5.tgz)** · [릴리스 노트](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.5) · [SHA-256 체크섬](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.5/SHA256SUMS.txt)
 
-[npm 패키지](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.4) · [npm에서 다운로드 (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.4.tgz) · [변경 이력](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [스펙](docs/v0.5-handoff-bridge.md)
+[npm 패키지](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.5) · [npm에서 다운로드 (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.5.tgz) · [변경 이력](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [스펙](docs/v0.5-handoff-bridge.md)
 
 ### npm으로 설치하기
 
@@ -57,7 +57,7 @@ npm install -g linker-bridge
 linker-bridge doctor
 ```
 
-이 버전으로 고정하려면 `npm install -g linker-bridge@0.5.0-beta.4`를 실행하세요.
+이 버전으로 고정하려면 `npm install -g linker-bridge@0.5.0-beta.5`를 실행하세요.
 
 **전역 설치 없이 실행하기**
 
@@ -74,7 +74,7 @@ MCP 클라이언트의 stdio 설정에 다음 예시를 추가하세요. `/absol
   "mcpServers": {
     "linker-bridge": {
       "command": "npx",
-      "args": ["--yes", "linker-bridge@0.5.0-beta.4", "mcp"],
+      "args": ["--yes", "linker-bridge@0.5.0-beta.5", "mcp"],
       "env": {
         "LINKER_BRIDGE_ROOT": "/absolute/path/to/project",
         "LINKER_BRIDGE_REPOS": "owner/project",
@@ -108,9 +108,13 @@ linker-bridge init --client codex
 
 `codex`, `claude`, `both` 중 하나를 선택하고 저장소와 등록 범위를 확인한 뒤 승인하세요. 비대화식 등록에는 `--client`와 `--yes`가 모두 필요합니다. Codex는 사용자 설정에, Claude Code는 해당 프로젝트의 로컬 설정에 등록합니다. 기존 설정과 충돌하면 덮어쓰지 않습니다. 자동 등록한 브리지는 시작할 때 작업 폴더와 GitHub 원격 주소를 확인합니다. 선택한 작업 폴더에서 클라이언트를 다시 시작하고 도구 3개가 표시되는지 확인하세요.
 
+`doctor`는 CLI 설치 여부와 별도로 클라이언트별 등록 상태를 `registrations`에 표시합니다. 상태는 `ready`, `missing_cli`, `not_configured`, `disabled`, `moved_project`, `other_project`, `project_mismatch`, `missing_path`, `unsupported`, `unknown` 중 하나이며 해결 방법을 함께 안내합니다. 등록이 꺼졌거나 옮겨졌거나 손상되면 `CLIENT_REGISTRATION` 문제로 보고합니다. 클라이언트 설정만 읽고 등록된 명령은 실행하지 않습니다.
+
 ### 인계 복구
 
 GitHub 게시 여부가 불확실하면 기존 `repo`, `target`, `request_key`만 넣어 `handoff_pull`을 호출하세요. 작업을 인수하지 않고 본인의 게시 결과를 확인합니다. 반환된 인계와 미리보기를 대조한 뒤 재시도 여부를 결정하세요. Slack 알림만 실패했다면 먼저 채널을 확인하세요. 알림을 다시 보내려면 기존 `handoff_push` 입력에 `notify_slack: true`와 `retry_slack: true`를 설정해 미리 보고, 승인 후 새 `preview_id`와 `dry_run: false`를 전달하세요.
+
+미리보기 후 인계·PR 커밋·겹치는 경로·대화가 바뀌면 `PREVIEW_CHANGED`로 게시를 중단합니다. 바뀐 내용을 확인하고 새 미리보기를 승인받으세요.
 
 ### 실사용 기록
 
@@ -123,7 +127,7 @@ linker-bridge pilot --help
 
 ### 인계 댓글과 독자 평가
 
-댓글 상단에서 결과와 주의할 점, 다음 할 일을 확인하세요. 검증 내역·파일 경로·근거는 아래에서 펼쳐 볼 수 있습니다. 댓글 첫 줄에 AI 작성자 표기가 필요하다면 `init` 실행 전에 `LINKER_BRIDGE_ATTRIBUTION`을 설정하고 등록 미리보기에서 문구를 확인하세요.
+댓글 상단에서 결과와 주의할 점, 다음 할 일을 확인하세요. 검증 내역·파일 경로·근거는 아래에서 펼쳐 볼 수 있습니다. 누군가 본문을 고쳐 인계 데이터와 달라지면 `handoff_pull`은 `summary_matches: false`와 두 내용을 함께 반환하고 결과를 `partial`로 표시합니다. 원작성자가 댓글을 정정할 때까지 인수·공지·답신을 진행하지 않습니다. 댓글 첫 줄에 AI 작성자 표기가 필요하다면 `init` 실행 전에 `LINKER_BRIDGE_ATTRIBUTION`을 설정하고 등록 미리보기에서 문구를 확인하세요.
 
 아직 독자 피드백이 없다면 `pilot record`에 `--readable pending`을 사용하세요. 독자가 본문만 읽고 결과와 다음 행동을 이해했는지 확인한 뒤 `pilot status`에 나온 평가 ID로 `linker-bridge pilot rate <rating_id> yes` 또는 `no`를 입력하세요. 평가를 나중에 추가해도 관측 횟수와 사용 기간은 그대로입니다.
 

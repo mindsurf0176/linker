@@ -5,7 +5,7 @@ import { overlaps } from "../handoff.js";
 import { normalizeLang } from "../i18n.js";
 import { createGh } from "./gh.js";
 import { createLocal } from "./local.js";
-import { fail, history, inspect, publisher } from "./publish.js";
+import { activityTime, fail, history, inspect, publisher } from "./publish.js";
 import { checkText } from "./redact.js";
 import { schemas, repoSchema } from "./schema.js";
 
@@ -123,16 +123,22 @@ export function createBridge({ gh = createGh(), dir = join(homedir(), ".local", 
     try { checkText(destination.title); } catch { destination.title = null; }
     const page = await gh.comments(repo, target);
     const rows = request_key ? [] : history(page, repo, target).filter(({ marker, comment }) =>
-      (!from || marker.from.toLowerCase() === from.toLowerCase()) && (!since || Date.parse(comment.created_at) >= Date.parse(since)));
+      (!from || marker.from.toLowerCase() === from.toLowerCase()) && (!since || activityTime(comment) >= Date.parse(since)));
     const selected = request_key ? inspect(page, args, await gh.login()).existing : rows[0];
+    const summary_matches = selected?.summary_matches ?? null;
+    const mismatch = summary_matches === false;
+    const guidance = mismatch ? (lang === "en"
+      ? "The visible summary and handoff data disagree. Check the original GitHub comment before proceeding. "
+      : "댓글 본문과 인계 데이터가 일치하지 않습니다. 진행 전에 GitHub 원문을 확인하세요. ") + notice : notice;
     if (announce && page.partial) fail("PARTIAL_COMMENTS");
     if (announce && !selected) fail("INVALID_PARENT");
+    if (announce && mismatch) fail("SUMMARY_MISMATCH");
     const handoff = selected ? { ...selected.marker, comment_id: selected.comment.id,
       created_at: selected.comment.created_at, updated_at: selected.comment.updated_at, author_verified: true } : null;
     if (request_key) return {
       publication: selected ? "found" : "not_found", handoff, visible_summary: selected?.visible_summary ?? null,
       url: selected ? destination.url + "#issuecomment-" + selected.comment.id : null,
-      claim_key: null, announcement_id: null, notice,
+      claim_key: null, announcement_id: null, notice: guidance, summary_matches, partial: mismatch,
     };
     const comments = discussionSince(page, handoff, destination.url);
     const remote = target.kind === "pull" ? await gh.files(repo, target.number) : null;
@@ -149,17 +155,17 @@ export function createBridge({ gh = createGh(), dir = join(homedir(), ".local", 
     const warnings = await compare(repo, resources, { target });
     if (!args.paths && files.truncated) warnings.partial = true;
     let record;
-    if (claim) {
+    if (claim && !mismatch) {
       record = await local.claim(repo, target, resources, matching ? await local.snapshot() : null);
       parents.set(scope, { key: record.request_key, id: handoff?.comment_id ?? null });
     }
     const announcement = announce ? await publish.announce(repo, target, handoff?.comment_id) : null;
-    return { target: destination, notice: [...updateNotice(lang, comments, head), notice].join(" "),
+    return { target: destination, notice: [...updateNotice(lang, comments, head), guidance].join(" "), summary_matches,
       comments_since_handoff: comments, pr_head: head,
       handoff, visible_summary: selected?.visible_summary ?? null,
       older_handoffs: Math.max(0, rows.length - 1), pr_files: pr, changes_since_handoff: changes,
       overlaps: warnings, claim_key: record?.request_key ?? null, announcement_id: announcement,
-      partial: Boolean(page.partial || comments?.partial || files.truncated || changes?.partial || changes?.truncated || warnings.partial) };
+      partial: Boolean(mismatch || page.partial || comments?.partial || files.truncated || changes?.partial || changes?.truncated || warnings.partial) };
   }
 
   async function prepare(args, existing, scope) {
@@ -184,10 +190,12 @@ export function createBridge({ gh = createGh(), dir = join(homedir(), ".local", 
       files = existing.files;
       Object.assign(git, existing.git);
     } else files = { paths: [], truncated: true };
+    const remote = target.kind === "pull" ? await gh.files(repo, target.number) : null;
     const warnings = await compare(repo, files.paths.map(file), { target });
     warnings.partial ||= files.truncated;
     const parent = parents.get(scope);
     return { files, git, overlaps: warnings, claimKey: claim?.request_key,
+      pr_head: remote?.head_sha ?? null, pr_files: remote && publicFiles(remote),
       parent: claim && parent?.key === claim.request_key ? parent.id : undefined };
   }
 

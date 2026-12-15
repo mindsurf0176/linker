@@ -182,6 +182,82 @@ test("PR head is compared with the handoff independently of local Git and commen
   assert.match((await read()).notice, /1 new or edited comment.*pull\/42#issuecomment-2.*PR head differs/);
 });
 
+test("editing a selected parent after preview stops a reply even within the same second", async t => {
+  const { client, gh, writes } = setup(t);
+  const bridge = client();
+  await confirm(bridge, await push(bridge));
+  gh.user = "bob";
+  const reply = { ...input, request_key: "reply", previous_handoff_id: 1 };
+  const plan = await push(bridge, reply);
+  gh.user = "alice";
+  const stop = { ...input, status: "blocked", result: "Stop" };
+  await confirm(bridge, await push(bridge, stop), stop);
+  gh.user = "bob";
+  await assert.rejects(confirm(bridge, plan, reply), { code: "PREVIEW_CHANGED" });
+  assert.deepEqual(writes, ["POST", "PATCH"]);
+  await assert.rejects(confirm(bridge, plan, reply), { code: "PREVIEW_REQUIRED" });
+  assert.equal((await confirm(bridge, await push(bridge, reply), reply)).action, "created");
+});
+
+test("new handoffs, changed PR heads and new overlaps require another review before writing", async t => {
+  const { client, gh, pulls, writes } = setup(t);
+  const bridge = client();
+  const args = { ...input, target: { kind: "pull", number: 42 }, paths: ["src/code.js"] };
+  const preview = () => push(bridge, args);
+  const reject = plan => assert.rejects(confirm(bridge, plan, args), { code: "PREVIEW_CHANGED" });
+  const first = await preview();
+  gh.files = async () => ({ paths: args.paths, truncated: false, head_sha: "b".repeat(40) });
+  await reject(first);
+  const second = await preview();
+  pulls.items.push({ number: 43, paths: args.paths, truncated: false });
+  await reject(second);
+  assert.deepEqual(writes, []);
+  const third = await preview();
+  assert.equal(third.overlaps.items[0].number, 43);
+  const other = { ...args, request_key: "other" };
+  await confirm(bridge, await push(bridge, other), other);
+  await reject(third);
+  assert.deepEqual(writes, ["POST"]);
+});
+
+test("edited handoffs use GitHub update time for ordering and inclusive since queries", async t => {
+  const { client, tick, page } = setup(t);
+  const bridge = client();
+  const send = async args => confirm(bridge, await push(bridge, args), args);
+  await send(input);
+  tick(1000);
+  await send({ ...input, request_key: "second" });
+  tick(1000);
+  await send({ ...input, result: "edited" });
+  const read = since => bridge.invoke("handoff_pull", { ...base, claim: false, since });
+  assert.equal((await read()).handoff.comment_id, 1);
+  const edited = await read(page.items[0].updated_at);
+  assert.equal(edited.handoff.result, "edited");
+  assert.notEqual(edited.handoff.created_at, edited.handoff.updated_at);
+  assert.equal(edited.older_handoffs, 0);
+  assert.equal((await read("2026-12-14T00:00:03Z")).handoff, null);
+});
+
+test("summary drift is visible on both read paths and cannot silently claim or announce", async t => {
+  const { client, page, writes } = setup(t);
+  const bridge = client();
+  await confirm(bridge, await push(bridge));
+  const read = extra => bridge.invoke("handoff_pull", { ...base, ...extra });
+  assert.equal((await read({ claim: false })).summary_matches, true);
+  page.items[0].body = page.items[0].body.replace(input.result, "중단");
+  for (const result of [await read(), await read({ request_key: input.request_key })]) {
+    assert.equal(result.summary_matches, false);
+    assert.equal(result.handoff.author_verified, true);
+    assert.equal(result.partial, true);
+    assert.equal(result.claim_key, null);
+    assert.match(result.visible_summary, /중단/);
+    assert.match(result.notice, /본문.*일치하지/);
+  }
+  await assert.rejects(read({ announce: true }), { code: "SUMMARY_MISMATCH" });
+  await assert.rejects(push(bridge, { ...input, request_key: "reply" }), { code: "SUMMARY_MISMATCH" });
+  assert.deepEqual(writes, ["POST"]);
+});
+
 test("previews bind payload, connection, time, target, author and prior comment", async t => {
   const { client, gh, page, tick, writes } = setup(t);
   const bridge = client();

@@ -11,6 +11,18 @@ const sameBody = (actual, expected) => actual?.replaceAll("\r\n", "\n") === expe
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const stamp = row => row && hash([row.id, row.updated_at, row.body]);
 
+export function activityTime(row) {
+  const updated = Date.parse(row.updated_at);
+  return Number.isFinite(updated) ? updated : Date.parse(row.created_at);
+}
+
+// An explicit reply can refer to an older handoff. Track both that revision
+// and the most recent handoff so a new reply also invalidates approval.
+function discussionStamp(rows, parentId) {
+  const parent = rows.find(row => row.comment.id === parentId);
+  return hash([stamp(parent?.comment), stamp(rows[0]?.comment)]);
+}
+
 // A machine-local lock serializes writes through cooperating adapters. It is
 // not a GitHub transaction. Check the remote again after any mutation.
 async function locked(dir, scope, operation) {
@@ -34,7 +46,7 @@ export function history(page, repo, target) {
     const parsed = parseComment(comment, repo, target);
     if (parsed) rows.push({ ...parsed, comment });
   }
-  return rows.sort((a, b) => Date.parse(b.comment.created_at) - Date.parse(a.comment.created_at)
+  return rows.sort((a, b) => activityTime(b.comment) - activityTime(a.comment)
     || b.comment.id - a.comment.id);
 }
 
@@ -83,13 +95,19 @@ export function publisher({ gh, local, dir, now, lang, webhook, request, allowed
     const login = await gh.login();
     const destination = await gh.target(repo, target);
     const { existing, rows } = inspect(await gh.comments(repo, target), args, login);
-    const { files, git, overlaps, parent, claimKey } = await prepare(existing?.marker);
+    const scope = await prepare(existing?.marker);
+    const { files, git, overlaps, parent, claimKey } = scope;
     const previous = existing ? existing.marker.previous_handoff_id
       : parent === undefined ? rows[0]?.comment.id : parent;
-    if (previous && !args.previous_handoff_id && !rows.some(row => row.comment.id === previous)) fail("INVALID_PARENT");
+    const parentId = args.previous_handoff_id ?? previous ?? null;
+    if (parentId) {
+      const source = rows.find(row => row.comment.id === parentId);
+      if (!source) fail("INVALID_PARENT");
+      if (!args.retry_slack && source.summary_matches === false) fail("SUMMARY_MISMATCH");
+    }
     const { body, marker } = renderComment({
       v: 1, repo, target, request_key, task, result, status, ...handoff, from: login, agent: agent ?? null, files, git,
-      previous_handoff_id: args.previous_handoff_id ?? previous ?? null,
+      previous_handoff_id: parentId,
       created_at: existing?.marker.created_at ?? new Date(now()).toISOString(),
     }, tests, lang, attribution, existing?.comment.body);
     const preview_id = randomBytes(16).toString("hex");
@@ -98,9 +116,10 @@ export function publisher({ gh, local, dir, now, lang, webhook, request, allowed
     const action = args.retry_slack ? "retry_slack" : !existing ? "create" : unchanged ? "unchanged" : "update";
     if (previews.size >= 16) previews.delete(previews.keys().next().value);
     previews.set(preview_id, { input: hash(args), body, login, marker, overlaps, url: destination.url,
-      claimKey, stamp: stamp(existing?.comment), expires: now() + 600000 });
+      claimKey, stamp: stamp(existing?.comment), discussion: discussionStamp(rows, parentId),
+      scope: hash(scope), existing: existing?.marker, state: destination.state, expires: now() + 600000 });
     return { dry_run: true, preview_id, action, body, marker, files: marker.files, overlaps,
-      can_publish: allowed.has(repo), notify_slack: args.notify_slack };
+      pr_head: scope.pr_head, can_publish: allowed.has(repo), notify_slack: args.notify_slack };
   }
 
   async function push(args, prepare) {
@@ -112,7 +131,11 @@ export function publisher({ gh, local, dir, now, lang, webhook, request, allowed
     previews.delete(preview_id);
     const { body, login, marker, overlaps } = plan;
     return locked(dir, [repo, target, login.toLowerCase(), request_key], async () => {
-      if ((await gh.target(repo, target)).url !== plan.url || !same(await gh.login(), login)) fail("PREVIEW_CHANGED");
+      // Recompute the review inputs but never silently replace the approved body.
+      if (!args.retry_slack && hash(await prepare(plan.existing)) !== plan.scope) fail("PREVIEW_CHANGED");
+      const destination = await gh.target(repo, target);
+      if (destination.url !== plan.url || (!args.retry_slack && destination.state !== plan.state)
+        || !same(await gh.login(), login)) fail("PREVIEW_CHANGED");
       const page = await gh.comments(repo, target);
       const { existing, rows } = inspect(page, args, login);
       if (marker.previous_handoff_id && !rows.some(row => row.comment.id === marker.previous_handoff_id)) fail("INVALID_PARENT");
@@ -128,7 +151,8 @@ export function publisher({ gh, local, dir, now, lang, webhook, request, allowed
       let action = "unchanged";
       let recovered = false;
       if (!sameBody(row?.body, body)) {
-        if (plan.stamp !== stamp(row)) fail("PREVIEW_CHANGED");
+        if (plan.stamp !== stamp(row) || plan.discussion !== discussionStamp(rows, marker.previous_handoff_id)) fail("PREVIEW_CHANGED");
+        if (plan.expires <= now()) fail("PREVIEW_REQUIRED");
         action = row ? "updated" : "created";
         // One mutation only. Reconcile lost responses against the author,
         // key, full body and (for edits) original comment ID.
@@ -166,7 +190,9 @@ export function publisher({ gh, local, dir, now, lang, webhook, request, allowed
     return locked(dir, [repo, target, login.toLowerCase(), "announce", commentId], async () => {
       const page = await gh.comments(repo, target);
       if (page.partial) fail("PARTIAL_COMMENTS");
-      if (!history(page, repo, target).some(row => row.comment.id === commentId)) fail("INVALID_PARENT");
+      const selected = history(page, repo, target).find(row => row.comment.id === commentId);
+      if (!selected) fail("INVALID_PARENT");
+      if (selected.summary_matches === false) fail("SUMMARY_MISMATCH");
       const prior = page.items.find(row => same(row.user?.login, login) && row.body === body);
       if (prior) return prior.id;
       if (!same(await gh.login(), login)) fail("PREVIEW_CHANGED");
