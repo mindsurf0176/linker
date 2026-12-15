@@ -36,13 +36,13 @@
 
 <a id="bridge"></a>
 
-## GitHub handoff bridge v0.5.0-beta.3
+## GitHub handoff bridge v0.5.0-beta.4
 
 Exchange results and remaining work through GitHub issue or PR comments. The bridge runs independently of the v0.4.0 desktop app.
 
-**[Download Bridge v0.5.0-beta.3 from GitHub (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.3/linker-bridge-0.5.0-beta.3.tgz)** · [Release notes](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.3) · [SHA-256 checksums](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.3/SHA256SUMS.txt)
+**[Download Bridge v0.5.0-beta.4 from GitHub (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.4/linker-bridge-0.5.0-beta.4.tgz)** · [Release notes](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.4) · [SHA-256 checksums](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.4/SHA256SUMS.txt)
 
-[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.3) · [Download from npm (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.3.tgz) · [Changelog](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
+[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.4) · [Download from npm (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.4.tgz) · [Changelog](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
 
 ### Install via npm
 
@@ -51,10 +51,10 @@ Use Node.js 24.x from 24.22.3 or 26.x, npm and the GitHub CLI. Run `gh auth stat
 **Quick start with npx** — Run the setup check without a global install. The first run downloads the package from npm.
 
 ```sh
-npx --yes linker-bridge@0.5.0-beta.3 doctor
+npx --yes linker-bridge@0.5.0-beta.4 doctor
 ```
 
-**Global install** — Pin this version with `linker-bridge@0.5.0-beta.3`.
+**Global install** — Pin this version with `linker-bridge@0.5.0-beta.4`.
 
 ```sh
 npm install -g linker-bridge@beta
@@ -70,7 +70,7 @@ Add this stdio server to your MCP client. Replace `/absolute/path/to/project` wi
   "mcpServers": {
     "linker-bridge": {
       "command": "npx",
-      "args": ["--yes", "linker-bridge@0.5.0-beta.3", "mcp"],
+      "args": ["--yes", "linker-bridge@0.5.0-beta.4", "mcp"],
       "env": {
         "LINKER_BRIDGE_ROOT": "/absolute/path/to/project",
         "LINKER_BRIDGE_REPOS": "owner/project",
@@ -84,6 +84,7 @@ Add this stdio server to your MCP client. Replace `/absolute/path/to/project` wi
 To use the global install, set `"command": "linker-bridge"` and `"args": ["mcp"]`. Keep the same `env` settings.
 
 - Call `handoff_pull` with `repo` and `target` to read the latest handoff, inspect changes and record local scope. Set `claim: false` for read-only lookup. Only `announce: true` posts a public acknowledgment.
+  - Check `notice` before reporting status. It counts new or edited discussion comments since the handoff, links to the latest one and flags changes to the PR head. The original handoff body and status stay intact.
 - `check_scope_overlap` compares paths with open PRs and other sessions on this computer. When `partial: true`, some matches may be missing. Automatic Git tracking requires the working tree’s GitHub `origin` to match the target repository.
 - `handoff_push` previews the comment first. Paths, branch and commit IDs in the hidden marker are visible to GitHub readers. Only after the user requests publication, repeat the input on the same connection within ten minutes with `dry_run: false` and the `preview_id`. Reuse the same `request_key` for retries.
 
@@ -122,7 +123,7 @@ Read the outcome, constraints and next steps at the top of the comment. Expand t
 
 Use `--readable pending` with `pilot record` while waiting for a reader. Ask whether the comment alone explains the outcome and next steps. Use the rating ID from `pilot status` to run `linker-bridge pilot rate <rating_id> yes` or replace `yes` with `no`. The assessment keeps the original observation count and time span.
 
-If you also use beta 2, run `pilot status` once in beta 3 to convert any early development records. Beta 2 displays pending feedback as `readable=false`. Use beta 3 to see the pending state and rating ID. Both versions show the same result after assessment.
+If you also use beta 2, run `pilot status` once in beta 3 or later to convert any early development records. Beta 2 displays pending feedback as `readable=false`. Use beta 3 or later to see the pending state and rating ID. Both versions show the same result after assessment.
 
 To run from source, use `npm ci --ignore-scripts` followed by `node bin/linker-bridge.js mcp`. `npm run test:bridge` uses a simulated GitHub service and temporary Git repositories. `npm run bridge:pack` creates a local development package in `dist/`.
 

@@ -8,12 +8,12 @@ import { createBridge } from "./service.js";
 
 const descriptions = {
   ko: {
-    handoff_pull: "GitHub 이슈·PR의 최근 인계와 변경 경로를 읽습니다. 기본으로 이 세션의 작업 범위를 기록합니다. 조회만 하려면 claim=false를 쓰세요. 공개 인수 댓글은 요청받은 경우에만 announce=true로 게시하세요. repo, target, request_key만 지정하면 본인의 게시 결과만 조회합니다.",
+    handoff_pull: "GitHub 이슈·PR의 최근 인계와 변경 경로를 읽습니다. 인계 상태를 보고하기 전에 notice에서 후속 댓글과 PR 커밋 변경을 확인하세요. 기본으로 이 세션의 작업 범위를 기록합니다. 조회만 하려면 claim=false를 쓰세요. 공개 인수 댓글은 요청받은 경우에만 announce=true로 게시하세요. repo, target, request_key만 지정하면 본인의 게시 결과만 조회합니다.",
     handoff_push: "GitHub 인계를 미리 봅니다. result 첫 문장에 확인한 결론을 쓰고, remaining_work에는 다음 행동을 한 줄에 하나씩, blocked_points에는 진행 조건과 주의사항을 쓰세요. 세부 검증은 tests에 넣으세요. 본문과 경로를 보여주고 사용자가 게시를 지시한 경우에만 같은 입력에 dry_run=false와 preview_id를 추가하세요. 같은 작업은 request_key를 유지하세요. Slack 전송은 별도 요청이 필요합니다. Slack만 재전송하려면 채널에서 중복 여부를 확인하고 notify_slack=true, retry_slack=true로 다시 미리 보고 사용자 승인을 받으세요.",
     check_scope_overlap: "같은 저장소의 열린 PR 및 다른 로컬 세션과 상대 경로가 겹치는지 확인합니다. 결과는 경고이며 partial이면 누락이 있을 수 있습니다.",
   },
   en: {
-    handoff_pull: "Read the latest GitHub issue or PR handoff and changes. Records local scope by default. Set claim=false for read-only lookup. Only set announce=true when asked to post a public acknowledgment. Supply only repo, target and request_key for a read-only check of your own publication.",
+    handoff_pull: "Read the latest GitHub issue or PR handoff and changes. Check notice for later comments and PR head changes before reporting status. Records local scope by default. Set claim=false for read-only lookup. Only set announce=true when asked to post a public acknowledgment. Supply only repo, target and request_key for a read-only check of your own publication.",
     handoff_push: "Preview a GitHub handoff. Lead result with the verified outcome. Put one action per line in remaining_work, constraints in blocked_points and detailed checks in tests. Show the body and paths. Only after the user requests publication, repeat the same input with dry_run=false and preview_id. Reuse request_key for retries. Slack delivery requires a separate request. To resend only to Slack, check the channel for duplicates, preview with notify_slack=true and retry_slack=true, and obtain fresh user approval.",
     check_scope_overlap: "Compare relative paths with open PRs and other local sessions in this repository. Results are advisory. Partial results may omit matches.",
   },

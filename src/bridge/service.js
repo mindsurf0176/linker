@@ -22,6 +22,42 @@ function publicFiles({ paths, truncated = false }) {
   return { paths: [...kept].sort().slice(0, 100), truncated: truncated || kept.size > 100 };
 }
 
+// Use GitHub timestamps, not the clock in the marker. Only expose metadata
+// from the discussion, never copy other comments or their supplied URLs.
+function discussionSince(page, handoff, url) {
+  if (!handoff) return null;
+  const since = Date.parse(handoff.updated_at ?? handoff.created_at);
+  let partial = page.partial || !Number.isFinite(since);
+  const updates = new Map();
+  for (const row of page.items) {
+    if (row.id === handoff.comment_id) continue;
+    const time = Date.parse(row.updated_at ?? row.created_at);
+    if (!Number.isFinite(time)) {
+      partial = true;
+      continue;
+    }
+    if (time > since || (time === since && row.id > handoff.comment_id)) {
+      updates.set(row.id, Math.max(time, updates.get(row.id) ?? time));
+    }
+  }
+  const latest = [...updates].sort(([a, at], [b, bt]) => bt - at || b - a)[0];
+  return { count: updates.size, partial, latest_url: latest ? url + "#issuecomment-" + latest[0] : null,
+    latest_updated_at: latest ? new Date(latest[1]).toISOString() : null };
+}
+
+function updateNotice(lang, comments, head) {
+  const en = lang === "en";
+  const messages = [];
+  if (comments?.count) messages.push(en
+    ? `Found ${comments.count} new or edited comment${comments.count === 1 ? "" : "s"} since this handoff. Check the latest before relying on its status. ${comments.latest_url}`
+    : `인계 후 작성되거나 수정된 댓글을 ${comments.count}건 찾았습니다. 인계 상태를 판단하기 전에 최근 댓글을 확인하세요. ${comments.latest_url}`);
+  if (comments?.partial) messages.push(en ? "Comment history is incomplete." : "댓글 이력을 일부만 확인했습니다.");
+  if (head?.differs_from_handoff) messages.push(en
+    ? "The PR head differs from the handoff commit. Review the current code."
+    : "PR의 최신 커밋이 인계 기준과 다릅니다. 현재 코드를 확인하세요.");
+  return messages;
+}
+
 function allowlist(text) {
   const entries = text.split(",").map(item => item.trim().toLowerCase()).filter(Boolean);
   if (entries.some(item => !repoSchema.safeParse(item).success)) fail("INVALID_ALLOWLIST");
@@ -98,12 +134,15 @@ export function createBridge({ gh = createGh(), dir = join(homedir(), ".local", 
       url: selected ? destination.url + "#issuecomment-" + selected.comment.id : null,
       claim_key: null, announcement_id: null, notice,
     };
-    const pr = target.kind === "pull" ? publicFiles(await gh.files(repo, target.number)) : null;
+    const comments = discussionSince(page, handoff, destination.url);
+    const remote = target.kind === "pull" ? await gh.files(repo, target.number) : null;
+    const pr = remote && publicFiles(remote);
     const files = publicFiles({ paths: [...(handoff?.files.paths ?? []), ...(pr?.paths ?? [])],
       truncated: Boolean(handoff?.files.truncated || pr?.truncated) });
     const resources = args.paths ?? files.paths.map(file);
     const matching = await local.matchesOrigin(repo);
     const base = handoff?.git.head_sha;
+    const head = remote && { sha: remote.head_sha, differs_from_handoff: base ? remote.head_sha !== base : null };
     const delta = !handoff ? null : matching && base ? await local.changes({ head_sha: base, dirty: [] })
       : { paths: [], commit_count: null, partial: true };
     const changes = delta && { ...delta, ...publicFiles(delta) };
@@ -115,10 +154,12 @@ export function createBridge({ gh = createGh(), dir = join(homedir(), ".local", 
       parents.set(scope, { key: record.request_key, id: handoff?.comment_id ?? null });
     }
     const announcement = announce ? await publish.announce(repo, target, handoff?.comment_id) : null;
-    return { target: destination, handoff, visible_summary: selected?.visible_summary ?? null,
+    return { target: destination, notice: [...updateNotice(lang, comments, head), notice].join(" "),
+      comments_since_handoff: comments, pr_head: head,
+      handoff, visible_summary: selected?.visible_summary ?? null,
       older_handoffs: Math.max(0, rows.length - 1), pr_files: pr, changes_since_handoff: changes,
       overlaps: warnings, claim_key: record?.request_key ?? null, announcement_id: announcement,
-      partial: Boolean(page.partial || files.truncated || changes?.partial || changes?.truncated || warnings.partial), notice };
+      partial: Boolean(page.partial || comments?.partial || files.truncated || changes?.partial || changes?.truncated || warnings.partial) };
   }
 
   async function prepare(args, existing, scope) {

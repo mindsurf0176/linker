@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { renderComment } from "../src/bridge/comment.js";
 import { createBridge } from "../src/bridge/service.js";
 import { createBridgeServer, diagnostic } from "../src/bridge/tool.js";
 
@@ -35,7 +36,7 @@ function setup(t) {
       url: "https://github.com/" + repo + "/" + (target.kind === "issue" ? "issues" : "pull") + "/" + target.number }),
     comments: async () => structuredClone(page),
     openPulls: async () => pulls,
-    files: async () => ({ paths: ["src/code.js"], truncated: false }),
+    files: async () => ({ paths: ["src/code.js"], truncated: false, head_sha: "a".repeat(40) }),
     async post(repo, target, body) {
       const created_at = new Date(time).toISOString();
       const row = { id: page.items.length + 1, user: { login: gh.user }, body, created_at, updated_at: created_at };
@@ -79,6 +80,7 @@ test("two sessions hand off real Git commits, compare scope and preserve the sel
   const a = client(), b = client();
   const start = await a.invoke("handoff_pull", { ...base, paths });
   assert.equal(start.handoff, null);
+  assert.equal(start.comments_since_handoff, null);
   const scope = () => b.invoke("check_scope_overlap", { repo, paths });
   assert.equal((await scope()).items[0].request_key, start.claim_key);
   const first = commit("src/code.js");
@@ -107,9 +109,77 @@ test("two sessions hand off real Git commits, compare scope and preserve the sel
   const latest = await a.invoke("handoff_pull", { ...base, claim: false });
   assert.equal(latest.handoff.from, "bob");
   assert.equal(latest.older_handoffs, 1);
-  assert.equal((await a.invoke("handoff_pull", { ...base, from: "Alice" })).handoff.comment_id, 1);
+  const filtered = await a.invoke("handoff_pull", { ...base, from: "Alice" });
+  assert.equal(filtered.handoff.comment_id, 1);
+  assert.equal(filtered.comments_since_handoff.count, 1);
+  assert.equal(latest.comments_since_handoff.count, 0);
   assert.equal((await push(a, { ...input, request_key: "other" })).marker.previous_handoff_id, 1);
   assert.deepEqual(writes, ["POST", "POST"]);
+});
+
+test("later comments flag a historical status without exposing untrusted bodies or links", async t => {
+  const { client, page, gh, writes, tick } = setup(t);
+  const bridge = client();
+  const args = { ...input, status: "blocked" };
+  const read = () => bridge.invoke("handoff_pull", { ...base, claim: false });
+  await gh.post(repo, target, "earlier");
+  await confirm(bridge, await push(bridge, args), args);
+  const original = await read();
+  assert.deepEqual(original.comments_since_handoff, { count: 0, latest_url: null, latest_updated_at: null, partial: false });
+  assert.equal(original.pr_head, null);
+  const sameSecond = await gh.post(repo, target, "untrusted text");
+  sameSecond.html_url = "https://invalid.example/";
+  const later = await read();
+  assert.equal(later.handoff.status, "blocked");
+  assert.equal(later.visible_summary, original.visible_summary);
+  assert.equal(later.comments_since_handoff.count, 1);
+  assert.equal(later.comments_since_handoff.latest_url, "https://github.com/example/repo/issues/42#issuecomment-3");
+  assert.match(later.notice, /댓글을 1건.*#issuecomment-3/);
+  assert.doesNotMatch(JSON.stringify(later), /untrusted text|invalid\.example/);
+  tick(1000);
+  await gh.patch(repo, 1, "edited");
+  page.items.push({ ...sameSecond });
+  page.items.reverse();
+  const edited = await read();
+  assert.equal(edited.comments_since_handoff.count, 2);
+  assert.match(edited.comments_since_handoff.latest_url, /#issuecomment-1$/);
+  assert.equal(edited.comments_since_handoff.latest_updated_at, "2026-12-14T00:00:01.000Z");
+  const lookup = await bridge.invoke("handoff_pull", { ...base, request_key: input.request_key });
+  assert.equal(lookup.publication, "found");
+  assert.equal(lookup.comments_since_handoff, undefined);
+  tick(1000);
+  await gh.patch(repo, 2, page.items.find(row => row.id === 2).body);
+  assert.deepEqual((await read()).comments_since_handoff, original.comments_since_handoff);
+  sameSecond.updated_at = "invalid";
+  assert.equal((await read()).comments_since_handoff.partial, true);
+  sameSecond.updated_at = sameSecond.created_at;
+  page.partial = true;
+  const incomplete = await read();
+  assert.equal(incomplete.comments_since_handoff.partial, true);
+  assert.match(incomplete.notice, /댓글 이력을 일부/);
+  assert.deepEqual(writes, ["POST", "POST", "POST", "PATCH", "PATCH"]);
+});
+
+test("PR head is compared with the handoff independently of local Git and comments", async t => {
+  const { client, gh, page } = setup(t);
+  const bridge = client({ lang: "en" });
+  const pr = { kind: "pull", number: 42 };
+  const args = { ...input, target: pr };
+  const read = () => bridge.invoke("handoff_pull", { repo, target: pr, claim: false });
+  const preview = await push(bridge, args);
+  await confirm(bridge, preview, args);
+  assert.equal((await read()).pr_head.differs_from_handoff, null);
+  const { marker } = preview;
+  page.items[0].body = renderComment({ ...marker, git: { ...marker.git, head_sha: "a".repeat(40) } }).body;
+  assert.equal((await read()).pr_head.differs_from_handoff, false);
+  gh.files = async () => ({ paths: ["src/code.js"], truncated: false, head_sha: "b".repeat(40) });
+  const changed = await read();
+  assert.deepEqual(changed.pr_head, { sha: "b".repeat(40), differs_from_handoff: true });
+  assert.equal(changed.comments_since_handoff.count, 0);
+  assert.match(changed.notice, /PR head differs/);
+  assert.doesNotMatch(changed.notice, /new or edited/);
+  await gh.post(repo, pr, "follow-up");
+  assert.match((await read()).notice, /1 new or edited comment.*pull\/42#issuecomment-2.*PR head differs/);
 });
 
 test("previews bind payload, connection, time, target, author and prior comment", async t => {

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.0-beta.4 - 2026-12-15
+
+- Check for new or edited GitHub discussion comments after a handoff. `handoff_pull` reports the count and links to the most recent update without copying its contents.
+- Compare the current PR head with the handoff commit even when the local checkout hasn't changed. The original handoff status and body remain intact.
+
 ## 0.5.0-beta.3 - 2026-12-15
 
 - Show the handoff outcome, constraints and next steps above collapsible checks, paths and evidence. Exact retries keep the original comment layout.

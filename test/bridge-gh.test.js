@@ -8,7 +8,7 @@ const url = "https://github.com/example/demo/pull/7";
 const issue = { number: 7, html_url: url, pull_request: {}, title: "Demo", state: "open" };
 const comment = (id, body = "Example") => ({ id, body, user: { login: "alice" }, html_url: url + "#issuecomment-" + id,
   issue_url: "https://api.github.com/repos/example/demo/issues/7", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z" });
-const pull = { number: 7, url, changedFiles: 1, files: { nodes: [{ path: "src/demo.js" }], pageInfo: { hasNextPage: false } } };
+const pull = { number: 7, url, headRefOid: "a".repeat(40), changedFiles: 1, files: { nodes: [{ path: "src/demo.js" }], pageInfo: { hasNextPage: false } } };
 const graphql = fields => ({ data: { repository: { nameWithOwner: repo, ...fields } } });
 const denied = code => error => error.code === code && error.message === code;
 
@@ -101,13 +101,19 @@ test("GraphQL queries use stdin variables and expose paginated or truncated PR f
   const { gh, calls } = fixture({ data: graphql({ pullRequest: pull }) },
     page("next", [pull]), page(null, [{ ...pull, number: 8, url: url.replace("/7", "/8"), changedFiles: 101 }]),
     ...[1, 2, 3, 4, 5].map(n => page(String(n), [])));
-  assert.deepEqual(await gh.files(repo, 7), { paths: ["src/demo.js"], truncated: false });
+  assert.deepEqual(await gh.files(repo, 7), { paths: ["src/demo.js"], truncated: false, head_sha: pull.headRefOid });
+  assert.match(JSON.parse(calls[0].input).query, /headRefOid/);
   const result = await gh.openPulls(repo);
   assert.equal(result.partial, true);
   assert.deepEqual(result.items.map(item => [item.number, item.truncated]), [[7, false], [8, true]]);
   assert.deepEqual(JSON.parse(calls[2].input).variables, { owner: "Example", name: "demo", after: "next" });
   assert.deepEqual(await gh.openPulls(repo), { items: [], partial: true });
   assert.equal(calls.length, 8);
+});
+
+test("PR head must be a commit id", async () => {
+  const { gh } = fixture({ data: graphql({ pullRequest: { ...pull, headRefOid: "invalid" } }) });
+  await assert.rejects(gh.files(repo, 7), denied("GH_FAILED"));
 });
 
 test("GitHub errors return a fixed error code and reset time without retrying or echoing CLI data", async () => {

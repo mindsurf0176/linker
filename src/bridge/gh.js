@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
-import { repoSchema } from "./schema.js";
+import { commitSha, repoSchema } from "./schema.js";
 
 const fields = "changedFiles files(first:100){ nodes{path} pageInfo{hasNextPage} }";
 const openQuery = "query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){" +
   "nameWithOwner pullRequests(first:20,states:OPEN,after:$after){nodes{number url " + fields + "} pageInfo{hasNextPage endCursor}}}}";
 const filesQuery = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){" +
-  "nameWithOwner pullRequest(number:$number){number url " + fields + "}}}";
+  "nameWithOwner pullRequest(number:$number){number url headRefOid " + fields + "}}}";
 
 function fail(code = "GH_FAILED", reset) {
   const error = Object.assign(new Error(code), { code });
@@ -158,7 +158,8 @@ export function createGh({ executable = "gh", env = process.env, run = execFile 
       const { pullRequest } = await queryRepo(repo, filesQuery, { number });
       if (!pullRequest) fail("GH_NOT_FOUND");
       if (pullRequest.number !== number) fail("GH_TARGET_MISMATCH");
-      return pullFiles(repo, pullRequest);
+      if (!commitSha.safeParse(pullRequest.headRefOid).success) fail();
+      return { ...pullFiles(repo, pullRequest), head_sha: pullRequest.headRefOid };
     },
     async openPulls(repo) {
       issuesPath(repo);

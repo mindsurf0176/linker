@@ -13,7 +13,8 @@ const paths = z.array(path).max(100);
 const resources = z.array(z.object({ kind: resourceSchema.shape.kind, path }).strict()).min(1).max(100);
 const evidence = z.array(z.string().max(1000).refine(url => Boolean(githubTarget(url)))).max(20);
 const agent = z.string().trim().min(1).max(32);
-const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/).nullable();
+export const commitSha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const sha = commitSha.nullable();
 const destination = { repo: repoSchema, target };
 const content = {
   ...destination, request_key: key, task: z.string().trim().min(1).max(200),
