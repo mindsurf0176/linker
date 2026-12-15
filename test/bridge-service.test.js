@@ -211,6 +211,32 @@ test("Slack failure preserves GitHub success, retries and explicit acknowledgmen
   assert.deepEqual(writes, ["POST", "POST"]);
 });
 
+test("beta 2 replays and Slack retries require the exact original visible text and marker", async t => {
+  const { client, writes, page } = setup(t);
+  const bridge = client();
+  const args = { ...input, paths: ["src/index.js"], notify_slack: true };
+  const preview = await push(bridge, args);
+  await confirm(bridge, preview, args);
+  const legacy = [
+    "## 인계 — 인계 테스트", "**상태** 완료 · **다음 담당** @bob · **작성자** @alice",
+    "**범위** ` src/index.js `", "**결과**", "수정 완료", "**검증**", "- 테스트 통과", "**남은 일**", "확인",
+    "**근거**", "- <https://github.com/example/repo/issues/42>", preview.body.split("\n").at(-1),
+  ].join("\n\n");
+  page.items[0].body = legacy.replaceAll("\n", "\r\n");
+  const same = await push(bridge, args);
+  assert.equal(same.body, legacy);
+  assert.equal((await confirm(bridge, same, args)).action, "unchanged");
+  const retry = { ...args, retry_slack: true };
+  assert.equal((await confirm(bridge, await push(bridge, retry), retry)).action, "retry_slack");
+  await assert.rejects(push(bridge, { ...retry, tests: [] }), { code: "SLACK_RETRY_MISMATCH" });
+  page.items[0].body = legacy.replace("테스트 통과", "편집됨");
+  await assert.rejects(push(bridge, retry), { code: "SLACK_RETRY_MISMATCH" });
+  const update = await push(bridge, args);
+  assert.equal(update.action, "update");
+  assert.match(update.body, /<details>/);
+  assert.deepEqual(writes, ["POST"]);
+});
+
 test("Slack-only retry requires a fresh confirmation and an unchanged verified GitHub comment", async t => {
   const { client, writes, page } = setup(t);
   const sent = [];

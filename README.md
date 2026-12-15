@@ -36,13 +36,13 @@
 
 <a id="bridge"></a>
 
-## GitHub handoff bridge v0.5.0-beta.2
+## GitHub handoff bridge v0.5.0-beta.3
 
 Exchange results and remaining work through GitHub issue or PR comments. The bridge runs independently of the v0.4.0 desktop app.
 
-**[Download Bridge v0.5.0-beta.2 from GitHub (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.2/linker-bridge-0.5.0-beta.2.tgz)** · [Release notes](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.2) · [SHA-256 checksums](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.2/SHA256SUMS.txt)
+**[Download Bridge v0.5.0-beta.3 from GitHub (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.3/linker-bridge-0.5.0-beta.3.tgz)** · [Release notes](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.3) · [SHA-256 checksums](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.3/SHA256SUMS.txt)
 
-[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.2) · [Download from npm (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.2.tgz) · [Changelog](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
+[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.3) · [Download from npm (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.3.tgz) · [Changelog](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
 
 ### Install via npm
 
@@ -51,10 +51,10 @@ Use Node.js 24.x from 24.22.3 or 26.x, npm and the GitHub CLI. Run `gh auth stat
 **Quick start with npx** — Run the setup check without a global install. The first run downloads the package from npm.
 
 ```sh
-npx --yes linker-bridge@0.5.0-beta.2 doctor
+npx --yes linker-bridge@0.5.0-beta.3 doctor
 ```
 
-**Global install** — Pin this version with `linker-bridge@0.5.0-beta.2`.
+**Global install** — Pin this version with `linker-bridge@0.5.0-beta.3`.
 
 ```sh
 npm install -g linker-bridge@beta
@@ -70,7 +70,7 @@ Add this stdio server to your MCP client. Replace `/absolute/path/to/project` wi
   "mcpServers": {
     "linker-bridge": {
       "command": "npx",
-      "args": ["--yes", "linker-bridge@0.5.0-beta.2", "mcp"],
+      "args": ["--yes", "linker-bridge@0.5.0-beta.3", "mcp"],
       "env": {
         "LINKER_BRIDGE_ROOT": "/absolute/path/to/project",
         "LINKER_BRIDGE_REPOS": "owner/project",
@@ -115,6 +115,14 @@ linker-bridge pilot --help
 ```
 
 Record the measured seconds from installation to the first pull with `pilot setup <seconds>`. After a real handoff, use `pilot record pr <number>` or `pilot record issue <number>` with the four required observations shown in help. Only `record` reads GitHub. The local checklist counts the latest observation per PR or issue, with separate manual checks for cross-account collaboration and recovery. Use `pilot status --json` for structured results. The checklist never publishes a release.
+
+### Read and assess a handoff
+
+Read the outcome, constraints and next steps at the top of the comment. Expand the details for checks, file paths and evidence. If your project requires an AI byline, set `LINKER_BRIDGE_ATTRIBUTION` before running `init` and review the public text in the registration preview.
+
+Use `--readable pending` with `pilot record` while waiting for a reader. Ask whether the comment alone explains the outcome and next steps. Use the rating ID from `pilot status` to run `linker-bridge pilot rate <rating_id> yes` or replace `yes` with `no`. The assessment keeps the original observation count and time span.
+
+If you also use beta 2, run `pilot status` once in beta 3 to convert any early development records. Beta 2 displays pending feedback as `readable=false`. Use beta 3 to see the pending state and rating ID. Both versions show the same result after assessment.
 
 To run from source, use `npm ci --ignore-scripts` followed by `node bin/linker-bridge.js mcp`. `npm run test:bridge` uses a simulated GitHub service and temporary Git repositories. `npm run bridge:pack` creates a local development package in `dist/`.
 

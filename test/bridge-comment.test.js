@@ -27,12 +27,39 @@ test("handoff comments round-trip structured results with visible-only tests in 
     const handoff = parseComment(comment(body + "\n ", login.toUpperCase()), repo.toUpperCase(), target);
     assert.deepEqual(handoff.marker, marker);
     assert.equal(handoff.author_verified, true);
-    assert.ok(handoff.visible_summary.startsWith(lang === "en" ? "## Handoff" : "## 인계"));
+    const [summary, details] = handoff.visible_summary.split("<details>");
+    assert.ok(summary.startsWith(lang === "en" ? "## Blocked · 배송비 계산" : "## 진행 불가 · 배송비 계산"));
+    assert.match(summary, /Added new totals[\s\S]*배송료 기준 확인[\s\S]*@receiver[\s\S]*- 재검토/);
+    assert.doesNotMatch(summary, /npm test|결제.js|https:/);
+    assert.match(details, /<summary>[^<]+<\/summary>\n\n[\s\S]+npm test passed[\s\S]+결제.js[\s\S]+https:[\s\S]+<\/details>$/);
     assert.match(handoff.visible_summary, /npm test passed/);
     assert.match(handoff.visible_summary, /배송료 기준 확인/);
     assert.doesNotMatch(handoff.visible_summary, /linker:handoff/);
     assert.deepEqual(parse(body.replaceAll("\n", "\r\n")), handoff);
   }
+});
+
+test("handoff actions stay visible and unsafe list text cannot close the disclosure", () => {
+  const data = { ...marker, status: "done", next: null, agent: null,
+    remaining_work: "1. 접수 여부 확인\n2. 마감 시각 확인", blocked_points: "승인 후 변경",
+    files: { paths: ["a.js", "a.js"], truncated: true } };
+  const { visible_summary: view } = parse(renderComment(data, ["</details> @extra"]).body);
+  assert.match(view, /^## 완료 · 배송비 계산/);
+  assert.match(view, /주의할 점\*\*\n\n승인 후 변경\n\n\*\*다음 할 일\*\*\n\n1. 접수 여부 확인\n2. 마감 시각 확인/);
+  assert.ok(view.indexOf("일부만 표시") >= 0 && view.indexOf("일부만 표시") < view.indexOf("<details>"));
+  assert.match(view, /<summary>검증 1건 · 파일 경로 1개 · 근거 1건<\/summary>/);
+  assert.match(view, /&lt;\/details&gt; &#64;extra/);
+  assert.equal(view.match(/<\/details>/g).length, 1);
+  assert.doesNotMatch(view, /다음 담당|없음/);
+  const empty = { ...data, files: { paths: [], truncated: false }, evidence: [], blocked_points: "", remaining_work: "" };
+  const simple = parse(renderComment(empty).body).visible_summary;
+  assert.doesNotMatch(simple, /<details>|막힌 점|주의할 점/);
+  assert.match(simple, /다음 할 일\*\*\n\n없음/);
+  const actions = parse(renderComment({ ...empty, remaining_work: "- 검토\n* 확인\n@extra <summary>" }).body);
+  assert.match(actions.visible_summary, /- 검토\n- 확인\n- &#64;extra &lt;summary&gt;/);
+  const prose = renderComment({ ...empty, remaining_work: "버전 1.2를 확인하세요. 승인이 필요합니다. seed 실행은 보류하세요." });
+  assert.match(prose.body, /- 버전 1.2를 확인하세요\.\n- 승인이 필요합니다\.\n- seed 실행은 보류하세요\./);
+  assert.equal(parse(prose.body).marker.remaining_work, prose.marker.remaining_work);
 });
 
 test("markers require a matching author and destination, one terminal JSON line and a strict schema", () => {

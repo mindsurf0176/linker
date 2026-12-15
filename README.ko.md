@@ -36,13 +36,13 @@
 
 <a id="bridge"></a>
 
-## GitHub 인계 브리지 v0.5.0-beta.2
+## GitHub 인계 브리지 v0.5.0-beta.3
 
 에이전트가 GitHub 이슈·PR 댓글로 작업 결과와 남은 일을 주고받습니다. 브리지는 v0.4.0 데스크톱 앱과 별도로 실행합니다.
 
-**[GitHub에서 브리지 v0.5.0-beta.2 다운로드 (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.2/linker-bridge-0.5.0-beta.2.tgz)** · [릴리스 노트](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.2) · [SHA-256 체크섬](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.2/SHA256SUMS.txt)
+**[GitHub에서 브리지 v0.5.0-beta.3 다운로드 (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.3/linker-bridge-0.5.0-beta.3.tgz)** · [릴리스 노트](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.3) · [SHA-256 체크섬](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.3/SHA256SUMS.txt)
 
-[npm 패키지](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.2) · [npm에서 다운로드 (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.2.tgz) · [변경 이력](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [스펙](docs/v0.5-handoff-bridge.md)
+[npm 패키지](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.3) · [npm에서 다운로드 (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.3.tgz) · [변경 이력](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [스펙](docs/v0.5-handoff-bridge.md)
 
 ### npm으로 설치하기
 
@@ -51,10 +51,10 @@ Node.js 24.22.3 이상 24.x 또는 26.x, npm, GitHub CLI가 필요합니다. `gh
 **npx로 바로 실행하기** — 전역 설치 없이 실행 환경을 점검합니다. 처음 실행할 때 npm에서 패키지를 내려받습니다.
 
 ```sh
-npx --yes linker-bridge@0.5.0-beta.2 doctor
+npx --yes linker-bridge@0.5.0-beta.3 doctor
 ```
 
-**전역 설치하기** — 버전을 고정하려면 `linker-bridge@0.5.0-beta.2`를 사용하세요.
+**전역 설치하기** — 버전을 고정하려면 `linker-bridge@0.5.0-beta.3`를 사용하세요.
 
 ```sh
 npm install -g linker-bridge@beta
@@ -70,7 +70,7 @@ MCP 클라이언트의 stdio 설정에 다음 예시를 추가하세요. `/absol
   "mcpServers": {
     "linker-bridge": {
       "command": "npx",
-      "args": ["--yes", "linker-bridge@0.5.0-beta.2", "mcp"],
+      "args": ["--yes", "linker-bridge@0.5.0-beta.3", "mcp"],
       "env": {
         "LINKER_BRIDGE_ROOT": "/absolute/path/to/project",
         "LINKER_BRIDGE_REPOS": "owner/project",
@@ -115,6 +115,14 @@ linker-bridge pilot --help
 ```
 
 설치부터 첫 인수까지 걸린 시간은 `pilot setup <초>`로 남깁니다. 실제 인계 후 `pilot record pr <번호>` 또는 `pilot record issue <번호>`에 도움말의 네 가지 평가값을 붙여 기록하세요. `record`만 GitHub를 조회합니다. 로컬 체크리스트는 PR·이슈별 최신 기록을 집계하며 계정 간 협업과 장애 복구는 직접 확인합니다. `pilot status --json`으로 결과를 확인할 수 있습니다. 체크리스트를 완료해도 자동 배포되지 않습니다.
+
+### 인계 댓글과 독자 평가
+
+댓글 상단에서 결과와 주의할 점, 다음 할 일을 확인하세요. 검증 내역·파일 경로·근거는 아래에서 펼쳐 볼 수 있습니다. 댓글 첫 줄에 AI 작성자 표기가 필요하다면 `init` 실행 전에 `LINKER_BRIDGE_ATTRIBUTION`을 설정하고 등록 미리보기에서 문구를 확인하세요.
+
+아직 독자 피드백이 없다면 `pilot record`에 `--readable pending`을 사용하세요. 독자가 본문만 읽고 결과와 다음 행동을 이해했는지 확인한 뒤 `pilot status`에 나온 평가 ID로 `linker-bridge pilot rate <rating_id> yes` 또는 `no`를 입력하세요. 평가를 나중에 추가해도 관측 횟수와 사용 기간은 그대로입니다.
+
+베타 2와 함께 사용할 때는 베타 3에서 `pilot status`를 한 번 실행하세요. 초기 개발판 기록이 있으면 호환 형식으로 변환합니다. 베타 2에서는 평가 대기가 `readable=false`로 표시됩니다. 대기 여부와 평가 ID는 베타 3에서 확인하세요. 평가가 끝나면 두 버전에서 같은 결과를 볼 수 있습니다.
 
 소스에서 실행하려면 `npm ci --ignore-scripts` 후 `node bin/linker-bridge.js mcp`를 사용하세요. `npm run test:bridge`는 모의 GitHub와 임시 Git 저장소로 검사합니다. `npm run bridge:pack`은 로컬 설치용 개발 패키지를 `dist/`에 만듭니다.
 

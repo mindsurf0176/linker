@@ -1,6 +1,6 @@
 import { markerSchema, schemas } from "./schema.js";
 import { checkMarker, checkText } from "./redact.js";
-import { renderSummary } from "./render.js";
+import { renderLegacySummary, renderSummary } from "./render.js";
 
 const prefix = "<!-- linker:handoff ";
 const suffix = " -->";
@@ -19,7 +19,7 @@ function validated(input) {
   return parsed.data;
 }
 
-export function renderComment(input, tests = [], lang = "ko", attribution = "") {
+export function renderComment(input, tests = [], lang = "ko", attribution = "", existingBody) {
   // Validate *before* discarding paths. Previews and real posts use the same body.
   const marker = validated(input);
   const results = schemas.handoff_push.shape.tests.safeParse(tests);
@@ -41,9 +41,19 @@ export function renderComment(input, tests = [], lang = "ko", attribution = "") 
     }
     json = JSON.stringify(marker);
   }
-  const summary = (attribution ? attribution + "\n\n" : "") + renderSummary(marker, results.data, lang);
+  const byline = attribution ? attribution + "\n\n" : "";
+  const tail = "\n\n" + prefix + json + suffix;
+  let summary = byline + renderSummary(marker, results.data, lang);
+  // Tests and attribution are visible only. Never infer equality from the marker alone.
+  if (existingBody) {
+    const prior = existingBody.replaceAll("\r\n", "\n");
+    if (prior !== summary + tail && prior.endsWith(tail)) {
+      const legacy = byline + renderLegacySummary(marker, results.data, lang);
+      if (prior === legacy + tail) summary = legacy;
+    }
+  }
   checkText(summary);
-  const body = summary + "\n\n" + prefix + json + suffix;
+  const body = summary + tail;
   if (length(body) > maxBody) fail("MARKER_TOO_LARGE");
   return { body, marker };
 }

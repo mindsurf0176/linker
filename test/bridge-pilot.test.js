@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -91,9 +91,103 @@ test("pilot keeps failures visible and counts repeated edits once, even across t
   assert.equal((await status()).checklist_complete, false);
 });
 
+test("deferred reader feedback applies once to the observed handoff without inflating pilot time", async t => {
+  const { run, calls, days, status, record } = fixture(t);
+  const pending = "record issue 7 --copies 0 --secrets 0 --complete yes --readable pending";
+  await run("rate aabbccddeeff yes", 1);
+  await record(1);
+  assert.match(await run(pending), /Readability pending.*pilot rate [a-f0-9]{12}/);
+  const before = await status();
+  assert.equal(before.pending_readability, 1);
+  assert.equal(before.passed_targets, 1);
+  const sample = before.samples.find(s => s.readable === null);
+  const rate = "rate " + sample.rating_id;
+  days(15);
+  await run(rate + " yes");
+  await run(rate + " no", 1);
+  const after = await status();
+  assert.equal(after.observations, 2);
+  assert.equal(after.passed_targets, 2);
+  assert.equal(after.pending_readability, 0);
+  assert.equal(after.elapsed_days, 0);
+  assert.equal(after.samples[1].date, sample.date);
+  assert.equal(calls.length, 4);
+  await run(pending);
+  const old = (await status()).samples[1].rating_id;
+  await run(pending);
+  await run("rate " + old + " yes", 1);
+  await run("rate " + (await status()).samples[1].rating_id + " no");
+  assert.match(await run("status"), /readable=false/);
+  assert.equal((await status()).passed_targets, 1);
+});
+
+function journalDir(root) {
+  const base = join(root, ".local", "share", "linker", "pilot");
+  return join(base, readdirSync(base)[0]);
+}
+
+function legacyRecords(dir) {
+  return readdirSync(dir).filter(name => name.endsWith(".json")).map(name => {
+    const file = join(dir, name);
+    const row = JSON.parse(readFileSync(file, "utf8"));
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o077, 0);
+    assert.equal(row.type, "record");
+    assert.deepEqual(Object.keys(row).sort(), ["at", "complete", "copies", "partial", "readable", "secrets", "target", "type"]);
+    assert.equal(typeof row.readable, "boolean");
+    return row;
+  }).sort((a, b) => a.at - b.at);
+}
+
+test("beta 2 sees one conservative record while pending and the same observation after rating", async t => {
+  const { root, run, record, status, days } = fixture(t);
+  await record(7);
+  await run("record pr 7 --copies 0 --secrets 0 --complete yes --readable pending");
+  const dir = journalDir(root);
+  const pending = legacyRecords(dir);
+  assert.deepEqual(pending.map(r => r.readable), [true, false]);
+  const before = await status();
+  assert.equal(before.passed_targets, 0);
+  days(16);
+  await run("rate " + before.samples[0].rating_id + " yes");
+  assert.deepEqual(legacyRecords(dir), [pending[0], { ...pending[1], readable: true }]);
+  const after = await status();
+  assert.equal(after.elapsed_days, 0);
+  assert.equal(after.observations, 2);
+  assert.equal(after.unique_targets, 1);
+  assert.equal(after.passed_targets, 1);
+});
+
+test("early beta 3 pending and rated JSON migrate once and repair an interrupted projection", async t => {
+  const { root, run, status } = fixture(t);
+  for (const n of [4, 5]) await run("record issue " + n + " --copies 0 --secrets 0 --complete yes --readable pending");
+  const dir = journalDir(root);
+  const before = await status();
+  const [first, second] = before.samples;
+  for (const name of readdirSync(dir).filter(n => n.endsWith(".pending"))) {
+    const path = join(dir, name);
+    renameSync(path, path.replace(/\.pending$/, ".json"));
+  }
+  const rating = { type: "rate", at: Date.parse(first.date) + 86400000, rating_id: first.rating_id, readable: true };
+  writeFileSync(join(dir, "rate-" + first.rating_id + ".json"), JSON.stringify(rating), { mode: 0o600 });
+  const migrated = await status();
+  assert.equal(migrated.pending_readability, 1);
+  assert.equal(migrated.samples[1].rating_id, second.rating_id);
+  assert.deepEqual(legacyRecords(dir).map(r => r.readable), [true, false]);
+  for (const name of readdirSync(dir).filter(n => n.endsWith(".json"))) rmSync(join(dir, name));
+  assert.deepEqual(await status(), migrated);
+  assert.deepEqual(legacyRecords(dir).map(r => r.readable), [true, false]);
+  await run("rate " + second.rating_id + " no");
+  assert.equal((await status()).pending_readability, 0);
+  assert.deepEqual(legacyRecords(dir).map(r => r.readable), [true, false]);
+  await run("rate " + second.rating_id + " yes", 1);
+  assert.equal((await status()).observations, 2);
+});
+
 test("pilot rejects incomplete and arbitrary input without leaking it or accessing GitHub", async t => {
   const { run, calls, status } = fixture(t);
   for (const command of ["record pr 12", "check unknown pass", "setup -1", "setup 3.5", "setup 0",
+    "rate hidden-value yes", "rate aabbccddeeff pending", "rate aabbccddeeff yes extra",
+    "record pr 12 --copies 0 --secrets 0 --readable yes --complete pending",
     "status --json --extra", "record pr 12 --copies 0 --readable yes --complete yes --secrets 0 --secrets 1",
     "record pr 12 --copies 0 --secrets 0 --readable yes --complete yes --private hidden-value"]) {
     assert.doesNotMatch(await run(command, 2), /hidden-value/);

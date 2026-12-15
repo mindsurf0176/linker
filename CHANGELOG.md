@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.5.0-beta.3 - 2026-12-15
+
+- Show the handoff outcome, constraints and next steps above collapsible checks, paths and evidence. Exact retries keep the original comment layout.
+- Preserve a configured public byline during Codex and Claude Code registration.
+- Record pending reader feedback with `--readable pending` and add it later with `pilot rate` without counting a second handoff.
+- Keep pilot records readable in beta 2 and convert early beta 3 records on first access. Pending assessments count as unpassed in beta 2.
+
 ## 0.5.0-beta.2 - 2026-12-15
 
 - Set up Codex and Claude Code with `linker-bridge init` and check the connection with `doctor`.

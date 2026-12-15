@@ -88,6 +88,36 @@ test("init discovers a subdirectory's project, connects via stdio and requires e
   await assert.rejects(checkBoundProject(io.cwd, report.plan.env), { code: "REPO_DENIED" });
 });
 
+test("init previews and persists only the validated public attribution for both clients", async t => {
+  const { io, execute, registrations } = fixture(t);
+  const args = ["--client", "both", "--yes"];
+  const attribution = "[AI:Codex for 예시]";
+  io.env.LINKER_BRIDGE_ATTRIBUTION = "[AI:ghp_example for Test]";
+  io.env.GH_TOKEN = "never-forward";
+  const invalid = await execute(args);
+  assert.equal(invalid.code, 1);
+  assert.doesNotMatch(JSON.stringify(invalid), /ghp_example|never-forward/);
+  assert.deepEqual(registrations, []);
+  io.env.LINKER_BRIDGE_ATTRIBUTION = attribution;
+  const observed = [];
+  io.testConnection = async config => { observed.push(config.env); return true; };
+  const output = [];
+  await runSetup("init", [], "ko", { ...io, interactive: true, ask: async () => false, print: s => output.push(s) });
+  assert.ok(output[0].includes(attribution));
+  assert.deepEqual(registrations, []);
+  const { code, report } = await execute(args);
+  assert.equal(code, 0);
+  assert.equal(report.plan.env.LINKER_BRIDGE_ATTRIBUTION, attribution);
+  assert.doesNotMatch(JSON.stringify(report), /never-forward/);
+  assert.equal((await execute([], "doctor")).code, 0);
+  assert.equal(observed.length, 3);
+  assert.ok(observed.every(env => env.LINKER_BRIDGE_ATTRIBUTION === attribution && !env.GH_TOKEN));
+  assert.equal((await execute(args)).code, 0);
+  delete io.env.LINKER_BRIDGE_ATTRIBUTION;
+  assert.equal((await execute(args)).code, 1);
+  assert.deepEqual(registrations, ["codex", "claude"]);
+});
+
 test("init rereads client settings, reuses matching registrations and refuses unknown or conflicting config", async t => {
   const { io, execute, registrations } = fixture(t);
   const args = ["--client", "both", "--yes"];

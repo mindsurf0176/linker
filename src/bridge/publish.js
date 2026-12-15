@@ -91,7 +91,7 @@ export function publisher({ gh, local, dir, now, lang, webhook, request, allowed
       v: 1, repo, target, request_key, task, result, status, ...handoff, from: login, agent: agent ?? null, files, git,
       previous_handoff_id: args.previous_handoff_id ?? previous ?? null,
       created_at: existing?.marker.created_at ?? new Date(now()).toISOString(),
-    }, tests, lang, attribution);
+    }, tests, lang, attribution, existing?.comment.body);
     const preview_id = randomBytes(16).toString("hex");
     const unchanged = sameBody(existing?.comment.body, body);
     if (args.retry_slack && !unchanged) fail("SLACK_RETRY_MISMATCH");

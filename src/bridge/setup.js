@@ -132,6 +132,8 @@ function describeSetup(report, tr) {
   if (report.repo) lines.push("GitHub · " + report.repo);
   if (report.plan) {
     lines.push(report.plan.env.LINKER_BRIDGE_ROOT);
+    const attribution = report.plan.env.LINKER_BRIDGE_ATTRIBUTION;
+    if (attribution) lines.push(tr("댓글 첫 줄", "Public comment byline") + " · " + attribution);
     lines.push([report.plan.command, ...report.plan.args].map(value => JSON.stringify(value)).join(" "));
   }
   for (const id of report.plan?.clients ?? Object.keys(report.clients)) {
@@ -202,6 +204,10 @@ export async function runSetup(command, args, lang, {
   const local = { command: process.execPath, args: [bin, "mcp"], env: { LINKER_LANG: lang } };
   if (report.allowed_repos.length) local.env.LINKER_BRIDGE_REPOS = report.allowed_repos.join(",");
   if (root) local.env.LINKER_BRIDGE_ROOT = root;
+  // Only forward the explicit public byline after createBridge has validated it.
+  if (bridge && env.LINKER_BRIDGE_ATTRIBUTION) {
+    (config ?? local).env.LINKER_BRIDGE_ATTRIBUTION = env.LINKER_BRIDGE_ATTRIBUTION;
+  }
   if (!report.issues.some(item => item.code === "PROJECT_BINDING")) {
     report.mcp = await testConnection(config ?? local, root ?? cwd).catch(() => false);
     if (!report.mcp) issue("MCP", "브리지 설치와 Node.js 버전을 확인하세요.", "Check the bridge installation and Node.js version.");
