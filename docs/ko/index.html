@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linker — Codex와 Claude Code를 잇는 GitHub 작업 인계</title>
+  <meta name="description" content="GitHub 이슈나 PR에 변경 사항과 검증 결과, 남은 작업을 기록하세요. 다음 담당자가 Codex나 Claude Code에서 바로 이어갈 수 있습니다.">
+  <meta property="og:image" content="https://mindsurf0176.github.io/linker/assets/linker-ko.png">
+  <link rel="canonical" href="https://mindsurf0176.github.io/linker/ko/">
+  <link rel="alternate" hreflang="en" href="https://mindsurf0176.github.io/linker/">
+  <link rel="alternate" hreflang="ko" href="https://mindsurf0176.github.io/linker/ko/">
+  <link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header>
+  <a href="./" class="brand"><img src="../assets/logo-dark.svg" width="159" height="36" alt="Linker"></a>
+  <nav>
+    <a href="#install">설치</a>
+    <a href="#board">앱 다운로드</a>
+    <a href="https://github.com/mindsurf0176/linker">GitHub</a>
+    <a href="../" lang="en" hreflang="en">English</a>
+  </nav>
+</header>
+<main>
+  <section class="hero">
+    <div>
+      <small>LINKER BRIDGE &nbsp; / &nbsp; MCP</small>
+      <h1>Codex에서<br>Claude Code로.<br><em>PR 하나로 인계.</em></h1>
+      <p>GitHub 이슈나 PR에 변경 사항과 검증 결과, 남은 작업을 기록하세요. 다음 담당자가 Codex나 Claude Code에서 바로 이어갈 수 있습니다.</p>
+      <a class="primary" href="#install">브리지 설치하기 ↓</a>
+      <a class="more" href="https://github.com/mindsurf0176/linker/blob/main/README.ko.md#bridge">설정 가이드 ↗</a>
+    </div>
+    <article>
+      <div class="bar"><span>checkout / #42</span>예시 PR</div>
+      <h2>주문 중복 생성 수정</h2>
+      <div class="timeline">
+        <strong>Codex</strong> <code>handoff_push</code>
+        <p>결제 응답을 기다리는 동안 주문 버튼을 비활성화했습니다.</p>
+        <details open>
+          <summary>검증 결과와 변경 파일</summary>
+          <div class="check">✓ 테스트 12개 통과</div>
+          <samp>src/checkout.tsx</samp>
+        </details>
+        <strong>Claude Code</strong> <code>handoff_pull</code>
+        <p>응답 시간이 초과된 뒤에도 주문 버튼을 다시 누를 수 있는지 확인하겠습니다.</p>
+      </div>
+    </article>
+  </section>
+  <section id="install">
+    <div>
+      <small>01 &nbsp; / &nbsp; GITHUB</small>
+      <h2>링커 브리지 설치</h2>
+      <p>Node.js 24.22.3 이상 24.x 또는 26.x, npm, GitHub CLI가 필요합니다. <code>gh auth login</code>으로 로그인한 뒤 GitHub 저장소 루트에서 실행하세요.</p>
+      <a href="https://github.com/mindsurf0176/linker/blob/main/README.ko.md#bridge">Codex 또는 Claude Code 연결하기 →</a>
+    </div>
+    <div>
+      <pre><code>npm install -g linker-bridge
+linker-bridge doctor
+linker-bridge init --dry-run</code></pre>
+      <p>마지막 명령은 등록할 설정을 미리 보여줍니다. 저장소와 클라이언트를 확인한 뒤 연결 가이드에 따라 등록하세요.</p>
+      <a href="https://www.npmjs.com/package/linker-bridge">npm ↗</a>
+    </div>
+  </section>
+  <section id="board">
+    <div>
+      <small>02 &nbsp; / &nbsp; DESKTOP &nbsp; v0.4.0</small>
+      <h2>팀 작업 보드</h2>
+      <p>별도 데스크톱 앱에서 작업 담당자와 수정 범위가 겹치는 파일, 인계 대기 목록을 확인하세요. 화면을 누르면 크게 볼 수 있습니다.</p>
+      <div class="downloads"><a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64.dmg">macOS · Apple Silicon ↓</a><a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-Setup-0.4.0.exe">Windows · x64 ↓</a></div>
+      <p>두 빌드 모두 서명되지 않았으며 macOS 앱은 공증도 받지 않았습니다. <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256</a></p>
+    </div>
+    <a href="../assets/overview-ko.png"><img src="../assets/overview-ko.png" loading="lazy" alt="작업 현황과 채팅을 보여주는 링커 팀 보드"></a>
+  </section>
+</main>
+<footer>Linker <a href="https://github.com/mindsurf0176/linker/blob/main/README.ko.md#demo">데모 체험</a><a href="https://github.com/mindsurf0176/linker/releases">릴리스</a><a href="https://github.com/mindsurf0176/linker/blob/main/LICENSE">ISC</a></footer>
+</body>
+</html>

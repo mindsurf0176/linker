@@ -1,54 +1,37 @@
-<div align="center">
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
-  <img alt="Linker" src="docs/assets/logo-light.svg" height="48">
-</picture>
-
-<h3>Shared collaboration board, structured handoffs, and Team MCP server for small dev teams using Codex &amp; Claude</h3>
-
-<p>
-  <strong>Language:</strong> English | <a href="README.ko.md">한국어</a>
+<p align="center">
+  <a href="https://mindsurf0176.github.io/linker/"><img src="docs/assets/linker-en.png" width="100%" alt="Linker — GitHub handoffs for Codex and Claude Code, with a shared team board"></a>
 </p>
 
-<p>
-  <a href="https://github.com/mindsurf0176/linker/actions/workflows/ci.yml"><img src="https://github.com/mindsurf0176/linker/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%5E26.0.0-339933?style=flat&logo=node.js&logoColor=white" alt="Node ^24.22.3 || ^26.0.0">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-ISC-2563eb?style=flat" alt="License: ISC"></a>
-  <img src="https://img.shields.io/badge/languages-EN%20%7C%20KO-0f172a?style=flat" alt="Languages: EN | KO">
-  <img src="https://img.shields.io/badge/platforms-Web%20%C2%B7%20macOS%20%C2%B7%20Windows-475569?style=flat" alt="Platforms: Web, macOS, Windows">
+<p align="center">
+  <strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="https://mindsurf0176.github.io/linker/">Website</a>
 </p>
 
-<p>
-  <strong>Download Linker v0.4.0</strong><br>
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-Setup-0.4.0.exe">Windows x64 (EXE)</a><br>
-  Unsigned builds · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.0">Release notes</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256 checksums</a>
+<p align="center">
+  <a href="https://www.npmjs.com/package/linker-bridge"><img src="https://img.shields.io/npm/v/linker-bridge?style=flat-square&amp;label=bridge&amp;labelColor=111827&amp;color=2563eb" alt="Linker Bridge on npm"></a>
+  <a href="#desktop"><img src="https://img.shields.io/badge/desktop-v0.4.0-334155?style=flat-square&amp;labelColor=111827" alt="Desktop v0.4.0"></a>
+  <a href="https://github.com/mindsurf0176/linker/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mindsurf0176/linker/ci.yml?branch=main&amp;style=flat-square&amp;label=CI&amp;labelColor=111827" alt="CI"></a>
 </p>
 
-<p><a href="#bridge">Install the GitHub handoff bridge via npm (beta)</a></p>
+<p align="center">
+  <a href="#bridge">Install Bridge (beta)</a> ·
+  <a href="#desktop">Desktop</a> ·
+  <a href="#demo">Demo</a> ·
+  <a href="#docs">Docs</a>
+</p>
 
-<img src="docs/assets/overview-en.png" alt="Linker Overview Dashboard" width="900">
+# Linker
 
-</div>
+A teammate fixes a checkout bug in Codex. You open the PR in Claude Code. **Linker Bridge** shows what changed, which checks passed and what still needs review. The handoff lives in a GitHub comment.
+
+For a project-wide view, the [team board](#desktop) tracks who owns each task, where files overlap and which decisions the team approved.
 
 <a id="bridge"></a>
 
 ## GitHub handoff bridge v0.5.0-beta.5
 
-Exchange results and remaining work through GitHub issue or PR comments. The bridge runs independently of the v0.4.0 desktop app.
-
-**[Download Bridge v0.5.0-beta.5 from GitHub (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.5/linker-bridge-0.5.0-beta.5.tgz)** · [Release notes](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.5) · [SHA-256 checksums](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.5/SHA256SUMS.txt)
-
-[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.5) · [Download from npm (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.5.tgz) · [Changelog](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
-
-### Install via npm
+Use the bridge on GitHub issues and pull requests without installing the desktop app.
 
 Use Node.js 24.x from 24.22.3 or 26.x, npm and the GitHub CLI. Run `gh auth status --hostname github.com` to check your login. If needed, sign in with `gh auth login`.
-
-**Install globally**
 
 If you omit the version, npm installs the version tagged `latest`. After installation, run `doctor` from the root of your GitHub checkout to check the connection.
 
@@ -56,6 +39,27 @@ If you omit the version, npm installs the version tagged `latest`. After install
 npm install -g linker-bridge
 linker-bridge doctor
 ```
+
+### Automatic setup and diagnostics
+
+Run from the root of a Git repository with a GitHub `origin`. Set `LINKER_LANG=en` for English output.
+
+```sh
+linker-bridge init --dry-run
+linker-bridge init --client codex
+```
+
+Choose `codex`, `claude` or `both`. Review the repository and client scope before confirming. For unattended registration, specify both `--client` and `--yes`. Codex registers the server at user scope and Claude Code at local project scope. Start your client in the selected worktree. Automatic registrations check the worktree and GitHub origin at startup and refuse conflicting entries. Restart the client after registration and check that all three tools appear.
+
+<details>
+<summary>Registration checks and troubleshooting</summary>
+
+`doctor` reports each client registration separately from CLI detection under `registrations`: `ready`, `missing_cli`, `not_configured`, `disabled`, `moved_project`, `other_project`, `project_mismatch`, `missing_path`, `unsupported` or `unknown`, each with a hint. A disabled, moved or broken registration adds a `CLIENT_REGISTRATION` issue. Doctor only reads client settings and never starts the registered command.
+
+</details>
+
+<details>
+<summary>Pin a version or run with npx</summary>
 
 To pin this release, run `npm install -g linker-bridge@0.5.0-beta.5`.
 
@@ -65,7 +69,10 @@ To pin this release, run `npm install -g linker-bridge@0.5.0-beta.5`.
 npx linker-bridge doctor
 ```
 
-### Connect your MCP client
+</details>
+
+<details>
+<summary>Manual MCP configuration</summary>
 
 Add this stdio server to your MCP client. Replace `/absolute/path/to/project` with the absolute path to your Git working tree and `owner/project` with your GitHub repository. Some Windows clients require `npx.cmd`.
 
@@ -87,6 +94,10 @@ Add this stdio server to your MCP client. Replace `/absolute/path/to/project` wi
 
 To use the global install, set `"command": "linker-bridge"` and `"args": ["mcp"]`. Keep the same `env` settings.
 
+</details>
+
+### Hand off a pull request
+
 - Call `handoff_pull` with `repo` and `target` to read the latest handoff, inspect changes and record local scope. Set `claim: false` for read-only lookup. Only `announce: true` posts a public acknowledgment.
   - Check `notice` before reporting status. It counts new or edited discussion comments since the handoff, links to the latest one and flags changes to the PR head. The original handoff body and status stay intact.
 - `check_scope_overlap` compares paths with open PRs and other sessions on this computer. When `partial: true`, some matches may be missing. Automatic Git tracking requires the working tree’s GitHub `origin` to match the target repository.
@@ -96,25 +107,17 @@ Omit `LINKER_BRIDGE_REPOS` to allow only reads and previews. When set, the comma
 
 If your repository requires a byline, set `LINKER_BRIDGE_ATTRIBUTION` to a public label such as `[AI:Codex for Example]`. This appears on the first line of handoffs and acknowledgments.
 
-### Automatic setup and diagnostics
-
-Run from the root of a Git repository with a GitHub `origin`. Set `LINKER_LANG=en` for English output.
-
-```sh
-linker-bridge doctor
-linker-bridge init --dry-run
-linker-bridge init --client codex
-```
-
-Choose `codex`, `claude` or `both`. Review the repository and client scope before confirming. For unattended registration, specify both `--client` and `--yes`. Codex registers the server at user scope and Claude Code at local project scope. Start your client in the selected worktree. Automatic registrations check the worktree and GitHub origin at startup and refuse conflicting entries. Restart the client after registration and check that all three tools appear.
-
-`doctor` reports each client registration separately from CLI detection under `registrations`: `ready`, `missing_cli`, `not_configured`, `disabled`, `moved_project`, `other_project`, `project_mismatch`, `missing_path`, `unsupported` or `unknown`, each with a hint. A disabled, moved or broken registration adds a `CLIENT_REGISTRATION` issue. Doctor only reads client settings and never starts the registered command.
-
-### Recover a handoff
+<details>
+<summary>Recover a handoff or retry Slack delivery</summary>
 
 If GitHub delivery is uncertain, call `handoff_pull` with only the original `repo`, `target` and `request_key`. This checks your own publication without claiming work. Compare the returned handoff with the preview before retrying. For a failed Slack alert, check the channel first. To resend only the alert, preview the original `handoff_push` with `notify_slack: true` and `retry_slack: true`, then confirm with a fresh `preview_id` and `dry_run: false` after approval.
 
 If the handoff, PR commit, overlapping paths or discussion change after a preview, publishing stops with `PREVIEW_CHANGED`. Review the changes and approve a new preview.
+
+</details>
+
+<details>
+<summary>Pilot checklist and reader feedback</summary>
 
 ### Track a pilot
 
@@ -133,9 +136,34 @@ Use `--readable pending` with `pilot record` while waiting for a reader. Ask whe
 
 If you also use beta 2, run `pilot status` once in beta 3 or later to convert any early development records. Beta 2 displays pending feedback as `readable=false`. Use beta 3 or later to see the pending state and rating ID. Both versions show the same result after assessment.
 
+</details>
+
+<details>
+<summary>Downloads, checksums and source build</summary>
+
+**[Download Bridge v0.5.0-beta.5 from GitHub (.tgz)](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.5/linker-bridge-0.5.0-beta.5.tgz)** · [Release notes](https://github.com/mindsurf0176/linker/releases/tag/v0.5.0-beta.5) · [SHA-256 checksums](https://github.com/mindsurf0176/linker/releases/download/v0.5.0-beta.5/SHA256SUMS.txt)
+
+[npm package](https://www.npmjs.com/package/linker-bridge/v/0.5.0-beta.5) · [Download from npm (.tgz)](https://registry.npmjs.org/linker-bridge/-/linker-bridge-0.5.0-beta.5.tgz) · [Changelog](https://github.com/mindsurf0176/linker/blob/main/CHANGELOG.md) · [Spec (Korean)](docs/v0.5-handoff-bridge.md)
+
 To run from source, use `npm ci --ignore-scripts` followed by `node bin/linker-bridge.js mcp`. `npm run test:bridge` uses a simulated GitHub service and temporary Git repositories. `npm run bridge:pack` creates a local development package in `dist/`.
 
+</details>
+
 ## v0.4.0 collaboration board
+
+[View board and chat screenshots](#screens)
+
+<a id="desktop"></a>
+
+<p align="center">
+  <strong>Download Linker v0.4.0</strong><br>
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-Setup-0.4.0.exe">Windows x64 (EXE)</a><br>
+  Unsigned builds · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.0">Release notes</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256 checksums</a>
+</p>
+
+<img src="docs/assets/overview-en.png" alt="Linker Overview Dashboard" width="900">
 
 [Invite a teammate and connect an AI tool on desktop](docs/linker-dogfood.md#v02), then use `start_work` and `finish_work` to track implementation and hand off results. Opt in to Git path sharing to see new changes that overlap a teammate’s work on the board.
 
@@ -143,11 +171,49 @@ Open **Tasks → Ask a teammate** to request work or a review. [See how to accep
 
 AI clients receive authorized rules and evidence when starting work. [Review decision changes and check public GitHub PRs and issues](docs/linker-dogfood.md#v04).
 
+<a id="demo"></a>
+
+## Quick Start (60-Second Demo)
+
+Requires [Node `^24.22.3 || ^26.0.0`](package.json). No database setup is needed to try the in-memory demo:
+
+```bash
+git clone https://github.com/mindsurf0176/linker.git
+cd linker
+npm ci --ignore-scripts
+npm run demo:en   # or `npm run demo` for the Korean sample dataset
+```
+
+1. Open the URL printed in the terminal in a private browser window (`http://127.0.0.1:<port>/?project=1`).
+2. Sign in as **`demo-receiver`** using the printed password to inspect **Team status**, pick up the sample handoff in **My next steps**, and switch channels in the split **Team chat** panel (`#general` / `#checkout-ui`).
+3. Sign out and sign in as **`demo-sender`** to inspect the owner view and **Team and membership**. Press `Ctrl+C` to exit and discard the in-memory demo database.
+
+---
+
+<a id="screens"></a>
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%">
+      <strong>Task Board, Status Filters &amp; Handoffs</strong><br>
+      <sub>Filter tasks by status chip, inspect overlap scopes, and expand structured handoffs beside the split chat panel.</sub><br><br>
+      <img src="docs/assets/tasks-en.png" alt="Linker Tasks View">
+    </td>
+    <td width="50%">
+      <strong>Cross-Channel Team Chat &amp; Private Drafts</strong><br>
+      <sub>Switch chat channels independently without leaving the active project board, with SSE updates, threads, and server drafts.</sub><br><br>
+      <img src="docs/assets/chat-en.png" alt="Linker Cross-Channel Chat View">
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>Mobile responsive layout (390×844)</summary>
 <br>
-
-**Linker** gives development teams of 2–3 engineers one shared place for **project decisions, file-level task ownership, and structured handoffs**—even when each teammate works with a different AI tool such as Codex or Claude.
-
-Instead of letting AI agents guess context from noisy chat logs, Linker keeps humans in charge of approvals and per-connection permissions while giving AI clients a narrow, auditable MCP surface.
+<img src="docs/assets/mobile-en.png" alt="Linker Mobile Overview Layout" width="390">
+</details>
 
 ---
 
@@ -188,48 +254,6 @@ flowchart LR
 
 ---
 
-## Quick Start (60-Second Demo)
-
-Requires [Node `^24.22.3 || ^26.0.0`](package.json). No database setup is needed to try the in-memory demo:
-
-```bash
-git clone https://github.com/mindsurf0176/linker.git
-cd linker
-npm ci --ignore-scripts
-npm run demo:en   # or `npm run demo` for the Korean sample dataset
-```
-
-1. Open the URL printed in the terminal in a private browser window (`http://127.0.0.1:<port>/?project=1`).
-2. Sign in as **`demo-receiver`** using the printed password to inspect **Team status**, pick up the sample handoff in **My next steps**, and switch channels in the split **Team chat** panel (`#general` / `#checkout-ui`).
-3. Sign out and sign in as **`demo-sender`** to inspect the owner view and **Team and membership**. Press `Ctrl+C` to exit and discard the in-memory demo database.
-
----
-
-## Screenshots
-
-<table>
-  <tr>
-    <td width="50%">
-      <strong>Task Board, Status Filters &amp; Handoffs</strong><br>
-      <sub>Filter tasks by status chip, inspect overlap scopes, and expand structured handoffs beside the split chat panel.</sub><br><br>
-      <img src="docs/assets/tasks-en.png" alt="Linker Tasks View">
-    </td>
-    <td width="50%">
-      <strong>Cross-Channel Team Chat &amp; Private Drafts</strong><br>
-      <sub>Switch chat channels independently without leaving the active project board, with SSE updates, threads, and server drafts.</sub><br><br>
-      <img src="docs/assets/chat-en.png" alt="Linker Cross-Channel Chat View">
-    </td>
-  </tr>
-</table>
-
-<details>
-<summary>Mobile responsive layout (390×844)</summary>
-<br>
-<img src="docs/assets/mobile-en.png" alt="Linker Mobile Overview Layout" width="390">
-</details>
-
----
-
 ## Team MCP (14 Tools)
 
 Connect Codex or Claude with one command via `npm run team:connect` (reads the secret from a hidden prompt/stdin, verifies the live server, writes a `0600` token file, and registers MCP without putting secrets in CLI flags or config files), or configure [src/team-mcp.js](src/team-mcp.js) / Streamable HTTP at `https://<team-host>/mcp/projects/<project-id>` manually. Full setup and `verify` options are in [Connect Codex and Claude over MCP](docs/linker-dogfood.md#3-connect-codex-and-claude-over-mcp).
@@ -263,6 +287,8 @@ Connect Codex or Claude with one command via `npm run team:connect` (reads the s
 - **Team MCP:** `src/team-mcp.js` honors `LINKER_LANG`, and Streamable HTTP honors `X-Linker-Lang` / `Accept-Language`.
 
 ---
+
+<a id="docs"></a>
 
 ## Documentation
 

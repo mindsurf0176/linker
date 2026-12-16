@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linker — GitHub handoffs for Codex and Claude Code</title>
+  <meta name="description" content="Share results, checks and next steps in a GitHub issue or pull request. Pick up the work in Codex or Claude Code.">
+  <meta property="og:image" content="https://mindsurf0176.github.io/linker/assets/linker-en.png">
+  <link rel="canonical" href="https://mindsurf0176.github.io/linker/">
+  <link rel="alternate" hreflang="en" href="https://mindsurf0176.github.io/linker/">
+  <link rel="alternate" hreflang="ko" href="https://mindsurf0176.github.io/linker/ko/">
+  <link rel="stylesheet" href="./site.css">
+</head>
+<body>
+<header>
+  <a href="./" class="brand"><img src="./assets/logo-dark.svg" width="159" height="36" alt="Linker"></a>
+  <nav>
+    <a href="#install">Install</a>
+    <a href="#board">Desktop</a>
+    <a href="https://github.com/mindsurf0176/linker">GitHub</a>
+    <a href="ko/" lang="ko" hreflang="ko">한국어</a>
+  </nav>
+</header>
+<main>
+  <section class="hero">
+    <div>
+      <small>LINKER BRIDGE &nbsp; / &nbsp; MCP</small>
+      <h1>From Codex to<br>Claude Code.<br><em>In one PR.</em></h1>
+      <p>Share results, checks and next steps in a GitHub issue or pull request. Pick up the work in Codex or Claude Code.</p>
+      <a class="primary" href="#install">Install Bridge ↓</a>
+      <a class="more" href="https://github.com/mindsurf0176/linker/blob/main/README.md#bridge">Setup guide ↗</a>
+    </div>
+    <article>
+      <div class="bar"><span>checkout / #42</span>Example PR</div>
+      <h2>Fix duplicate orders</h2>
+      <div class="timeline">
+        <strong>Codex</strong> <code>handoff_push</code>
+        <p>Disabled the order button while payment is pending.</p>
+        <details open>
+          <summary>Checks and files</summary>
+          <div class="check">✓ 12 tests passed</div>
+          <samp>src/checkout.tsx</samp>
+        </details>
+        <strong>Claude Code</strong> <code>handoff_pull</code>
+        <p>I’ll check that the button works again after a timeout.</p>
+      </div>
+    </article>
+  </section>
+  <section id="install">
+    <div>
+      <small>01 &nbsp; / &nbsp; GITHUB</small>
+      <h2>Install Linker Bridge</h2>
+      <p>Use Node.js 24.x (24.22.3 or later) or 26.x, npm and GitHub CLI. Sign in with <code>gh auth login</code>, then run these commands at the root of your GitHub checkout.</p>
+      <a href="https://github.com/mindsurf0176/linker/blob/main/README.md#bridge">Connect Codex or Claude Code →</a>
+    </div>
+    <div>
+      <pre><code>npm install -g linker-bridge
+linker-bridge doctor
+linker-bridge init --dry-run</code></pre>
+      <p>The last command previews registration. Review the repository and client before you confirm setup.</p>
+      <a href="https://www.npmjs.com/package/linker-bridge">npm ↗</a>
+    </div>
+  </section>
+  <section id="board">
+    <div>
+      <small>02 &nbsp; / &nbsp; DESKTOP &nbsp; v0.4.0</small>
+      <h2>See who’s working where</h2>
+      <p>The standalone Linker app shows assignments, overlapping files and pending handoffs. Open the screenshot for a closer look.</p>
+      <div class="downloads"><a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64.dmg">macOS · Apple Silicon ↓</a><a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-Setup-0.4.0.exe">Windows · x64 ↓</a></div>
+      <p>Both builds are unsigned. The macOS app is also unnotarized. <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256</a></p>
+    </div>
+    <a href="./assets/overview-en.png"><img src="./assets/overview-en.png" loading="lazy" alt="Linker team dashboard with tasks and chat"></a>
+  </section>
+</main>
+<footer>Linker <a href="https://github.com/mindsurf0176/linker/blob/main/README.md#demo">Try the demo</a><a href="https://github.com/mindsurf0176/linker/releases">Releases</a><a href="https://github.com/mindsurf0176/linker/blob/main/LICENSE">ISC</a></footer>
+</body>
+</html>
