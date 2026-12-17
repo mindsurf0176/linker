@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/linker-bridge"><img src="https://img.shields.io/npm/v/linker-bridge?style=flat-square&amp;label=bridge&amp;labelColor=111827&amp;color=2563eb" alt="Linker Bridge on npm"></a>
-  <a href="#desktop"><img src="https://img.shields.io/badge/desktop-v0.4.0-334155?style=flat-square&amp;labelColor=111827" alt="Desktop v0.4.0"></a>
+  <a href="#desktop"><img src="https://img.shields.io/badge/desktop-v0.4.1-334155?style=flat-square&amp;labelColor=111827" alt="Desktop v0.4.1"></a>
   <a href="https://github.com/mindsurf0176/linker/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mindsurf0176/linker/ci.yml?branch=main&amp;style=flat-square&amp;label=CI&amp;labelColor=111827" alt="CI"></a>
 </p>
 
@@ -149,19 +149,21 @@ To run from source, use `npm ci --ignore-scripts` followed by `node bin/linker-b
 
 </details>
 
-## v0.4.0 collaboration board
+<a id="desktop"></a>
+
+## v0.4.1 collaboration board
 
 [View board and chat screenshots](#screens)
 
-<a id="desktop"></a>
-
 <p align="center">
-  <strong>Download Linker v0.4.0</strong><br>
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-Setup-0.4.0.exe">Windows x64 (EXE)</a><br>
-  Unsigned builds · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.0">Release notes</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256 checksums</a>
+  <strong>Download Linker v0.4.1</strong><br>
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.1/Linker-0.4.1-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.1/Linker-0.4.1-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.1/Linker-Setup-0.4.1.exe">Windows x64 (EXE)</a><br>
+  Unsigned builds · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.1">Release notes</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.1/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
+
+Start a new task from Overview or choose **Prepare my follow-up task** on an incoming handoff. Select **Pending handoffs** to see only handoffs that still need a follow-up.
 
 <img src="docs/assets/overview-en.png" alt="Linker Overview Dashboard" width="900">
 
@@ -317,11 +319,11 @@ Connect Codex or Claude with one command via `npm run team:connect` (reads the s
 
 ---
 
-## Scope &amp; Verification Status (`v0.4.0`)
+## Scope &amp; Verification Status (`v0.4.1`)
 
 **Before upgrading**, back up your team database and update the shared server and app together. Restart your AI client after setup.
 
-- On an isolated HTTPS server, native Codex started a task and Claude Code accepted the review through OpenCodex. Codex then read the review on the original task. Checks also covered rule permissions, decision changes and access after revocation.
+- In the v0.4.0 checks on an isolated HTTPS server, native Codex started a task and Claude Code accepted the review through OpenCodex. Codex then read the review on the original task. Checks also covered rule permissions, decision changes and access after revocation.
 - The app in the Apple Silicon DMG launched and verified its local connection on macOS. On a Windows x64 GitHub Actions runner, the installer passed installation, launch, file permission and connection checks.
 - Physical Windows PCs, longer-term use across multiple devices and direct Anthropic access remain untested. Both builds are unsigned and the macOS app is unnotarized.
 

@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/linker-bridge"><img src="https://img.shields.io/npm/v/linker-bridge?style=flat-square&amp;label=bridge&amp;labelColor=111827&amp;color=2563eb" alt="Linker Bridge on npm"></a>
-  <a href="#desktop"><img src="https://img.shields.io/badge/desktop-v0.4.0-334155?style=flat-square&amp;labelColor=111827" alt="Desktop v0.4.0"></a>
+  <a href="#desktop"><img src="https://img.shields.io/badge/desktop-v0.4.1-334155?style=flat-square&amp;labelColor=111827" alt="Desktop v0.4.1"></a>
   <a href="https://github.com/mindsurf0176/linker/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mindsurf0176/linker/ci.yml?branch=main&amp;style=flat-square&amp;label=CI&amp;labelColor=111827" alt="CI"></a>
 </p>
 
@@ -149,19 +149,21 @@ linker-bridge pilot --help
 
 </details>
 
-## v0.4.0 협업 보드
+<a id="desktop"></a>
+
+## v0.4.1 협업 보드
 
 [보드와 팀 채팅 화면 보기](#screens)
 
-<a id="desktop"></a>
-
 <p align="center">
-  <strong>링커 v0.4.0 다운로드</strong><br>
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-0.4.0-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/Linker-Setup-0.4.0.exe">Windows x64 (EXE)</a><br>
-  미서명 빌드 · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.0">릴리스 노트</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256 체크섬</a>
+  <strong>링커 v0.4.1 다운로드</strong><br>
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.1/Linker-0.4.1-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.1/Linker-0.4.1-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.1/Linker-Setup-0.4.1.exe">Windows x64 (EXE)</a><br>
+  미서명 빌드 · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.1">릴리스 노트</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.1/SHA256SUMS.txt">SHA-256 체크섬</a>
 </p>
+
+개요에서 새 작업을 등록하거나 받은 인계의 **내 후속 작업 준비**를 눌러 등록 양식을 열 수 있습니다. **후속 대기 인계**를 누르면 아직 후속 작업이 없는 인계만 표시합니다.
 
 <img src="docs/assets/overview-ko.png" alt="링커 개요 대시보드" width="900">
 
@@ -317,11 +319,11 @@ flowchart LR
 
 ---
 
-## v0.4.0 범위 및 검증 현황
+## v0.4.1 범위 및 검증 현황
 
 **업데이트 전** 팀 DB를 백업하고 공유 서버와 앱을 같은 버전으로 맞추세요. AI 클라이언트는 연결 설정을 마친 뒤 다시 시작하세요.
 
-- 로컬 HTTPS 테스트 서버에서 네이티브 Codex가 작업을 시작하고 Claude Code가 OpenCodex를 통해 리뷰 요청을 수락했습니다. Codex에서 원작업의 리뷰 결과까지 다시 읽었습니다. 규칙의 문서 권한, 결정 변경 이력과 연결 폐기 후 접근 차단도 확인했습니다.
+- v0.4.0 검증 당시 로컬 HTTPS 테스트 서버에서 네이티브 Codex가 작업을 시작하고 Claude Code가 OpenCodex를 통해 리뷰 요청을 수락했습니다. Codex에서 원작업의 리뷰 결과까지 다시 읽었습니다. 규칙의 문서 권한, 결정 변경 이력과 연결 폐기 후 접근 차단도 확인했습니다.
 - macOS Apple Silicon에서 DMG에 담긴 앱을 실행하고 로컬 연결을 확인했습니다. GitHub Actions의 Windows x64 환경에서는 설치 파일로 앱을 설치한 뒤 실행하고, 파일 권한 검사와 연결 확인을 마쳤습니다.
 - 개인 Windows PC의 설치 환경, 여러 기기에서의 장기 사용과 Anthropic 직접 연결은 확인하지 않았습니다. 설치 파일은 미서명이며 macOS 공증을 받지 않았습니다.
 

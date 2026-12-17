@@ -11,7 +11,7 @@ function parse(version) {
 
 export function bridgeSection(text, version) {
   const start = text.indexOf('<a id="bridge">');
-  const end = text.indexOf("## v0.4.0", start);
+  const end = text.indexOf('<a id="desktop">', start);
   const section = text.slice(start, end);
   const pins = [...section.matchAll(/linker-bridge@(\d[\w.-]*)/g)];
   if (start < 0 || end < 0 || !pins.length || pins.some(pin => pin[1] !== version) ||

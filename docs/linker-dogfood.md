@@ -8,7 +8,7 @@ This runbook assumes two or three people sharing one project. One person adminis
 
 ## Two-person workflow
 
-Update both the shared server and the app to v0.4.0. Start with a shared HTTPS server and an owner as described in section 1.
+Update both the shared server and the app to v0.4.1. Start with a shared HTTPS server and an owner as described in section 1.
 
 1. The owner selects a project under **Invite a teammate** and shares the link privately. Each link works once within 24 hours and can be revoked before use. In a signed-out browser the recipient creates an account with a 12–256 character password. They join the selected project and can see the legacy team board. Use membership management for existing accounts.
 2. Open the same server on each desktop. Review allowed sources and issue a personal token. In **Connection & Local Account Setup → Connect AI tools**, select a client, enter the project number and paste the token. Install a supported Node and the selected CLI first. Choose the working folder for Claude Code. Restart the client after registration.

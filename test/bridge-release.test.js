@@ -17,7 +17,8 @@ const fixture = {
     '<!-- /bridge-warning -->',
     'linker-bridge init',
     '<!-- /bridge-next -->',
-    '## v0.4.0',
+    '<a id="desktop"></a>',
+    '## v0.4.1',
     'Desktop 0.5.0-beta.1',
   ].join("\n")),
 };
@@ -32,6 +33,7 @@ test("release preparation updates both READMEs, keeps desktop text and extracts 
       const section = bridgeSection(text, version);
       assert(section.includes("npm install -g linker-bridge" + suffix + "\n"));
       assert(section.includes("linker-bridge init"));
+      assert.doesNotMatch(section, /id="desktop"|v0\.4\.1/);
       assert.doesNotMatch(section, /beta\.1|dev build|<!--/);
       assert(text.endsWith("Desktop 0.5.0-beta.1"));
     }
