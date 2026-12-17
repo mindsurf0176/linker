@@ -22,7 +22,7 @@ export function shareable(path) {
 
 // A status refresh can run configured clean/process filters. Disable external
 // drivers for this probe only. Read key names, never configuration values.
-function disableFilters(names) {
+export function disableFilters(names) {
   const drivers = new Set();
   for (const name of names.split("\0")) {
     const match = /^filter\.(.*)\.(?:clean|process|smudge)$/is.exec(name);

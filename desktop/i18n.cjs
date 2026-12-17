@@ -18,6 +18,10 @@ function detectDesktopLang(savedLang, appLike, env = process.env) {
 const messages = {
   ko: {
     app: "링커",
+    orcaAlerts: "Orca 작업 알림",
+    orcaInput: "Orca에서 응답이 필요합니다",
+    orcaDone: "Orca 작업 턴이 끝났습니다",
+    orcaSave: "알림 설정을 저장하지 못했습니다",
     setup: "연결 · 로컬 계정 설정",
     language: "언어",
     korean: "한국어",
@@ -71,6 +75,10 @@ const messages = {
   },
   en: {
     app: "Linker",
+    orcaAlerts: "Orca activity notifications",
+    orcaInput: "Orca needs your input",
+    orcaDone: "Orca turn ended",
+    orcaSave: "Could not save notification settings",
     setup: "Connection & Local Account Setup",
     language: "Language",
     korean: "한국어",

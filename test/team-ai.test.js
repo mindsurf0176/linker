@@ -144,6 +144,8 @@ test("발급 재시도도 만료와 소속 철회·재가입을 다시 검사한
 
 test("AIは自分の接続作業だけ変更し、本人・revision・担当はサーバーが決める", async (t) => {
   const f = await fixture(t);
+  denied(() => f.ai("create_task", task({ resources: [] })), 400);
+  denied(() => f.human("create_task", task({ resources: [] })), 400);
   const created = f.ai("create_task", task());
   assert.equal(created.task.owner_account_id, f.alice.id);
   assert.equal(created.task.creator_connection_id, f.a.id);

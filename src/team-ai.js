@@ -80,6 +80,12 @@ export const projectSchemas = {
   list_audit: z.object({}).strict(),
 };
 
+// Personal notes can become tasks before a repository or path is known.
+const personalSchemas = {
+  create_task: projectSchemas.create_task.extend({ resources: z.array(resourceSchema).max(20) }),
+  update_task: projectSchemas.update_task.extend({ resources: z.array(resourceSchema).max(20) }),
+};
+
 export class ProjectError extends Error {
   constructor(status, message) {
     super(message);
@@ -258,7 +264,9 @@ export function projectStoreMethods(db, clock, atomic) {
         return atomic(() => {
           // Authentication and scope checks run again after an HTTP body has arrived.
           p = authenticate(auth, projectId);
-          const parsed = projectSchemas[action]?.safeParse(input);
+          const schema = auth.personal && !p.connectionId && Object.hasOwn(personalSchemas, action)
+            ? personalSchemas[action] : projectSchemas[action];
+          const parsed = schema?.safeParse(input);
           if (!parsed?.success) fail(400, "입력 형식이 맞지 않습니다.");
           a = parsed.data;
           // Check current object authority BEFORE replaying a saved response.

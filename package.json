@@ -1,6 +1,6 @@
 {
   "name": "decision-mcp",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Shared collaboration board, structured handoffs, and Team MCP server for small dev teams using Codex & Claude.",
   "main": "desktop/main.cjs",
   "bin": { "linker-bridge": "bin/linker-bridge.js" },

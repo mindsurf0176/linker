@@ -1,4 +1,5 @@
 // 사용자 문자열은 전부 textContent로만 넣는다.
+import { personalWorkspace } from "./personal.js";
 import { drafts } from "./drafts.js";
 import { requestViews } from "./work-requests.js";
 import { invitationPanel } from "./invitations.js";
@@ -38,6 +39,8 @@ const splitQuery = typeof window.matchMedia === "function" ? window.matchMedia("
 const isWideSplit = () => Boolean(team && (splitQuery ? splitQuery.matches : (globalThis.innerWidth ?? 0) >= 1081));
 let name;
 let team;
+let personal = false;
+let hub;
 let events;
 let lastMessageId = 0;
 let pendingMessage;
@@ -95,6 +98,7 @@ function postJson(path, body) {
 const accessLost = (error) => error.status === 401 || error.status === 403;
 
 function showLogin(message = "", key) {
+  hub?.destroy(); hub = undefined;
   viewVersion++;
   chatVersion++;
   chatIntentVersion++;
@@ -190,7 +194,8 @@ async function loadBoard() {
   const columns = boardColumns().map(([status, label]) => {
     const items = decisions.filter((d) => d.status === status);
     const body = items.length ? items.map(renderCard) : [el("div", { className: "empty", text: t("board.empty") })];
-    return el("div", { className: "col" }, [el("h2", { text: `${label} (${items.length})` }), ...body]);
+    const heading = el("h2", { text: label }, [el("span", { className: "board-count", text: String(items.length) })]);
+    return el("div", { className: `col ${status}` }, [heading, ...body]);
   });
   $("board").replaceChildren(...columns);
   $("page-error").textContent = "";
@@ -285,12 +290,12 @@ function syncWorkspaceChrome() {
   if (!team) return;
   const wide = isWideSplit();
   const hasChannels = availableChannels.length > 0 && channelId !== undefined;
-  const showChat = hasChannels && (wide ? chatOpen : chatVisible);
+  const showChat = !personal && hasChannels && (wide ? chatOpen : chatVisible);
   const showBoard = wide || !showChat;
   $("workspace").dataset.chatOpen = String(Boolean(wide && showChat));
   $("chat").hidden = !showChat;
   $("shared-column").hidden = !showBoard;
-  $("toggle-chat").hidden = !hasChannels;
+  $("toggle-chat").hidden = personal || !hasChannels;
   $("toggle-chat").setAttribute("aria-pressed", String(showChat));
   $("toggle-chat").setAttribute("aria-label", t(showChat ? "chat.hide" : "chat.show"));
   $("nav-chat").disabled = !hasChannels;
@@ -310,24 +315,25 @@ async function start() {
   const session = await request("/api/session");
   if (epoch !== sessionEpoch) return;
   team = session.team;
+  personal = session.personal === true;
   accountId = session.account_id;
   drafts.reset(team ? accountId : undefined);
   role = session.role;
   name = team ? session.username : readName();
-  const signedInText = t("account.signedIn", { name });
+  const signedInText = t(personal ? "account.personal" : "account.signedIn", { name });
   $("who").textContent = signedInText;
   $("account").title = signedInText;
-  $("logout").hidden = !team;
+  $("logout").hidden = !team || personal;
   $("workspace").hidden = false;
   $("workspace").classList.toggle("team-workspace", team);
   $("app-sidebar").hidden = !team;
-  $("channel-picker").hidden = !team;
+  $("channel-picker").hidden = !team || personal;
   $("shared-column").hidden = false;
   availableChannels = [];
   chatChannelId = undefined;
   activeChatStreamChannel = undefined;
   chatFollowsProject = true;
-  chatOpen = readChatPref();
+  chatOpen = !personal && readChatPref();
   chatVisible = false;
   searchOpen = false;
   if (team) {
@@ -346,8 +352,28 @@ async function start() {
     $("legacy-board").hidden = false;
     $("legacy-board").open = true;
   }
-  if (team && role === "owner") loadAdministration().catch(administrationError);
-  if (team) await loadChannels();
+  if (personal) {
+    hub = personalWorkspace({ accountId, request, postJson, flush: () => drafts.flush(),
+      leave() {
+        navigationVersion++;
+        viewVersion++;
+        channelId = undefined;
+        clearProject();
+        $("project-status").textContent = "";
+      },
+      focus: id => focusProjectTarget(document.getElementById(id)),
+      async open(project, view) {
+        if (!await selectProject(project, { syncChat: false })) return false;
+        setDashboardView(view);
+        return true;
+      },
+      channels: () => availableChannels,
+      updateChannels(channels) { availableChannels = channels; },
+    });
+  }
+  if (team && !personal && role === "owner") loadAdministration().catch(administrationError);
+  if (personal) await hub.start(boardUrlFromLocation());
+  else if (team) await loadChannels();
   else await openChat();
 }
 
@@ -827,7 +853,7 @@ const VIEW_DETAILS = {
 };
 
 function updateDashboardNavigation(view) {
-  $("nav-team").hidden = role !== "owner";
+  $("nav-team").hidden = role !== "owner" || $("workspace").dataset.personal === "true";
   for (const key of [...VIEW_KEYS, "chat"]) {
     const button = $(`nav-${key}`);
     if (key === view) button.setAttribute("aria-current", "page");
@@ -850,7 +876,7 @@ function renderDashboardView() {
 }
 
 function setDashboardView(view, { restore = false } = {}) {
-  if (view === "team" && role !== "owner") return;
+  if (view === "team" && (role !== "owner" || $("workspace").dataset.personal === "true")) return;
   if (!VIEW_KEYS.includes(view)) return;
   if (activeView === "settings" && view !== "settings") $("work-connections").open = false;
   if (view !== "handoffs") $("waiting-only").checked = false;
@@ -953,10 +979,16 @@ function administrationError(error) {
   $("team-error").textContent = error.message;
 }
 
-function adminForm(label, fields, endpoint, build, expectedRevision) {
+function adminForm(label, fields, endpoint, build, expectedRevision, account) {
   const error = el("p", { className: "form-error" }); error.setAttribute("role", "status");
   const button = el("button", { text: label }); button.type = "submit";
   const form = el("form", {}, [...fields, button, error]); form.setAttribute("aria-label", label);
+  if (account) {
+    form.className = "account-editor";
+    form.prepend(el("h3", { text: account.username }, [el("span", { className: "meta", text: " #" + account.id })]));
+    button.textContent = t("admin.save");
+    button.setAttribute("aria-label", label);
+  }
   const user = accountId; const version = administrationVersion; let pending;
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -997,7 +1029,7 @@ async function loadAdministration() {
   for (const account of data.accounts) nodes.push(adminForm(t("admin.saveAccount", { id: account.id, name: account.username }), [
     field(t("admin.role"), account.role, { name: "role", options: roles }),
     field(t("admin.teamMembership"), String(Boolean(account.is_member)), { name: "is_member", options: [["true", t("admin.join")], ["false", t("admin.remove")]] }),
-  ], `accounts/${account.id}`, (d) => ({ role: d.role, is_member: d.is_member === "true" }), account.revision));
+  ], `accounts/${account.id}`, (d) => ({ role: d.role, is_member: d.is_member === "true" }), account.revision, account));
   nodes.push(el("h2", { text: t("admin.channels") }), el("p", { text: t("admin.refreshNote") }),
     adminForm(t("admin.createChannel"), [field(t("admin.channelName"), "", { name: "name" })], "channels", (d) => d));
   for (const channel of data.channels) {
@@ -1085,15 +1117,16 @@ function projectForm(label, fields, endpoint, build, revisionValue, draftTarget)
 }
 
 function taskFields(task = {}, members = projectMembers) {
+  const solo = $("workspace").dataset.personal === "true";
   return [field(t("task.title"), task.title, { name: "title" }), field(t("task.description"), task.description, { name: "description", multiline: true }),
     field(t("task.owner"), task.owner_account_id ?? accountId, { name: "owner_account_id", options: [
       ...members.map((member) => [String(member.id), member.username]),
       ...(task.owner_account_id && !members.some((m) => m.id === task.owner_account_id) ? [[String(task.owner_account_id), t("task.formerOwner", { id: task.owner_account_id })]] : []),
     ] }),
-    field(t("task.resources"), task.resources?.map((r) => `${r.repo_id} ${r.kind} ${r.path}`).join("\n") ?? "app file src/example.js", { name: "resources", multiline: true }),
+    field(t(solo ? "personal.resources" : "task.resources"), task.resources?.map((r) => `${r.repo_id} ${r.kind} ${r.path}`).join("\n") ?? (solo ? "" : "app file src/example.js"), { name: "resources", multiline: true }),
     field(t("common.status"), task.status ?? "planned", { name: "status", options: [["planned", t("task.plan")], ["active", t("status.active")], ["blocked", t("status.blocked")], ["done", t("status.done")], ["cancelled", t("status.cancelled")]] }),
     field(t("task.links"), task.links?.join("\n"), { name: "links", multiline: true })].map((label) => {
-      if (["description", "links"].includes(label.lastChild.name)) label.lastChild.required = false;
+      if (["description", "links"].includes(label.lastChild.name) || (solo && label.lastChild.name === "resources")) label.lastChild.required = false;
       return label;
     }).concat(provenanceFields(task));
 }
@@ -1288,6 +1321,7 @@ function decisionFilters(cards, assignees) {
         !words.every((word) => search.includes(word));
       if (!node.hidden) visible++;
     }
+    count.className = visible ? "meta" : "view-empty";
     count.textContent = visible ? t("decision.count", { visible, total: cards.length }) : cards.length ? t("decision.noMatch") : t("decision.noFinal");
   };
   keyword.lastChild.addEventListener("input", apply);
@@ -1305,7 +1339,7 @@ function focusProjectTarget(target) {
   if (!target) return false;
   const id = target.id;
   if (id.startsWith("project-task-") || id.startsWith("handoff-") || id.startsWith("work-request-")) setDashboardView("tasks");
-  else if (id.startsWith("project-decision-") || id === "work-decisions") setDashboardView("decisions");
+  else if (id.startsWith("project-decision-") || id.startsWith("project-proposal-") || id === "work-decisions") setDashboardView("decisions");
   else if (id.startsWith("project-document-") || id === "work-context") setDashboardView("context");
   else if (id === "work-connections" || id === "work-settings") setDashboardView("settings");
   else if (id === "work-handoffs") setDashboardView("handoffs");
@@ -1376,7 +1410,7 @@ function renderTasks(rows, requestUI) {
   const chips = el("div", { className: "filter-chips" }, filters);
   chips.setAttribute("role", "group");
   chips.setAttribute("aria-label", t("task.statusFilter"));
-  $("project-tasks").replaceChildren(el("div", { className: "view-toolbar task-toolbar" }, [create, requestUI.create, chips]),
+  $("project-tasks").replaceChildren(el("div", { className: "view-toolbar task-toolbar" }, [create, ...($("workspace").dataset.personal === "true" ? [] : [requestUI.create]), chips]),
     ...requestUI.panels, empty, ...rows.map(({ node }) => node));
 }
 
@@ -1489,6 +1523,7 @@ async function loadProject({ preserveConnections = false, background = false } =
         disclosure(action, [projectForm(t(status === "approved" ? "proposal.approve" : "proposal.reject"), [field(t("proposal.reason"), "", { name: "reason", multiline: true })],
           `proposals/${proposal.id}/resolve`, (d) => ({ ...d, status }), proposal.revision, `resolve:${proposal.id}:${status}`)]))));
     }
+    box.id = "project-proposal-" + proposal.id;
     (proposal.status === "pending" ? pendingProposals : resolvedProposals).push(box);
   }
   $("project-decisions").replaceChildren(
@@ -1659,8 +1694,9 @@ onLangChange(() => {
     refreshLocalizedText($(id));
   }
   if ($("workspace").hidden) return;
+  hub?.translate();
   if (name) {
-    const signedInText = t("account.signedIn", { name });
+    const signedInText = t(personal ? "account.personal" : "account.signedIn", { name });
     $("who").textContent = signedInText;
     $("account").title = signedInText;
   }
@@ -1669,7 +1705,7 @@ onLangChange(() => {
     renderChatChannelBar();
     syncWorkspaceChrome();
   }
-  if (team && projectReady) {
+  if (team && projectReady && !hub?.global()) {
     const project = channelId; const version = viewVersion; const epoch = sessionEpoch;
     loadProject({ preserveConnections: true }).catch((error) => currentProjectError(error, project, version, epoch));
   }

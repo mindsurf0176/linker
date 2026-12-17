@@ -158,7 +158,7 @@ function render(state, languageOnly) {
   $("ai-settings").hidden = !state.localAvailable && !state.activeSharedOrigin;
   $("ai-form").hidden = !state.canRegisterAI;
   if (!state.canRegisterAI) $("ai-token").value = "";
-  $("local-settings").hidden = !state.localAvailable;
+  $("local-settings").hidden = !state.localAvailable || Boolean(state.personal);
   $("owner-section").hidden = !state.needs_owner;
   $("make-owner").disabled = !state.needs_owner;
   $("make-owner").checked = false;

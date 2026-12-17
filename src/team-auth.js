@@ -2,7 +2,7 @@ import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 const derive = promisify(scrypt);
-const COOKIE_NAME = "linker_session";
+export const COOKIE_NAME = "linker_session";
 const SESSION_SECONDS = 8 * 60 * 60;
 const MAX_SESSIONS = 1000;
 const DUMMY_SALT = randomBytes(16);
@@ -39,14 +39,16 @@ export function sessionCookie(token, maxAge = SESSION_SECONDS, secure = false) {
 export function createSessions(now = Date.now) {
   const sessions = new Map();
   return {
-    create(accountId) {
+    create(accountId, { personal = false } = {}) {
       const time = now();
       for (const [token, session] of sessions) {
         if (session.expiresAt <= time) sessions.delete(token);
       }
       if (sessions.size >= MAX_SESSIONS) return null;
       const token = randomBytes(32).toString("hex");
-      sessions.set(token, { accountId, expiresAt: time + SESSION_SECONDS * 1000 });
+      // A personal session dies with the desktop server, including on restart.
+      sessions.set(token, personal ? { accountId, personal: true, expiresAt: Infinity }
+        : { accountId, expiresAt: time + SESSION_SECONDS * 1000 });
       return token;
     },
     get(token) {

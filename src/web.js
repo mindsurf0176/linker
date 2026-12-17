@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { openStore } from "./store.js";
 import { agentNameSchema, humanMessageSchema, messageSchema, statusChangeSchema, proposalSchema } from "./limits.js";
-import { createSessions, hashPassword, readSessionCookie, sessionCookie, verifyPassword } from "./team-auth.js";
+import { COOKIE_NAME, createSessions, hashPassword, readSessionCookie, sessionCookie, verifyPassword } from "./team-auth.js";
 import { ProjectError } from "./team-ai.js";
 import { handleTeamMcpHttp } from "./team-mcp-http.js";
 import { decisionMarkdown, langFromRequest, translateServerMessage } from "./i18n.js";
@@ -29,6 +29,20 @@ const STATIC = new Map([
   ["/dom.js", ["dom.js", "text/javascript; charset=utf-8"]],
   ["/work-requests.js", ["work-requests.js", "text/javascript; charset=utf-8"]],
   ["/knowledge.js", ["knowledge.js", "text/javascript; charset=utf-8"]],
+  ["/orca-launch.js", ["orca-launch.js", "text/javascript; charset=utf-8"]],
+  ["/orca-reply.js", ["orca-reply.js", "text/javascript; charset=utf-8"]],
+  ["/orca.js", ["orca.js", "text/javascript; charset=utf-8"]],
+  ["/folders.js", ["folders.js", "text/javascript; charset=utf-8"]],
+  ["/review.js", ["review.js", "text/javascript; charset=utf-8"]],
+  ["/inbox.js", ["inbox.js", "text/javascript; charset=utf-8"]],
+  ["/resume.js", ["resume.js", "text/javascript; charset=utf-8"]],
+  ["/templates.js", ["templates.js", "text/javascript; charset=utf-8"]],
+  ["/templates.css", ["templates.css", "text/css; charset=utf-8"]],
+  ["/usage.js", ["usage.js", "text/javascript; charset=utf-8"]],
+  ["/usage.css", ["usage.css", "text/css; charset=utf-8"]],
+  ["/operations.js", ["operations.js", "text/javascript; charset=utf-8"]],
+  ["/remote.js", ["remote.js", "text/javascript; charset=utf-8"]],
+  ["/personal.js", ["personal.js", "text/javascript; charset=utf-8"]],
   ["/overview.js", ["overview.js", "text/javascript; charset=utf-8"]],
   ["/connection-guide.js", ["connection-guide.js", "text/javascript; charset=utf-8"]],
   ["/connections.js", ["connections.js", "text/javascript; charset=utf-8"]],
@@ -360,7 +374,7 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared, gi
       const authorization = req.headers.authorization;
       // Bearer never falls back to a browser cookie, including on failure.
       const auth = authorization !== undefined ? { bearer: authorization.startsWith("Bearer ") ? authorization.slice(7) : "" }
-        : { accountId: requireMember(sessionFrom(req)).id };
+        : { accountId: requireMember(sessionFrom(req)).id, personal: sessions.get(sessionFrom(req))?.personal === true };
       const result = store.projectRequest(auth, parseId(project), action, { ...body, ...(item ? { id: parseId(item) } : {}) });
       if (action === "list_tasks" && auth.accountId !== undefined) result.task_version = store.taskVersion(Number(project));
       if (action === "get_project_context" && auth.accountId !== undefined) {
@@ -412,7 +426,7 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared, gi
     }
     if (url.pathname === "/api/session" && method === "GET") {
       const current = member();
-      return sendJson(res, 200, { team, username: current?.username ?? null, ...(team ? { account_id: current.id, role: current.role } : {}) });
+      return sendJson(res, 200, { team, ...(sessions.get(token)?.personal ? { personal: true } : {}), username: current?.username ?? null, ...(team ? { account_id: current.id, role: current.role } : {}) });
     }
 
     member();
@@ -592,6 +606,16 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared, gi
     }
   };
   const server = settings ? https.createServer({ key: settings.key, cert: settings.cert, minVersion: "TLSv1.2" }, handle) : http.createServer(handle);
+  // Main-process API only. No HTTP endpoint grants a personal session.
+  if (!settings && runtimeVerifier) {
+    server.personalCookie = () => {
+      const owner = store.personalOwner();
+      if (!owner) return null;
+      const value = sessions.create(owner.id, { personal: true });
+      if (!value) throw new Error("Desktop session unavailable");
+      return { name: COOKIE_NAME, value, path: "/", httpOnly: true, sameSite: "strict" };
+    };
+  }
   const poller = setInterval(poll, POLL_MS);
   poller.unref();
   server.on("close", () => clearInterval(poller));

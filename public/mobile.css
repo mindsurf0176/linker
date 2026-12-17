@@ -1,0 +1,29 @@
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; color:#1b1d2c; background:#f5f6fa; font:16px/1.5 system-ui,sans-serif; overflow-wrap:anywhere }
+main { max-width:620px; margin:auto; padding:24px 16px max(24px,env(safe-area-inset-bottom)) }
+header,.actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; align-items:center }
+header { margin-bottom:24px }
+h1,h2,p { margin:0 }
+h1 { font-size:25px; letter-spacing:-1px }
+h2 { font-size:18px }
+button,input,select,textarea { border:1px solid #d6d9e6; border-radius:10px; background:white; color:inherit; padding:10px 14px; font:inherit; min-height:44px }
+button { font-size:14px; font-weight:600; cursor:pointer }
+button.primary { color:white; background:#4f46dc; border-color:#4f46dc }
+button:disabled { opacity:.55 }
+:focus-visible { outline:3px solid #827dff }
+input,select,textarea,label { display:block; width:100% }
+input,select,textarea { margin-top:6px }
+textarea { min-height:130px; resize:vertical }
+label,small,p { font-size:14px; color:#545b72 }
+article,dialog,#pair { background:white; border:1px solid #e2e4ef; border-radius:16px; padding:18px }
+article,#fields,label,p:not(:empty),#pair button,#disconnect { margin-top:16px }
+article .actions,dialog .actions { margin-top:12px; justify-content:flex-end }
+dialog { width:min(94vw,540px); max-height:90dvh; color:inherit }
+dialog::backdrop { background:#15172a66 }
+#fields { white-space:pre-wrap }
+#fields button { margin:5px 6px 0 0; max-width:100% }
+article strong { display:block; margin-top:5px }
+[data-state=waiting] small,[data-state=blocked] small { color:#953810 }
+#status,#message { position:sticky; bottom:8px }
+#status:not(:empty),#message:not(:empty) { padding:10px; border-radius:10px; background:#edf0ff; color:#353980 }

@@ -548,3 +548,69 @@ test("setup renderer wires test-connection, restart-app, and detect-node in KO a
   await flush();
   assert.equal(relaunched, 1);
 });
+
+test("personal desktop session stays in the app and lasts until the local server stops", async t => {
+  const { openStore } = await import("../src/store.js");
+  const { startWeb } = await import("../src/web.js");
+  const store = openStore(":memory:", undefined, { mode: "team" });
+  let now = Date.now();
+  const start = () => startWeb({ store, port: 0, runtimeVerifier: "a".repeat(64), sessionNow: () => now });
+  const owner = store.createPersonalOwner("pilot");
+  assert.equal(store.createPersonalOwner("another"), null);
+  assert.equal(owner.role, "owner");
+  assert.equal(store.personalOwner().id, owner.id);
+  let server = await start();
+  t.after(async () => { await server.stop(); store.close(); });
+  const base = () => "http://127.0.0.1:" + server.address().port;
+  const cookie = server.personalCookie();
+  assert.ok(cookie.httpOnly);
+  const headers = { Cookie: cookie.name + "=" + cookie.value };
+  const session = () => fetch(base() + "/api/session", { headers });
+  assert.equal((await fetch(base() + "/api/session")).status, 401);
+  assert.equal((await fetch(base() + "/api/login", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "pilot", password: store.findAccount("pilot").password_hash }),
+  })).status, 401);
+  now += 24 * 3600 * 1000;
+  const account = await (await session()).json();
+  assert.equal(account.personal, true);
+  const post = async (path, data) => {
+    const response = await fetch(base() + path, {
+      method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(data),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const project = await post("/api/team/channels", { name: "Personal", request_key: "project-1" });
+  const path = "/api/projects/" + project.id + "/tasks";
+  const quick = { title: "New personal task", request_key: "quick-1", resources: [] };
+  const { task } = await post(path, quick);
+  assert.equal(task.owner_account_id, owner.id);
+  assert.equal((await post(path, quick)).task.id, task.id);
+  await post(path + "/" + task.id, { ...quick, expected_revision: task.revision, status: "active", request_key: "quick-2" });
+  assert.equal(account.username, owner.username);
+  await server.stop();
+  server = await start();
+  assert.equal((await session()).status, 401);
+  const renewed = server.personalCookie();
+  assert.notEqual(renewed.value, cookie.value);
+  const response = await fetch(base() + path, { headers: { Cookie: renewed.name + "=" + renewed.value } });
+  const { tasks } = await response.json();
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].status, "active");
+});
+
+test("desktop never takes over a password account, even when no owner is set", async t => {
+  const { openStore } = await import("../src/store.js");
+  const { startWeb } = await import("../src/web.js");
+  const store = openStore(":memory:", undefined, { mode: "team" });
+  const server = await startWeb({ store, port: 0, runtimeVerifier: "b".repeat(64) });
+  t.after(async () => { await server.stop(); store.close(); });
+  store.createAccount({ username: "pilot", passwordHash: "synthetic" });
+  assert.equal(store.createPersonalOwner("pilot"), null);
+  assert.equal(server.personalCookie(), null);
+  store.initializeOwner("pilot");
+  assert.equal(store.createPersonalOwner("other"), null);
+  assert.equal(server.personalCookie(), null);
+  assert.equal(store.localSetupStatus().accounts.length, 1);
+});

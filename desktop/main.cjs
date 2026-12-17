@@ -1,5 +1,5 @@
 const { isTlsError, isSupportedNodeVersion } = require("../src/connection-policy.cjs");
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, shell } = require("electron");
 const fs = require("node:fs/promises");
 const https = require("node:https");
 const path = require("node:path");
@@ -94,8 +94,17 @@ async function launch() {
   try {
     const loaded = JSON.parse(await fs.readFile(settingsFile, "utf8"));
     if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) throw new Error("settings");
+    if (Array.isArray(loaded.templates)) settings.templates=loaded.templates;
+    if (Array.isArray(loaded.directJobs)) settings.directJobs=loaded.directJobs;
+    if (loaded.usage?.records) settings.usage=loaded.usage;
+    if (Array.isArray(loaded.queue?.jobs)) settings.queue=loaded.queue;
+    if (Array.isArray(loaded.readTurns)) settings.readTurns=loaded.readTurns.filter(id=>/^[a-f0-9]{64}$/.test(id)).slice(-2000);
+    if (Array.isArray(loaded.reviewStarts)) settings.reviewStarts=loaded.reviewStarts.slice(-80);
+    if (loaded.orcaAlerts === false) settings.orcaAlerts = false;
     if (loaded.lang === "ko" || loaded.lang === "en") settings.lang = loaded.lang;
     if (typeof loaded.nodePath === "string") settings.nodePath = loaded.nodePath;
+    if (Array.isArray(loaded.folders)) settings.folders = loaded.folders.filter(item =>
+      Number.isSafeInteger(item?.id) && item.id > 0 && typeof item.path === "string" && path.isAbsolute(item.path));
     if (loaded.sharedOrigin !== undefined) settings.sharedOrigin = parseSharedOrigin(loaded.sharedOrigin);
   } catch (error) { if (error.code !== "ENOENT") savedOriginInvalid = true; }
   activeSharedOrigin = settings.sharedOrigin || null;
@@ -118,6 +127,14 @@ function applyMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: label("app"), submenu: [
       { label: label("setup"), click: () => showSetup().catch(() => dialog.showErrorBox(t("setupOpenError"), t("restart"))) },
+      ...(process.platform === "darwin" && !activeSharedOrigin && store?.personalOwner() ? [{
+        label:label("orcaAlerts"), type:"checkbox", checked:settings.orcaAlerts!==false,
+        click:async item=>{
+          const orcaAlerts = item.checked;
+          try { await saveSettings(previous=>({...previous,orcaAlerts})); }
+          catch { applyMenu(); dialog.showErrorBox(t("orcaSave"),t("restart")); }
+        }
+      }] : []),
       { label: label("language"), submenu: [
         { label: label("korean"), type: "radio", checked: lang === "ko", click: () => selectLanguage("ko") },
         { label: label("english"), type: "radio", checked: lang === "en", click: () => selectLanguage("en") }
@@ -146,6 +163,12 @@ async function openLocalStore() {
   process.env.LINKER_RUNTIME_FILE = runtimeFile;
   const { openStore } = await import(pathToFileURL(path.join(root, "src/store.js")));
   store = openStore(path.join(app.getPath("userData"), "team.db"), undefined, { mode: "team" });
+  if (!store.localSetupStatus().accounts.length) {
+    let username;
+    try { username = require("node:os").userInfo().username.trim().slice(0, 40); }
+    catch { /* Some environments have no OS account name. */ }
+    store.createPersonalOwner(username || "Linker");
+  }
 }
 
 function saveSettings(update) {
@@ -221,13 +244,338 @@ async function showTeam() {
     } catch (error) { await starting.stop(); throw error; }
   }
   if (!mainWindow) {
+    const cookie = server.personalCookie();
+    const preload = cookie ? { preload: path.join(__dirname, "folders.cjs") } : {};
     mainWindow = new BrowserWindow({ width: 1180, height: 840, minWidth: 760, minHeight: 560, show: false,
-      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false, partition: "linker-team" } });
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false, partition: "linker-team", ...preload } });
     mainWindow.on("closed", () => { mainWindow = null; if (quitRequested) queueMicrotask(requestQuit); });
     lockWindow(mainWindow, origin);
-    try { await mainWindow.loadURL(origin); } catch (error) { mainWindow?.destroy(); throw error; }
+    try {
+      // This cookie exists only in the board's non-persistent Electron partition.
+      if (cookie) {
+        await mainWindow.webContents.session.cookies.set({ url: origin, ...cookie });
+        installFolderHandlers(mainWindow, cookie);
+      }
+      await mainWindow.loadURL(origin);
+    } catch (error) { mainWindow?.destroy(); throw error; }
     mainWindow.show();
   } else mainWindow.show();
+}
+
+function installFolderHandlers(window, cookie) {
+  let selection, picking = false, statusRead;
+  const reads = new Map();
+  const contents = window.webContents;
+  const trusted = event => !stopping && !activeSharedOrigin && mainWindow === window && !window.isDestroyed()
+    && event.sender === contents && event.senderFrame === contents.mainFrame
+    && new URL(event.senderFrame.url).origin === origin;
+  const allowed = id => Number.isSafeInteger(id) && id > 0 && store.findChannelMember(store.personalOwner()?.id ?? -1, id);
+  const linked = () => (settings.folders || []).filter(item => allowed(item.id));
+  const local = () => !stopping && !activeSharedOrigin && mainWindow===window && !window.isDestroyed()
+    && contents.getURL().startsWith(origin+"/") && store.personalOwner();
+  const orca = () => import(pathToFileURL(path.join(root,"src/orca-status.js")));
+  let transitions, reply, queue, remote, tray, hub, hubPromise;
+  const mac=process.platform==="darwin";
+  let jumps=new Map();
+  const loadModule=name=>import(pathToFileURL(path.join(root,"src",name+".js")));
+  function approve(jobs) {
+    if (!local()) return false;
+    const ko=currentLang()==="ko";
+    const names=[...new Set(jobs.map(j=>j.agent+" · "+linked().find(f=>f.id===j.project)?.path))];
+    return dialog.showMessageBoxSync(window,{
+      type:"warning",buttons:ko?["취소","직접 실행"]:["Cancel","Run CLI"],defaultId:0,cancelId:0,
+      message:ko?"신뢰하는 프로젝트에서만 실행하세요.":"Only run in trusted projects.",
+      detail:names.join("\n")+"\n\n"+(ko?
+        "선택한 도구의 기존 로그인·설정·권한을 사용합니다. 파일 수정, 명령 실행, 외부 전송 및 요금이 발생할 수 있습니다. Claude Code는 구성된 게이트웨이를 사용할 수 있습니다.":
+        "Uses existing CLI accounts, settings and permissions. Tools may edit files, run commands, send data and incur charges. Claude Code may use a configured gateway.")
+    })===1;
+  }
+  function tools() {
+    return hubPromise ??=loadModule("tool-hub").then(({toolHub})=>{
+      if (!local()) throw new Error();
+      hub=toolHub({initial:settings,linked,local,remember,approve,
+        getProjects:()=>local()?store.listChannels(store.personalOwner().id):[],
+        save:(key,data)=>saveSettings(previous=>({...previous,[key]:data})),
+        change:job=>{
+          if (!local()) return;
+          contents.send("linker:orca-tick");
+          if (job && settings.orcaAlerts!==false && !window.isFocused() && Notification.isSupported()) {
+            const note=new Notification({title:currentLang()==="ko"?"AI 작업 종료":"AI task ended",body:job.agent});
+            note.once("click",()=>select({view:"inbox"}));
+            note.show();
+          }
+        },
+        onAlert:({percent,cost})=>{
+          if (!local() || !Notification.isSupported()) return;
+          const note=new Notification({title:currentLang()==="ko"?"AI 월 예산 알림":"Monthly AI budget",
+            body:percent+"% · $"+cost.toFixed(2)});
+          note.once("click",()=>select({view:"usage"}));
+          note.show();
+        }
+      });
+      return hub;
+    }).catch(err=>{hubPromise=undefined;throw err;});
+  }
+  async function remember(folder,session) {
+    const {reviewStart}=await loadModule("orca-review");
+    const start=await reviewStart(folder,session);
+    if (start) await saveSettings(previous=>({...previous,reviewStarts:[...(previous.reviewStarts || []),start].slice(-80)}));
+  }
+  async function launchJob(job,valid) {
+    const folders=linked();
+    const alive=()=>local() && valid() && linked().some(f=>f.id===job.project && f.path===job.path);
+    if (!alive()) return {error:"changed"};
+    if (job.agent.startsWith("cli:")) return (await tools()).jobs.start(job,alive);
+    const {orcaLauncher}=await loadModule("orca-launch");
+    // Independent tickets prevent one parallel launch from consuming another's selection.
+    const send=orcaLauncher(undefined,undefined,remember,true);
+    const options=await send(folders,alive);
+    if (!options?.ticket || !alive()) return {error:"changed"};
+    return send(folders,alive,{ticket:options.ticket,project:job.project,agent:job.agent,brief:job.brief});
+  }
+  function select(action) {
+    if (!local()) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    contents.send("linker:tray",action);
+  }
+  const notifications = new Map();
+  const pending = new Map();
+  function inApp(alert) {
+    if (!local() || settings.orcaAlerts===false) return;
+    if (window.isFocused()) contents.send("linker:orca-alert",alert);
+    else pending.set(alert.jump,alert);
+  }
+  function notify(row) {
+    const title = t(row.state==="done" ? "orcaDone" : "orcaInput");
+    const project = store.listChannels(store.personalOwner().id).find(p=>p.id===row.project);
+    if (!project) return;
+    const body = [project.name,row.title || row.agent].filter(Boolean).join(" · ");
+    const alert = {title,body,jump:row.jump,canReply:row.canReply};
+    pending.delete(row.jump);
+    notifications.get(row.jump)?.close();
+    if (window.isFocused() || !Notification.isSupported()) {
+      inApp(alert);
+      if (!window.isFocused()) app.dock?.setBadge("•");
+      return;
+    }
+    app.dock?.setBadge("•");
+    const note = new Notification({title,body});
+    notifications.set(row.jump,note);
+    const remove = () => { if (notifications.get(row.jump)===note) notifications.delete(row.jump); };
+    note.once("close",remove);
+    note.once("failed",()=>{
+      remove();
+      inApp(alert);
+    });
+    note.once("click",()=>{
+      remove();
+      if (!local()) return;
+      app.dock?.setBadge("");
+      if (window.isMinimized()) window.restore();
+      window.show();
+      contents.send("linker:orca-open",alert);
+    });
+    try { note.show(); } catch { remove(); inApp(alert); }
+  }
+  function readStatus() {
+    const folders = linked();
+    const key = JSON.stringify(folders);
+    if (statusRead?.key!==key) {
+      const promise = orca().then(async mod=>{
+        const rows=[], startedAt=Date.now();
+        const result = mac ? await mod.orcaStatus(folders,undefined,undefined,undefined,rows)
+          : {projects:folders.map(f=>f.id),agents:[],checkedAt:Date.now()};
+        const direct=hub?.jobs.snapshot() || {agents:[],rows:[]};
+        if (!local() || JSON.stringify(linked())!==key) return {error:true};
+        if (tray) {
+          const read=new Set(settings.readTurns || []);
+          tray.update({...result,agents:[...result.agents,...direct.agents].map(a=>({...a,read:read.has(a.receipt)}))},folders);
+        }
+        jumps=new Map(rows.map(row=>[row.sessionKey,row.jump]));
+        for (const r of direct.rows) if (r.state!=="working") jumps.set(r.sessionKey,"local:"+r.sessionKey);
+        if (queue) queue.tick({agents:[...rows,...direct.rows],offline:result.offline,truncated:result.truncated,startedAt,checkedAt:result.checkedAt}).catch(()=>{});
+        transitions ??= mod.orcaTransitions();
+        const alerts = transitions(folders,result);
+        if (alerts.length) remote?.notify();
+        if (!result.offline && !result.truncated) {
+          const current = new Set(result.agents.filter(a=>a.state!=="working").map(a=>a.jump));
+          for (const jump of pending.keys()) if (!current.has(jump)) pending.delete(jump);
+          for (const [jump,note] of notifications) if (!current.has(jump)) {
+            notifications.delete(jump);
+            note.close();
+          }
+        }
+        if (settings.orcaAlerts!==false) for (const row of alerts) notify(row);
+        return result;
+      }).finally(()=>{ if (statusRead?.promise===promise) statusRead=null; });
+      statusRead = {key,promise};
+    }
+    return statusRead.promise;
+  }
+  // A single main-process clock also runs while Electron throttles hidden pages.
+  let timer;
+  if (process.platform==="darwin") {
+    try { tray=require("./tray.cjs").createTray({root,lang:currentLang,select}); }
+    catch { console.warn("Linker menu bar unavailable"); }
+    window.on("focus",()=>{
+      app.dock?.setBadge("");
+      for (const alert of pending.values()) {
+        if (local() && settings.orcaAlerts!==false) contents.send("linker:orca-alert",alert);
+      }
+      pending.clear();
+    });
+    timer = setInterval(()=>{
+      if (!local()) return;
+      if (tray || queue || (settings.orcaAlerts!==false && settings.folders?.length)) readStatus().catch(()=>{});
+      contents.send("linker:orca-tick");
+    },5000);
+  }
+  if (!mac) timer=setInterval(()=>{
+    if (!local()) return;
+    if (queue) readStatus().catch(()=>{});
+    contents.send("linker:orca-tick");
+  },5000);
+  window.once("closed", () => {
+    clearInterval(timer);
+    hub?.close();
+    tray?.destroy();
+    queue?.close();
+    remote?.stop();
+    for (const note of notifications.values()) note.close();
+    ipcMain.removeHandler("linker:folders");
+  });
+  ipcMain.handle("linker:folders", async (event, action, id, ticket, receipt) => {
+    try {
+      if (!trusted(event) || !store.personalOwner()) throw new Error();
+      const current = await contents.session.cookies.get({url:origin, name:cookie.name});
+      if (!trusted(event) || !current.some(c => c.value === cookie.value)) throw new Error();
+      if (action==="health" && allowed(id)) {
+        const folder=linked().find(f=>f.id===id);
+        if (!folder) throw new Error();
+        const {githubHealth}=await loadModule("health");
+        const result=await githubHealth(folder.path);
+        if (!trusted(event) || !linked().some(f=>f.id===id && f.path===folder.path)) throw new Error();
+        return result;
+      }
+      if (action==="remote" && process.platform==="darwin") {
+        const {createRemote}=await loadModule("remote");
+        if (!trusted(event)) throw new Error();
+        remote ??=createRemote({linked,local,readStatus,remember,starts:()=>settings.reviewStarts || []});
+        return remote.control(id);
+      }
+      if (["usage","templates","tools","cancelTool"].includes(action)) {
+        const manager=await tools();
+        if (!trusted(event)) throw new Error();
+        if (action==="tools") return manager.detect();
+        if (action==="cancelTool") return manager.jobs.cancel(id);
+        return manager[action].command(id);
+      }
+      if (action==="queue") {
+        const manager=await tools();
+        const {createQueue}=await loadModule("queue");
+        if (!trusted(event)) throw new Error();
+        queue ??=createQueue({initial:settings.queue,getFolders:linked,launch:launchJob,getJump:key=>jumps.get(key),
+          save:state=>saveSettings(previous=>({...previous,queue:state}))});
+        if (id?.action==="options") return manager.options();
+        return await queue.command(id,direct=>trusted(event) && (!direct.length || approve(direct)));
+      }
+      if (action === "reviewGit") {
+        const folder=linked().find(f=>f.id===id);
+        if (!folder) throw new Error();
+        const {reviewDiff}=await import(pathToFileURL(path.join(root,"src/orca-review.js")));
+        const changes=await reviewDiff(folder.path);
+        if (!trusted(event) || !linked().some(f=>f.id===id && f.path===folder.path)) throw new Error();
+        return {changes};
+      }
+      if (action === "reviewResult") {
+        const manager=await tools();
+        const data=await manager.jobs.review(id);
+        if (!trusted(event)) throw new Error();
+        if (data || !mac) return data;
+        const folders=linked();
+        const valid=()=>trusted(event) && JSON.stringify(linked())===JSON.stringify(folders);
+        const {reviewResult}=await import(pathToFileURL(path.join(root,"src/orca-review.js")));
+        return await reviewResult(folders,id,settings.reviewStarts || [],valid);
+      }
+      if (action === "launchOrca") {
+        const manager=await tools();
+        if (!trusted(event)) throw new Error();
+        return id?manager.submit(id,()=>trusted(event)):manager.options(true);
+      }
+      if (action === "replyOrca" && process.platform === "darwin") {
+        const folders = linked();
+        const valid = () => trusted(event) && JSON.stringify(linked())===JSON.stringify(folders);
+        const {orcaReplies} = await import(pathToFileURL(path.join(root,"src/orca-reply.js")));
+        reply ??= orcaReplies();
+        return await reply(folders,id,valid,ticket,receipt);
+      }
+      if (action==="openOrca" && typeof id==="string" && id.startsWith("local:")) {
+        select({view:"inbox",direct:id.slice(6)});
+        return {ok:true};
+      }
+      if (action === "openOrca" && process.platform === "darwin") {
+        const folders = linked();
+        const valid = () => trusted(event) && JSON.stringify(linked()) === JSON.stringify(folders);
+        const {openOrca} = await import(pathToFileURL(path.join(root,"src/orca-status.js")));
+        return {ok:await openOrca(folders,id,valid)};
+      }
+      if (action === "markTurn") {
+        if (typeof id!=="string" || !/^[a-f0-9]{64}$/.test(id) || typeof ticket!=="boolean") throw new Error();
+        await saveSettings(previous=>{
+          const receipts = (previous.readTurns || []).filter(key=>key!==id);
+          if (ticket) receipts.push(id);
+          return {...previous,readTurns:receipts.slice(-2000)};
+        });
+        return {ok:true};
+      }
+      if (action === "agents") {
+        const manager=await tools();
+        const result = await readStatus();
+        if (!trusted(event)) return {error:true};
+        const read = new Set(settings.readTurns || []);
+        const direct=manager.jobs.snapshot();
+        return {...result,agents:[...direct.agents,...(result.agents || [])].map(a=>a.receipt ? {...a,read:read.has(a.receipt)} : a)};
+      }
+      if (action === "pick") {
+        if (picking) throw new Error();
+        picking = true;
+        try {
+          const result = await dialog.showOpenDialog(window, {title:t("chooseProject"), properties:["openDirectory"]});
+          if (result.canceled) return null;
+          const folder = await fs.realpath(result.filePaths[0]);
+          if (!trusted(event) || !(await fs.stat(folder)).isDirectory() || !path.basename(folder)) throw new Error();
+          selection = {path:folder, ticket:randomBytes(16).toString("hex")};
+          return {name:path.basename(folder), ticket:selection.ticket, existing:linked().find(f=>f.path===folder)?.id};
+        } finally { picking = false; }
+      }
+      if (!allowed(id)) throw new Error();
+      if (action === "read") {
+        const folder = linked().find(item => item.id === id)?.path;
+        if (!folder) return null;
+        if (!reads.has(folder)) {
+          const pending = import(pathToFileURL(path.join(root,"src/folder-summary.js")))
+            .then(mod => mod.folderSummary(folder)).finally(() => reads.delete(folder));
+          reads.set(folder,pending);
+        }
+        const result = await reads.get(folder);
+        return trusted(event) && linked().some(f=>f.id===id && f.path===folder) ? result : null;
+      }
+      if (action !== "unlink" && (action !== "bind" || !selection || ticket !== selection.ticket)) throw new Error();
+      const folder = action === "bind" ? selection.path : null;
+      if (folder) selection = undefined;
+      await saveSettings(previous => {
+        if (!trusted(event) || !allowed(id)) throw new Error();
+        const folders = (previous.folders || []).filter(item => item.id !== id);
+        if (folder && folders.some(f=>f.path===folder)) throw new Error();
+        if (folder) folders.push({id,path:folder});
+        return {...previous,folders};
+      });
+      hub?.jobs.reconcile();
+      return {ok:true};
+    } catch { return {error:true}; }
+  });
 }
 
 async function showSetup() {
@@ -260,7 +608,7 @@ function installSetupHandlers() {
   const canRegisterAI = () => !savedOriginInvalid && !sharedUnavailable
     && (settings.sharedOrigin || null) === activeSharedOrigin && Boolean(activeSharedOrigin || server);
   const status = () => ({ projectFolder, canRegisterAI: canRegisterAI(), ...(store?.localSetupStatus() ?? { needs_owner: false, accounts: [] }),
-    localAvailable: Boolean(store), nodePath: settings.nodePath || null, userData: app.getPath("userData"),
+    localAvailable: Boolean(store), personal: Boolean(store?.personalOwner?.()), nodePath: settings.nodePath || null, userData: app.getPath("userData"),
     sharedOrigin: settings.sharedOrigin || "", activeSharedOrigin, sharedUnavailable, savedOriginInvalid, lang: currentLang() });
   handler("linker:setup-status", status);
   handler("linker:set-lang", async (input) => {
@@ -292,7 +640,7 @@ function installSetupHandlers() {
     return { ok: true };
   });
   handler("linker:register", async (input) => {
-    if (!store) throw new Error();
+    if (!store || store.personalOwner()) throw new Error();
     const { agentNameSchema } = await import(pathToFileURL(path.join(root, "src/limits.js")));
     const { hashPassword } = await import(pathToFileURL(path.join(root, "src/team-auth.js")));
     const username = agentNameSchema.safeParse(input?.username);

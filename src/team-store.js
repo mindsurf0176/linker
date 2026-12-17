@@ -2,6 +2,8 @@ import { z } from "zod";
 import { ProjectError } from "./team-ai.js";
 import { createHash, randomBytes } from "node:crypto";
 
+// Deliberately outside the scrypt hash format. Password login can never match it.
+const PERSONAL_OWNER = "desktop-personal-v1";
 const TEAM_DB_ID = 0x4c4e4b54;
 const LOCAL_DB_ID = 0x4c4e4b4c;
 const MESSAGE_FIELDS = "id, author, kind, text, decision_id, created_at, account_id, channel_id, thread_id";
@@ -169,6 +171,20 @@ export function teamStoreMethods(db, clock, atomic) {
   }
 
   return {
+    personalOwner() {
+      return db.prepare("SELECT id FROM team_accounts WHERE password_hash=? AND role='owner' AND is_member=1").get(PERSONAL_OWNER);
+    },
+    // Only bootstrap a pristine local database, never adopt an existing account.
+    createPersonalOwner(username) {
+      return atomic(() => {
+        if (db.prepare("SELECT 1 FROM team_accounts LIMIT 1").get()) return null;
+        const account = createAccount.get(username, PERSONAL_OWNER, 1);
+        db.prepare("INSERT INTO channel_members VALUES (1, ?)").run(account.id);
+        db.prepare("UPDATE team_accounts SET role='owner',revision=revision+1 WHERE id=?").run(account.id);
+        log(account.id, "initialize_owner", account.id);
+        return memberById.get(account.id);
+      });
+    },
     createAccount({ username, passwordHash, member = true }) {
       return atomic(() => {
         const account = createAccount.get(username, passwordHash, Number(member));
