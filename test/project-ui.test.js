@@ -437,6 +437,11 @@ test("팀 인계 현황은 등록 대기와 후속 작업 상태를 구분하고
   assert.ok(walk(detail("project-task-2")).some((node) => node.href === "#handoff-7"));
   const queue = walk(ui.get("project-incoming"));
   assert.ok(queue.some((node) => node.href === "#handoff-9"));
+  assert.deepEqual(queue.filter(node => node.href?.startsWith("#handoff-followup-")).map(node => node.href), ["#handoff-followup-9"]);
+  assert.equal(ui.get("waiting-count").textContent, "2건");
+  assert.equal(row(7).dataset.waiting, "false");
+  assert.equal(row(8).dataset.waiting, "true");
+  assert.equal(row(9).dataset.waiting, "true");
   assert.ok(!queue.some((node) => ["#handoff-7", "#handoff-8"].includes(node.href)));
 });
 
@@ -1066,6 +1071,16 @@ test("English split chat copy renders without Hangul", async () => {
   assert.match(sample, /Dashboard: general · Chat: #api-edge/);
   assert.match(sample, /No messages yet\./);
   assert.doesNotMatch(sample, /[\uAC00-\uD7A3]/);
+});
+
+test("같은 이름의 아바타는 팀 현황과 채팅에서 동일한 이니셜과 색을 쓴다", async () => {
+  const ui = await screen(async () => {}, { members: [{ id: 1, username: "demo-sender" }] });
+  const member = walk(ui.get("project-team-status")).find(node => node.className === "member-initial");
+  const chat = ui.context.avatarNode("demo-sender", "msg-avatar");
+  assert.equal(member.textContent, "ds");
+  assert.equal(chat.textContent, member.textContent);
+  assert.equal(chat.dataset.tone, member.dataset.tone);
+  assert.equal(ui.context.avatarNode("demo-receiver", "msg-avatar").textContent, "dr");
 });
 
 test("메시지 아바타·계정 툴팁과 Escape 검색 닫기 동작이 유지된다", async () => {

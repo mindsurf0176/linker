@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { $, el, shortDate, STATUS_KEYS, statusLabel } from "./dom.js";
+import { $, el, avatarNode, shortDate, STATUS_KEYS, statusLabel } from "./dom.js";
 
 const OPEN_STATUSES = ["blocked", "active", "planned"];
 const newestFirst = (a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")) || b.id - a.id;
@@ -53,8 +53,7 @@ function renderTeamStatus(context, tasks, assigneeName, accountId, boardLink) {
       ...(shared.entry.handoff ? [el("p", { className: "meta", text: t("team.handoffRecipient", { name: assigneeName(shared.entry.handoff.next_account_id) }) })] : [])]
       : completed ? [boardLink(`project-task-${completed.id}`, completed.title), el("p", { className: "meta", text: t("team.noResult") })] : [];
     const name = assigneeName(id);
-    const initial = el("span", { className: "member-initial", text: Array.from(name)[0] });
-    initial.setAttribute("aria-hidden", "true");
+    const initial = avatarNode(name, "member-initial");
     return el("li", { className: "member-row" }, [
       el("div", { className: counts.length ? "member-profile" : "member-profile member-idle" }, [initial, el("div", {}, [
         el("h4", { className: "member-name", text: id === accountId ? t("team.you", { name }) : name }),
@@ -67,7 +66,7 @@ function renderTeamStatus(context, tasks, assigneeName, accountId, boardLink) {
           ...(task.blocked_reason ? [el("p", { className: "shared-text", text: t("handoff.blockedLabel", { reason: task.blocked_reason }) })] : []),
         ]))),
       ])] : []),
-      ...(recent.length ? [el("div", { className: "member-recent" }, [el("h5", { text: t("team.recent") }), ...recent])] : []),
+      ...(recent.length ? [el("details", { className: "member-recent" }, [el("summary", { text: t("team.recent") }), ...recent])] : []),
     ]);
   });
   $("project-team-status").replaceChildren(members.length ? el("ul", { className: "team-list" }, members)
@@ -99,21 +98,25 @@ export function handoffFollowups(followups, assigneeName, boardLink) {
 
 function renderTeamHandoffs(handoffs, followupsByHandoff, assigneeName, boardLink, waiting) {
   $("project-handoff-count").textContent = handoffs.length ? ` · ${t("common.itemCount", { count: handoffs.length })}${waiting ? t("handoff.waitingCount", { count: waiting }) : ""}` : "";
+  $("waiting-count").textContent = t("common.itemCount", { count: waiting });
   const rows = handoffs.map(({ task, entry }) => {
     const followups = followupsByHandoff.get(entry.id) ?? [];
     const sender = assigneeName(entry.updated_by ?? task.owner_account_id);
     const receiver = assigneeName(entry.handoff.next_account_id);
-    return el("li", {}, [
+    const isWaiting = !hasLiveFollowup(followups);
+    const row = el("li", {}, [
       boardLink(`handoff-${entry.id}`, task.title),
       el("p", { className: "meta" }, [
         document.createTextNode(t("handoff.participants", { sender, receiver })),
         ...(entry.updated_at ? [document.createTextNode(" · "), shortDate(entry.updated_at)] : []),
       ]),
       ...(entry.handoff.remaining_work ? [el("p", { className: "shared-text", text: t("handoff.remainingLabel", { work: entry.handoff.remaining_work }) })] : []),
-      hasLiveFollowup(followups) ? el("p", { text: t("handoff.followup") })
+      !isWaiting ? el("p", { text: t("handoff.followup") })
         : el("span", { className: "status-tag status-pending", text: t("handoff.waiting") }),
       ...(followups.length ? [handoffFollowups(followups, assigneeName, boardLink)] : []),
     ]);
+    row.dataset.waiting = String(isWaiting);
+    return row;
   });
   $("project-handoffs").replaceChildren(rows.length ? el("ul", { className: "overview-list" }, rows)
     : el("p", { className: "empty", text: t("handoff.empty") }));
@@ -121,11 +124,11 @@ function renderTeamHandoffs(handoffs, followupsByHandoff, assigneeName, boardLin
 
 function renderMyNext(requestUI, tasks, handoffs, followupsByHandoff, assigneeName, accountId, boardLink) {
   const workRows = (statuses) => statuses.flatMap((status) => tasks.filter((task) => task.owner_account_id === accountId && task.status === status).sort(newestFirst)
-    .map((task) => el("li", {}, [taskState(task.status), boardLink(`project-task-${task.id}`, task.title),
+    .map((task) => el("li", { className: "next-task" }, [taskState(task.status), boardLink(`project-task-${task.id}`, task.title),
       ...(task.blocked_reason ? [el("p", { className: "shared-text", text: task.blocked_reason })] : []),
     ])));
   const incoming = handoffs.filter(({ entry }) => entry.handoff.next_account_id === accountId
-    && !hasLiveFollowup(followupsByHandoff.get(entry.id))).map(({ task, entry }) => el("li", {}, [
+    && !hasLiveFollowup(followupsByHandoff.get(entry.id))).map(({ task, entry }) => el("li", { className: "next-handoff" }, [
       el("span", { className: "status-tag status-handoff", text: t("handoff.incoming") }),
       boardLink(`handoff-${entry.id}`, entry.handoff.remaining_work?.trim() || task.title),
       el("p", { className: "meta", text: t("handoff.sender", { name: assigneeName(entry.updated_by ?? task.owner_account_id) }) }),
@@ -133,6 +136,7 @@ function renderMyNext(requestUI, tasks, handoffs, followupsByHandoff, assigneeNa
         ? [el("p", { className: "meta shared-text", text: t("handoff.original", { title: task.title }) })]
         : [el("p", { className: "shared-text", text: t("handoff.result", { result: entry.handoff.result }) })]),
       ...(entry.handoff.blocked_points ? [el("p", { className: "shared-text", text: t("handoff.blockedLabel", { reason: entry.handoff.blocked_points }) })] : []),
+      boardLink(`handoff-followup-${entry.id}`, t("handoff.prepare")),
     ]));
   const next = [...workRows(["blocked"]), ...requestUI.incoming, ...incoming, ...workRows(["active", "planned"])];
   $("project-next-count").textContent = t("common.itemCount", { count: next.length });

@@ -10,6 +10,18 @@ export function el(tag, { className, text } = {}, children = []) {
   return node;
 }
 
+export function avatarNode(name, className) {
+  const parts = (name || "?").split(/[\s._-]+/u).filter(Boolean);
+  const initials = [parts[0] || "?", ...(parts.length > 1 ? [parts.at(-1)] : [])]
+    .map(part => Array.from(part)[0]).join("");
+  const avatar = el("span", { className, text: initials });
+  avatar.setAttribute("aria-hidden", "true");
+  let tone = 0;
+  for (const char of name || "") tone = (tone * 31 + char.codePointAt(0)) % 5;
+  avatar.dataset.tone = String(tone);
+  return avatar;
+}
+
 const liveTranslations = new WeakMap();
 
 export function setLocalizedText(node, translate) {

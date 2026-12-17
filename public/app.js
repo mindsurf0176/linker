@@ -3,7 +3,7 @@ import { drafts } from "./drafts.js";
 import { requestViews } from "./work-requests.js";
 import { invitationPanel } from "./invitations.js";
 import { applyStaticTranslations, getLang, onLangChange, setLang, t } from "./i18n.js";
-import { $, el, field, shortDate, setLocalizedText, localizedTextNode, localizedNode, refreshLocalizedText, decisionStatusLabel } from "./dom.js";
+import { $, el, avatarNode, field, shortDate, setLocalizedText, localizedTextNode, localizedNode, refreshLocalizedText, decisionStatusLabel } from "./dom.js";
 import { renderConnections, clearConnections } from "./connections.js";
 import { knowledgeViews } from "./knowledge.js";
 import { gitReport, renderDashboardCounts, taskState, renderOverview, indexFollowups, handoffFollowups } from "./overview.js";
@@ -206,8 +206,7 @@ function resizeChatInput() {
 }
 
 function messageNode(message) {
-  const avatar = el("span", { className: "msg-avatar", text: Array.from(message.author || "?")[0] });
-  avatar.setAttribute("aria-hidden", "true");
+  const avatar = avatarNode(message.author, "msg-avatar");
   const head = el("div", { className: "head" });
   if (message.kind === "ai") head.append(el("span", { className: "badge", text: t("common.ai") }));
   head.append(el("span", { className: "msg-author", text: message.author }));
@@ -854,6 +853,7 @@ function setDashboardView(view, { restore = false } = {}) {
   if (view === "team" && role !== "owner") return;
   if (!VIEW_KEYS.includes(view)) return;
   if (activeView === "settings" && view !== "settings") $("work-connections").open = false;
+  if (view !== "handoffs") $("waiting-only").checked = false;
   activeView = view;
   renderDashboardView();
   if (view === "team") $("team-panel").open = true;
@@ -906,6 +906,7 @@ function clearProject() {
   projectMembers = [];
   projectReady = false;
   taskStatus = "all";
+  $("waiting-only").checked = false;
   applyTaskStatus = undefined;
   clearConnections();
   $("project-panel").hidden = true;
@@ -1295,6 +1296,11 @@ function decisionFilters(cards, assignees) {
   return el("div", { className: "decision-filters" }, [keyword, status, owner, count]);
 }
 
+function focusTaskTitle(container) {
+  container.querySelector('input[name="title"]').focus({ preventScroll: true });
+  container.scrollIntoView({ block: "start" });
+}
+
 function focusProjectTarget(target) {
   if (!target) return false;
   const id = target.id;
@@ -1312,6 +1318,10 @@ function focusProjectTarget(target) {
   for (let node = target; node; node = node.parentElement) {
     if (node.hidden && node.id?.startsWith("project-task-")) applyTaskStatus?.("all");
     if (node.tagName === "DETAILS") node.open = true;
+  }
+  if (id.startsWith("handoff-followup-")) {
+    focusTaskTitle(target);
+    return true;
   }
   const focus = Object.values(VIEW_DETAILS).includes(id) ? $("dashboard-view-title")
     : target.tagName === "DETAILS" ? target.firstElementChild : target;
@@ -1570,6 +1580,14 @@ async function loadProject({ preserveConnections = false, background = false } =
     postJson, projectForm, loadProject, projectError });
 }
 
+$("overview-create").addEventListener("click", () => {
+  const create = $("task-create-disclosure");
+  if (!create) return;
+  setDashboardView("tasks");
+  create.open = true;
+  focusTaskTitle(create);
+});
+
 $("project-refresh").addEventListener("click", () => {
   const project = channelId; const version = viewVersion; const epoch = sessionEpoch;
   loadProject().catch((error) => currentProjectError(error, project, version, epoch));
@@ -1617,6 +1635,7 @@ for (const [key, view] of Object.entries({ active: "tasks", blocked: "tasks", ha
   $(`kpi-btn-${key}`).addEventListener("click", () => {
     setDashboardView(view);
     if (view === "tasks") applyTaskStatus?.(key);
+    if (view === "handoffs") $("waiting-only").checked = true;
     $(`nav-${view}`).focus();
   });
 }
