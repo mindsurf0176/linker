@@ -1,6 +1,6 @@
 {
   "name": "decision-mcp",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Shared collaboration board, structured handoffs, and Team MCP server for small dev teams using Codex & Claude.",
   "main": "desktop/main.cjs",
   "bin": { "linker-bridge": "bin/linker-bridge.js" },
@@ -23,6 +23,7 @@
     "team:backup": "node src/team-backup.js",
     "test:ai": "node --test --test-concurrency=1 test/team-ai.test.js test/project-ui.test.js",
     "desktop": "electron .",
+    "desktop:sign-update": "node bin/sign-desktop-update.js",
     "desktop:pack": "node desktop/package.cjs --dir",
     "desktop:mac": "node desktop/package.cjs --mac",
     "desktop:win": "node desktop/package.cjs --win"

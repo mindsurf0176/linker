@@ -8,12 +8,16 @@ This runbook assumes two or three people sharing one project. One person adminis
 
 ## Two-person workflow
 
-Update both the shared server and the app to v0.4.2. Start with a shared HTTPS server and an owner as described in section 1.
+Update both the shared server and the app to v0.4.3. Start with a shared HTTPS server and an owner as described in section 1.
 
 1. The owner selects a project under **Invite a teammate** and shares the link privately. Each link works once within 24 hours and can be revoked before use. In a signed-out browser the recipient creates an account with a 12–256 character password. They join the selected project and can see the legacy team board. Use membership management for existing accounts.
 2. Open the same server on each desktop. Review allowed sources and issue a personal token. In **Connection & Local Account Setup → Connect AI tools**, select a client, enter the project number and paste the token. Install a supported Node and the selected CLI first. Choose the working folder for Claude Code. Restart the client after registration.
 3. To share Git paths, select the repository root and enable sharing. Agree on one repository ID such as `shop`. For CLI registration add `--git-root "$PWD" --repo-id shop` to the command in section 3. Claude project scope is unavailable with this option.
 4. Ask your AI to “Call `start_work` for src/cart.js in shop before editing and check overlaps. Report tests and remaining work with `finish_work`.” The other teammate can see the paths and overlap warnings in Overview. To take a handoff, read the original task with `get_task_brief` and pass the handoff entry ID as `source_handoff_id`.
+
+To test automatic detection, also add `--auto-detect` in step 3. Create a file after MCP starts and add its observed path to a new task in Tasks. Have an approver pin a shared document to project memory. Check that an authorized AI receives it in a task brief and that editing the document removes it from memory until approved again.
+
+If someone is working on `shop dir src/cart`, starting `shop file src/cart/total.js` pauses for coordination. The board shows the task, owner and paths. On a Team MCP `SCOPE_CONFLICT`, stop before editing. Narrow the scope or obtain explicit approval and retry the same request with the returned `confirm_overlap`.
 
 Git path sharing is off by default. After a matching `start_work`, local stdio checks for newly changed paths about every five seconds and sends only changed lists. It skips paths already dirty at the start, some sensitive names and ignored untracked files. File contents and diffs stay local. Filename filtering is imperfect and unrelated concurrent edits in the same folder can appear. Prefer a dedicated worktree.
 

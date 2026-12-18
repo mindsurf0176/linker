@@ -7,23 +7,61 @@ function effectiveScope(task) {
   }))) : task.resources;
 }
 
-export function projectTasks({ db, all, decode, visible, contextItem, member, fail, checkRevision, provenanceFor, attachProvenance }, knowledge) {
+export function projectTasks({ db, detections, all, decode, visible, contextItem, member, fail, checkRevision, provenanceFor, attachProvenance }, knowledge) {
   const ownTask = (p, row) => {
     if (p.connection && (row.owner_account_id !== p.accountId || row.creator_connection_id !== p.connectionId)) {
       fail(403, "이 연결의 작업만 바꿀 수 있습니다.");
     }
   };
-  function warnings(p, resources, exclude) {
-    const candidates = db.prepare("SELECT * FROM project_tasks WHERE status IN ('planned','active','blocked')").all();
+  function warnings(p, resources, exclude, activeOnly = false) {
+    const candidates = db.prepare(`SELECT t.id,t.project_id,t.owner_account_id,t.title,t.revision,t.updated_at,
+      t.resources,t.status,t.git_scope,a.username,
+      EXISTS(SELECT 1 FROM project_work_requests w WHERE w.task_id=t.id AND w.review_task_id IS NOT NULL) AS review
+      FROM project_tasks t LEFT JOIN team_accounts a ON a.id=t.owner_account_id
+      WHERE ${activeOnly ? "t.project_id=? AND t.status='active'" : "t.status IN ('planned','active','blocked')"}
+      ORDER BY t.id`).all(...(activeOnly ? [p.projectId] : []));
     const matches = []; let hidden = false;
     for (const row of candidates) {
       if (row.id === exclude) continue;
-      if (!effectiveScope(decode(row)).some((b) => resources.some((a) => overlaps(a, b)))) continue;
-      if (row.project_id === p.projectId) matches.push(contextItem("task", { id: row.id, project_id: row.project_id, revision: row.revision,
-        updated_at: row.updated_at, title: row.title, owner_account_id: row.owner_account_id }));
-      else hidden = true;
+      const task = decode(row);
+      const scope = effectiveScope(task);
+      const paths = scope.flatMap((other, index) => {
+        const source = index < task.resources.length ? "declared" : "git";
+        // A review can read the implementation scope. Actual Git changes still count.
+        if (row.review && source === "declared") return [];
+        const requested = resources.find(r => overlaps(r, other));
+        return requested ? [{repo_id:requested.repo_id, path:requested.path, other_path:other.path,
+          kind:other.kind, source}] : [];
+      });
+      if (!paths.length) continue;
+      if (row.project_id !== p.projectId) { hidden = true; continue; }
+      matches.push(contextItem("task", { id: row.id, project_id: row.project_id, revision: row.revision,
+        updated_at: row.updated_at, title: row.title, status:row.status, owner_account_id: row.owner_account_id,
+        owner: member(row.owner_account_id,p.projectId) ? row.username : null, matches:paths }));
     }
-    return { tasks: matches, hidden_overlap: hidden, warning_only: true };
+    return { tasks: matches, hidden_overlap: hidden, warning_only: !matches.some(t=>t.status==="active") };
+  }
+  function conflictsFor(p, action, a) {
+    let resources, exclude;
+    if (action==="start_work" || (action==="create_task" && a.status==="active")) {
+      resources=a.resources;
+    } else if (action==="respond_work_request" && a.decision==="accept") {
+      const request=checkResponder(p,a);
+      checkRevision(request,a.expected_revision);
+      if (request.status!=="pending" || request.review_task_id) return [];
+      resources=request.resources;
+    } else if (action==="update_task" || (action==="append_task_entry" && a.task_status==="active")) {
+      const row=visible(p,"project_tasks",a.id);
+      checkRevision(row,a.expected_revision);
+      if ((a.status ?? a.task_status ?? row.status)!=="active") return [];
+      exclude=row.id;
+      resources=a.resources ?? row.resources;
+      if (row.status==="active" && (a.owner_account_id ?? row.owner_account_id)===row.owner_account_id) {
+        resources=resources.filter(r=>!row.resources.some(old=>old.repo_id===r.repo_id && old.kind===r.kind && old.path===r.path));
+      }
+    }
+    if (!resources?.length) return [];
+    return warnings(p,resources,exclude,true).tasks;
   }
   const entryItem = (row) => ({ ...contextItem("task_entry", row), structured_handoff: Boolean(row.handoff) });
   function handoffSource(p, entryId, owner) {
@@ -103,7 +141,7 @@ export function projectTasks({ db, all, decode, visible, contextItem, member, fa
       return { task: contextItem("task", row), work_requests: requests, source_handoff: origin && entryItem(origin),
         entries: entries.slice(0, 5), ...knowledge.brief(p, row, origin, entries, requests),
         goal: contextItem("goal", db.prepare("SELECT * FROM project_goals WHERE project_id=?").get(p.projectId)),
-        overlaps: warnings(p, effectiveScope(row), id) };
+        overlaps: { ...warnings(p, effectiveScope(row), id), ...detections.matching(p, effectiveScope(row)) } };
     },
     start_work(p, a, meta) {
       return actions.create_task(p, { ...a, status: "active", links: [] }, meta);
@@ -137,13 +175,13 @@ export function projectTasks({ db, all, decode, visible, contextItem, member, fa
       for (const entry of all("project_task_entries", p.projectId)) byId.get(entry.task_id)?.entries.push(entryItem(entry));
       const ids = knowledge.decisionIds(p, tasks, requests);
       const snapshots = Map.groupBy(all("project_github", p.projectId), row => row.task_id);
-      return { work_requests: requests, tasks: tasks.map(task => ({
+      return { detections: detections.list(p.projectId), work_requests: requests, tasks: tasks.map(task => ({
         ...task, decision_ids: ids.get(task.id), github: knowledge.github(p, task, task.entries, snapshots.get(task.id) ?? []),
       })) };
     },
     check_scope_overlap(p, a) {
       if (a.exclude_task_id !== undefined) visible(p, "project_tasks", a.exclude_task_id);
-      return warnings(p, a.resources, a.exclude_task_id);
+      return { ...warnings(p, a.resources, a.exclude_task_id), ...detections.matching(p, a.resources) };
     },
     create_task(p, a, meta) {
       const owner = a.owner_account_id ?? p.accountId;
@@ -180,5 +218,5 @@ export function projectTasks({ db, all, decode, visible, contextItem, member, fa
       return { entry: entryItem(entry), task_revision: row.revision + 1 };
     },
   };
-  return { actions, ownTask, handoffSource, checkResponder };
+  return { actions, ownTask, handoffSource, checkResponder, conflictsFor };
 }

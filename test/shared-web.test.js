@@ -143,7 +143,15 @@ test("공유 HTTPS: 두 세션의 채팅·보드, 비공유 권한, 원격 MCP",
   const { task: original } = await tool(native, "create_task", { request_key: "a-original", title: "원작업", status: "active", resources: [originalResource] });
   const overlap = await tool(next, "check_scope_overlap", { resources: [followupResource] });
   assert.deepEqual(overlap.tasks.map((row) => row.id), [original.id]);
-  assert.equal(overlap.warning_only, true);
+  assert.equal(overlap.warning_only, false);
+  assert.equal(overlap.tasks[0].matches[0].other_path, "src/ui");
+  const collision = await next.callTool({ name:"start_work", arguments:{
+    request_key:"conflicting-start", title:"Parallel change", resources:[followupResource],
+  } });
+  assert.equal(collision.isError,true);
+  const detail = JSON.parse(collision.content[0].text);
+  assert.equal(detail.code,"SCOPE_CONFLICT");
+  assert.equal(detail.conflicts[0].id,original.id);
   assert.deepEqual((await tool(next, "check_scope_overlap", { resources: [{ ...followupResource, path: "src/ui2/board.js" }] })).tasks, []);
   const { entry } = await tool(native, "append_task_entry", { request_key: "a-handoff", id: original.id, expected_revision: original.revision,
     kind: "handoff", body: "공유 인계", task_status: "done", handoff: {

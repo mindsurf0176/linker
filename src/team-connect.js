@@ -93,6 +93,7 @@ export function parseConnectArgs(argv = [], { env = process.env, platform = proc
       opts.help = true;
       continue;
     }
+    if (raw === "--auto-detect") { opts.autoDetect = true; continue; }
     if (raw === "--force") {
       opts.force = true;
       continue;
@@ -163,7 +164,7 @@ export function parseConnectArgs(argv = [], { env = process.env, platform = proc
   }
   if (!opts.projectId) throw new ConnectError(msg(opts.lang, "missingProject"), "INVALID_ARGS");
 
-  if (opts.gitRoot || opts.repoId) {
+  if (opts.autoDetect || opts.gitRoot || opts.repoId) {
     if (mode !== "connect" || !opts.gitRoot || !isAbsolute(opts.gitRoot) || !opts.repoId ||
         !/^[A-Za-z0-9_.-]{1,80}$/.test(opts.repoId) || opts.claudeScope === "project") {
       throw new ConnectError(msg(opts.lang, "gitError"), "GIT_ERROR");
@@ -468,6 +469,7 @@ export function buildClientCommands({
   tokenFile,
   gitRoot,
   repoId,
+  autoDetect,
   lang,
   langExplicit = false,
   caPath,
@@ -478,6 +480,7 @@ export function buildClientCommands({
     ["LINKER_PROJECT_ID", String(projectId)],
     ["LINKER_TOKEN_FILE", tokenFile],
   ];
+  if (autoDetect && gitRoot && repoId) envEntries.push(["LINKER_AUTO_DETECT", "1"]);
   if (gitRoot && repoId) envEntries.push(["LINKER_GIT_ROOT", gitRoot], ["LINKER_REPO_ID", repoId]);
   if (langExplicit) envEntries.push(["LINKER_LANG", lang]);
   if (caPath) envEntries.push(["NODE_EXTRA_CA_CERTS", caPath]);
@@ -660,6 +663,7 @@ export async function runConnectCli(argv = process.argv.slice(2), io = {}) {
     url: opts.url,
     projectId: opts.projectId,
     tokenFile: opts.tokenFile,
+    autoDetect: opts.autoDetect,
     gitRoot: opts.gitRoot,
     repoId: opts.repoId,
     lang: opts.lang,

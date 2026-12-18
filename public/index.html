@@ -140,6 +140,11 @@
   #project-panel .check input { flex:0 0 18px; width:18px; min-height:18px; }
   #project-panel .shared-text { white-space:pre-wrap; overflow-wrap:anywhere; }
   #project-panel .form-error, #project-error { color:var(--no); }
+  .scope-notice:empty { display:none; }
+  .scope-notice { grid-column:1/-1; min-width:0; text-align:left; padding:14px 16px; border:1px solid #eed49d; border-radius:12px; background:#fff9ed; color:#694209; line-height:1.55; overflow-wrap:anywhere; font-size:14px; }
+  .scope-notice > div { margin-top:8px; font-weight:600; }
+  .scope-notice code { display:block; white-space:pre-wrap; font-size:13px; }
+  #project-panel .scope-notice button { color:#694209; border:1px solid #dcb97b; background:white; }
   #workspace.team-workspace { grid-template-columns:220px minmax(0,1fr); }
   #workspace.team-workspace[data-chat-open="true"] { grid-template-columns:220px minmax(0,1fr) clamp(352px, 27vw, 396px); }
   #app-sidebar { grid-column:1; grid-row:1; min-width:0; overflow:auto; background:var(--sidebar); }

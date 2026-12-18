@@ -38,6 +38,7 @@ export function gitReporter({ root, repoId, report, scan = changedPaths, interva
   }
   return {
     stop,
+    get watching() { return Boolean(current); },
     async before(name, args) {
       if (name === "start_work") {
         if (!args.resources.some(r => r.repo_id === repoId)) return null;

@@ -2,25 +2,39 @@ import { taskTargets } from "./github-links.js";
 
 export function projectKnowledge({ db, all, decode, visible, contextItem, checkRevision, fail, approver, human }, decisions) {
   const canRead = (p, kind, id) => !p.connection || p.connection[kind + "_ids"].includes(id);
-  function rules(p) {
-    return db.prepare(`SELECT r.*, d.revision AS current_revision FROM project_rules r
+  function pins(p, kind) {
+    const table = kind === "rule" ? "project_rules" : "project_memories";
+    return db.prepare(`SELECT r.*, d.revision AS current_revision FROM ${table} r
       JOIN project_documents d ON d.id=r.document_id AND d.project_id=r.project_id
       WHERE r.project_id=? ORDER BY r.document_id`).all(p.projectId)
       .filter(r => canRead(p, "document", r.document_id) && (!p.connection || (r.enabled && r.document_revision === r.current_revision)))
-      .map(r => contextItem("rule", { ...r, enabled: Boolean(r.enabled),
+      .map(r => contextItem(kind, { ...r, enabled: Boolean(r.enabled),
         active: Boolean(r.enabled && r.document_revision === r.current_revision) }));
   }
-  function setRule(p, a, meta) {
+  function setPin(kind, p, a, meta) {
+    const table = kind === "rule" ? "project_rules" : "project_memories";
     approver(p);
     const document = visible(p, "project_documents", a.id);
     checkRevision(document, a.document_revision);
-    const previous = db.prepare("SELECT revision FROM project_rules WHERE project_id=? AND document_id=?").get(p.projectId, a.id);
+    const previous = db.prepare(`SELECT revision FROM ${table} WHERE project_id=? AND document_id=?`).get(p.projectId, a.id);
     checkRevision(previous, a.expected_revision);
-    const row = db.prepare(`INSERT INTO project_rules(project_id,document_id,document_revision,enabled,revision,updated_at,updated_by)
+    const row = db.prepare(`INSERT INTO ${table}(project_id,document_id,document_revision,enabled,revision,updated_at,updated_by)
       VALUES(?,?,?,?,1,?,?) ON CONFLICT(project_id,document_id) DO UPDATE SET document_revision=excluded.document_revision,
       enabled=excluded.enabled, revision=revision+1, updated_at=excluded.updated_at, updated_by=excluded.updated_by RETURNING *`)
       .get(p.projectId, a.id, a.document_revision, Number(a.enabled), ...meta);
-    return contextItem("rule", { ...row, enabled: a.enabled, active: a.enabled });
+    return contextItem(kind, { ...row, enabled: a.enabled, active: a.enabled });
+  }
+
+  const rules = p => pins(p, "rule");
+  function memory(p) {
+    const notes = pins(p, "memory").map(pin => ({
+      pin, document: pin.active ? contextItem("document", visible(p, "project_documents", pin.document_id)) : null,
+    }));
+    const current = all("project_decisions", p.projectId)
+      .filter(row => row.status === "approved" && canRead(p, "decision", row.id))
+      .map(({ id, title, body, project_id, revision, updated_at, approved_by }) =>
+        contextItem("decision", { id, title, body, project_id, revision, updated_at, approved_by, status: "approved" }));
+    return { notes, decisions: current };
   }
 
   // Only a human may ask for a public lookup. Check the stored link and both
@@ -125,7 +139,7 @@ export function projectKnowledge({ db, all, decode, visible, contextItem, checkR
     const teamRules = rules(p).filter(rule => rule.active).map(rule => ({
       rule, document: contextItem("document", visible(p, "project_documents", rule.document_id)),
     }));
-    return { references, rules: teamRules, decision_changes: changes, github: github(p, task, entries),
+    return { project_memory: memory(p), references, rules: teamRules, decision_changes: changes, github: github(p, task, entries),
       related_tasks: linked.map(other => {
         const { id, project_id, title, status, revision, updated_at, owner_account_id, links } = other;
         const history = db.prepare("SELECT * FROM project_task_entries WHERE project_id=? AND task_id=? ORDER BY id DESC")
@@ -135,7 +149,7 @@ export function projectKnowledge({ db, all, decode, visible, contextItem, checkR
           latest_result: result ? contextItem("task_entry", result) : null, github: github(p, other, history) });
       }) };
   }
-  return { rules, brief, decisionIds, affected, github, actions: {
-    set_rule: setRule, prepare_github: checkTarget, save_github: saveGithub,
+  return { rules, memory, brief, decisionIds, affected, github, actions: {
+    set_rule: setPin.bind(null, "rule"), set_memory: setPin.bind(null, "memory"), prepare_github: checkTarget, save_github: saveGithub,
   } };
 }

@@ -100,6 +100,7 @@ const englishMessages = new Map([
   ["이 요청에 응답할 권한이 없습니다.", "You cannot respond to this request."],
   ["같은 프로젝트의 다른 팀원을 선택하세요.", "Choose another member of this project."],
   ["요청할 작업 범위를 입력하세요.", "Enter a scope for the requested work."],
+  ["진행 중인 작업과 경로가 겹칩니다. 담당자와 범위를 조율하세요.", "Paths overlap an active task. Coordinate with its owner before proceeding."],
   ["이미 처리한 요청입니다.", "This request has already been resolved."],
   ["요청자가 프로젝트에서 나갔습니다.", "The requester has left the project."],
   ["선행 작업이 완료되면 수락할 수 있습니다.", "Complete the prerequisite task before accepting this request."],

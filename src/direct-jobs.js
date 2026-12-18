@@ -116,5 +116,5 @@ export function directJobs({initial=[],linked,run,save,record,change,baseline=re
     closed=true;
     for (const controller of running.values()) controller.abort();
   }
-  return {start,snapshot,review,cancel,reconcile,close};
+  return {start,snapshot,review,cancel,reconcile,close,get busy(){return running.size>0 || jobs.some(j=>!j.endedAt);}};
 }

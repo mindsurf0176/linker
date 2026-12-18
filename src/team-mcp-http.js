@@ -13,7 +13,9 @@ export async function handleTeamMcpHttp(req, res, body, { store, id, bearer, lan
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     } catch (error) {
       const message = error instanceof ProjectError ? error.message : "팀 요청에 실패했습니다.";
-      return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: translateServerMessage(message, lang) }) }] };
+      return { isError: true, content: [{ type: "text", text: JSON.stringify({
+        error: translateServerMessage(message, lang), ...(error instanceof ProjectError && error.conflict)
+      }) }] };
     }
   }, { lang });
   try {

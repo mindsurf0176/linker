@@ -19,6 +19,7 @@ let settings = {}, origin, stopping = false, readyToQuit = false, setupBusy = fa
 let quitRequested = false;
 let activeSharedOrigin = null, sharedUnavailable = false, savedOriginInvalid = false;
 let settingsWrite = Promise.resolve();
+let updater, tasksBusy=()=>false;
 let projectFolder = null, registeringAI = false;
 const currentLang = () => detectDesktopLang(settings.lang, app, process.env);
 const t = (key, vars) => td(currentLang(), key, vars);
@@ -51,6 +52,8 @@ async function shutdown(code = 0) {
   })));
   try { store?.close(); } catch { code = 1; }
   try { if (runtimeFile) await fs.unlink(runtimeFile); } catch (error) { if (error.code !== "ENOENT") code = 1; }
+  await settingsWrite;
+  await updater?.shutdown(code===0);
   readyToQuit = true;
   app.exit(code);
 }
@@ -73,7 +76,7 @@ function lockWindow(window, allowedURL, setup = false, shared = false) {
     const choice = dialog.showMessageBoxSync(window, { type: "warning", buttons: [t("keepEditing"), t("discardAndQuit")], defaultId: 0, cancelId: 0,
       message: t("unsavedMessage"), detail: t("unsavedDetail") });
     if (choice === 1) event.preventDefault();
-    else quitRequested = false;
+    else { quitRequested = false; updater?.cancel(); }
   });
   if (shared) return;
   // Only an explicit native context-menu click can open an external link.
@@ -101,6 +104,7 @@ async function launch() {
     if (Array.isArray(loaded.readTurns)) settings.readTurns=loaded.readTurns.filter(id=>/^[a-f0-9]{64}$/.test(id)).slice(-2000);
     if (Array.isArray(loaded.reviewStarts)) settings.reviewStarts=loaded.reviewStarts.slice(-80);
     if (loaded.orcaAlerts === false) settings.orcaAlerts = false;
+    if (loaded.autoUpdates === false) settings.autoUpdates = false;
     if (loaded.lang === "ko" || loaded.lang === "en") settings.lang = loaded.lang;
     if (typeof loaded.nodePath === "string") settings.nodePath = loaded.nodePath;
     if (Array.isArray(loaded.folders)) settings.folders = loaded.folders.filter(item =>
@@ -111,6 +115,13 @@ async function launch() {
   delete process.env.LINKER_RUNTIME_FILE;
   if (!activeSharedOrigin && !savedOriginInvalid) await openLocalStore();
   installSetupHandlers();
+  if (app.isPackaged && ["darwin-arm64","win32-x64"].includes(process.platform+"-"+process.arch)) {
+    updater=require("./updater.cjs").createUpdater({app,dialog,t,refresh:applyMenu,
+      enabled:()=>settings.autoUpdates!==false,
+      blocked:()=>stopping || quitRequested || setupBusy || registeringAI || ownedChildren.size>0 ||
+        tasksBusy()});
+    updater.schedule(true);
+  }
   applyMenu();
   if (activeSharedOrigin) await showSharedTeam();
   else if (!store || store.localSetupStatus().needs_owner) await showSetup();
@@ -126,6 +137,16 @@ function applyMenu() {
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: label("app"), submenu: [
+      ...(updater ? [updater.item(),{
+        label:label("autoUpdates"),type:"checkbox",checked:settings.autoUpdates!==false,
+        click:async item=>{
+          try {
+            await saveSettings(previous=>({...previous,autoUpdates:item.checked}));
+            updater.schedule(true);
+          } catch { dialog.showErrorBox(t("updateError"),t("updateRetry")); }
+          applyMenu();
+        }
+      },{type:"separator"}] : []),
       { label: label("setup"), click: () => showSetup().catch(() => dialog.showErrorBox(t("setupOpenError"), t("restart"))) },
       ...(process.platform === "darwin" && !activeSharedOrigin && store?.personalOwner() ? [{
         label:label("orcaAlerts"), type:"checkbox", checked:settings.orcaAlerts!==false,
@@ -275,6 +296,7 @@ function installFolderHandlers(window, cookie) {
     && contents.getURL().startsWith(origin+"/") && store.personalOwner();
   const orca = () => import(pathToFileURL(path.join(root,"src/orca-status.js")));
   let transitions, reply, queue, remote, tray, hub, hubPromise;
+  tasksBusy=()=>Boolean(queue?.busy || hub?.jobs.busy);
   const mac=process.platform==="darwin";
   let jumps=new Map();
   const loadModule=name=>import(pathToFileURL(path.join(root,"src",name+".js")));
@@ -585,7 +607,7 @@ async function showSetup() {
     preload: path.join(__dirname, "preload.cjs"), nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false, partition: "linker-setup" } });
   setupWindow.on("close", (event) => {
     // The CLI may be rolling back a partial registration.
-    if (registeringAI && !stopping) { event.preventDefault(); quitRequested = false; }
+    if (registeringAI && !stopping) { event.preventDefault(); quitRequested = false; updater?.cancel(); }
   });
   setupWindow.on("closed", () => { projectFolder = null; setupWindow = null; if (quitRequested) queueMicrotask(requestQuit); });
   lockWindow(setupWindow, setupURL, true);
@@ -722,6 +744,7 @@ function installSetupHandlers() {
         ...(activeSharedOrigin ? ["--url", activeSharedOrigin] : ["--runtime-file", runtimeFile]),
         "--project", String(input.project), "--client", input.client];
       if (projectFolder) args.push("--cwd", projectFolder);
+      if (input.sync && input.detect === true) args.push("--auto-detect");
       if (input.sync) args.push("--git-root", projectFolder, "--repo-id", input.repo);
       if (input.rotate) args.push("--force");
       await registerAI(node, args, input.token);

@@ -207,6 +207,16 @@ LINKER_TEAM_URL=http://127.0.0.1:4177 LINKER_PROJECT_ID=1 LINKER_TOKEN_FILE=/abs
 - `get_task_brief`와 AI의 작업 시작·요청 수락 응답에 담긴 `brief`는 `references, rules, related_tasks, decision_changes, github`를 포함한다. 최근 기록은 5개만 보여 주지만 모든 구조화 인계의 근거와 원작업·리뷰 대상·선행 작업의 직접 근거까지 확인한다. 재시도 시 현재 권한으로 다시 구성한다. 원작업의 `work_requests[].review`에는 수락한 리뷰 작업의 상태와 `latest_result`가 담긴다. 결과가 아직 없으면 `null`이다.
 - `list_tasks`의 `decision_ids`와 `get_decision`의 `affected_tasks`는 허가된 결정만 추적한다. 교체 사슬에 읽을 수 없는 결정이 있으면 번호와 `permitted: false`만 표시한다.
 
+### 자동 작업 감지와 프로젝트 공통 기억
+
+데스크톱의 AI 연결에서 **Git 변경 파일 경로 공유**와 **작업 등록 전에도 자동 감지**를 모두 선택한다. CLI에서는 등록 명령에 `--git-root "$PWD" --repo-id shop --auto-detect`를 추가한다. 팀에서 같은 저장소 ID를 사용한다. 등록을 바꾼 뒤에는 클라이언트를 다시 시작한다. 기존 연결은 자동으로 켜지지 않는다.
+
+- 팀 MCP(stdio)가 실행 중이면 약 5초마다 Git 상태를 확인한다. 시작 시 이미 변경된 경로는 제외하고, 민감한 이름을 걸러낸 상대 경로를 최대 20개 공유한다. 파일 본문은 보내지 않는다. 두 검사 사이에 커밋된 변경은 놓칠 수 있다.
+- 작업 화면에 나타나는 이름은 연결 계정이다. 같은 폴더의 다른 도구나 사람이 수정했을 수도 있다. 자기 연결의 경로는 새 작업에 추가할 수 있다. 다른 계정과 겹치면 `check_scope_overlap`과 작업 요약의 `overlaps`에 `detected`가 표시된다. 임시 감지만으로 작업을 막거나 완료 처리하지 않는다.
+- `POST /detections`는 연결 토큰으로만 호출한다. `list_tasks.detections`는 마지막 보고 후 90초가 지나거나 서버를 재시작하면 사라진다. 명시적으로 작업을 추적하는 동안에는 자동 감지를 쉬고 이후 새 기준으로 시작한다.
+- **목표 · 문서**에서 소유자나 승인자가 공유 문서를 열어 **공통 기억에 고정**한다. `POST /documents/:id/memory`는 위의 규칙 지정과 같은 필드를 사용한다. 편집이나 복원 후에는 새 버전을 다시 고정해야 한다. 고정 해제는 문서 자체의 읽기 권한을 바꾸지 않는다.
+- `get_project_context`와 작업 요약의 `project_memory`에는 읽기 허용된 고정 문서(`notes`)와 현재 승인된 결정(`decisions`)이 담긴다. 작업 시작과 요청 수락 시에도 권한을 다시 확인한다. 규칙은 별도의 `rules`에 남는다.
+
 ### 팀 MCP 도구 14개
 
 | 도구 | 설명 |
@@ -412,7 +422,11 @@ pack는 현재 OS의 풀린 앱 디렉터리, mac은 현재 Mac 아키텍처의 
 
 publish는 never, mac identity는 null/notarize:false, Windows 네이티브 빌드에서만 아이콘과 버전 정보를 넣기 위해 signAndEditExecutable을 켠다. child 환경에서 서명 자격증명 변수를 빼고 인증서 자동 탐색을 끈다. 서명·공증·배포·키 발급은 하지 않는다. 미서명 개발 산출물 구성으로서 배포용 설치 성공을 뜻하지 않는다. Gatekeeper와 SmartScreen의 실제 배포 환경 동작 및 개인 Windows PC 검증은 남아 있다. Windows 설치 워크플로는 파일 권한을 검사하고 NSIS 패키지를 설치한 뒤 격리 프로필에서 실행해 테스트 토큰으로 연결을 확인한다.
 
-작업 범위는 `repo_id`와 `kind`(`file`/`dir`), 상대 POSIX `path`를 쓴다. 절대 경로·`..`·빈 경로·글롭은 받지 않는다. `planned`·`active`·`blocked` 작업만 비교한다. 겹침은 경고이며 잠금이 아니다. 자유문장·심볼릭링크·실제 코드 충돌은 판정하지 않는다.
+작업 범위는 `repo_id`와 `kind`(`file` 또는 `dir`), 상대 POSIX `path`로 지정한다. 같은 저장소 ID에서 경로가 같거나 디렉터리가 다른 경로를 포함하면 겹친다. 파일 내용, 심볼릭 링크, 실제 병합 충돌은 확인하지 않는다.
+
+- 팀 보드의 경로 입력란과 팀 MCP의 `check_scope_overlap`은 `planned`, `active`, `blocked` 작업을 비교한다. 같은 프로젝트의 일치 항목에 담당자, 작업 상태, `matches`를 반환한다. `source`는 등록 범위(`declared`) 또는 공유한 Git 경로(`git`)다. 다른 프로젝트는 `hidden_overlap` 여부만 표시한다.
+- 서버는 쓰기 직전에 다시 검사한다. 같은 프로젝트의 진행 중인 작업과 겹치면 작업 시작, 진행 상태 전환, 범위 추가, 담당자 변경, 일반 요청 수락을 보류한다. 계획·보류 작업과 다른 프로젝트는 경고만 표시한다. 리뷰 요청 수락과 리뷰의 등록 범위는 제외하되 공유된 Git 변경은 검사한다.
+- 충돌 시 HTTP 409 또는 MCP 오류로 `code: SCOPE_CONFLICT`, `conflicts`, `confirm_overlap`을 반환한다. 작업이나 수락 내역은 저장되지 않는다. 범위를 좁히거나 사용자에게 담당자와 경로를 알린다. 사용자가 명시적으로 승인하면 같은 요청과 `request_key`에 반환된 `confirm_overlap`만 추가해 재시도한다. 겹치는 작업이나 경로가 바뀌면 다시 확인한다. 이는 파일 쓰기 잠금이 아니며 팀 서버에 보고되지 않은 편집은 감지하지 못한다.
 
 ```sh
 npm run test:ai

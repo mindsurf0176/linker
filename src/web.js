@@ -348,19 +348,19 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared, gi
       return sendJson(res, 200, store.projectRequest(auth, project, "save_github", { ...args, ...snapshot }));
     }
 
-    const projectRoute = url.pathname.match(/^\/api\/projects\/(\d+)\/(context|connection-summary|documents|decisions|tasks|work-requests|overlaps|proposals|goal|connections|audit)(?:\/(\d+))?(?:\/(entries|resolve|revoke|history|restore|scope|start|finish|respond|rule))?$/);
+    const projectRoute = url.pathname.match(/^\/api\/projects\/(\d+)\/(context|connection-summary|documents|decisions|tasks|work-requests|overlaps|detections|proposals|goal|connections|audit)(?:\/(\d+))?(?:\/(entries|resolve|revoke|history|restore|scope|start|finish|respond|rule|memory))?$/);
     if (team && projectRoute) {
       if (url.search) throw new HttpError(400, "지원하지 않는 필터");
       const [, project, resource, item, suffix] = projectRoute;
       const actions = {
-        "POST:documents:item:rule": "set_rule",
+        "POST:documents:item:memory": "set_memory", "POST:documents:item:rule": "set_rule",
         "GET:connection-summary": "get_connection_summary",
         "GET:context": "get_project_context", "GET:documents:item": "get_context_document", "GET:decisions:item": "get_decision",
         "POST:work-requests": "request_work", "POST:work-requests:item:respond": "respond_work_request",
         "GET:tasks:item": "get_task_brief", "POST:tasks:start": "start_work",
         "POST:tasks:item:finish": "finish_work", "POST:tasks:item:scope": "report_git_scope",
         "GET:tasks": "list_tasks", "POST:tasks": "create_task", "POST:tasks:item": "update_task",
-        "POST:tasks:item:entries": "append_task_entry", "POST:overlaps": "check_scope_overlap",
+        "POST:tasks:item:entries": "append_task_entry", "POST:detections": "report_detection", "POST:overlaps": "check_scope_overlap",
         "POST:proposals": "propose_change", "POST:proposals:item:resolve": "resolve_proposal",
         "POST:goal": "save_goal", "POST:documents": "save_document", "POST:documents:item": "save_document",
         "GET:documents:item:history": "list_document_versions", "POST:documents:item:restore": "restore_document",
@@ -599,7 +599,8 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared, gi
       }
       const lang = langFromRequest(req);
       if (error instanceof HttpError || error instanceof ProjectError) {
-        return sendJson(res, error.status, { error: translateServerMessage(error.message, lang) });
+        return sendJson(res, error.status, { error: translateServerMessage(error.message, lang),
+          ...(error instanceof ProjectError && error.conflict) });
       }
       console.error("web error:", error.name);
       sendJson(res, 500, { error: lang === "en" ? "Server error" : "서버 오류" });

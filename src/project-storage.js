@@ -1,4 +1,4 @@
-export const taskActivity = "outcome='ok' AND action IN ('start_work','finish_work','create_task','update_task','append_task_entry','report_git_scope','request_work','respond_work_request','resolve_proposal','save_document','restore_document','set_rule','save_github')";
+export const taskActivity = "outcome='ok' AND action IN ('start_work','finish_work','create_task','update_task','append_task_entry','report_git_scope','request_work','respond_work_request','resolve_proposal','save_document','restore_document','set_rule','set_memory','save_goal','save_github')";
 
 export function configureProjectStorage(db) {
   db.exec(`
@@ -70,6 +70,12 @@ export function configureProjectStorage(db) {
       updated_at TEXT NOT NULL, updated_by INTEGER NOT NULL REFERENCES team_accounts(id),
       PRIMARY KEY(project_id, document_id)
     );
+    CREATE TABLE IF NOT EXISTS project_memories (
+      project_id INTEGER NOT NULL REFERENCES channels(id), document_id INTEGER NOT NULL REFERENCES project_documents(id),
+      document_revision INTEGER NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), revision INTEGER NOT NULL,
+      updated_at TEXT NOT NULL, updated_by INTEGER NOT NULL REFERENCES team_accounts(id),
+      PRIMARY KEY(project_id, document_id)
+    );
     CREATE TABLE IF NOT EXISTS project_github (
       id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES channels(id),
       task_id INTEGER NOT NULL REFERENCES project_tasks(id), url TEXT NOT NULL, title TEXT NOT NULL,
@@ -78,7 +84,8 @@ export function configureProjectStorage(db) {
       UNIQUE(project_id, task_id, url)
     );
     DROP INDEX IF EXISTS project_activity_v3;
-    CREATE INDEX IF NOT EXISTS project_activity_v4 ON project_audit(project_id,id) WHERE ${taskActivity};
+    DROP INDEX IF EXISTS project_activity_v4;
+    CREATE INDEX IF NOT EXISTS project_activity_v5 ON project_audit(project_id,id) WHERE ${taskActivity};
     CREATE INDEX IF NOT EXISTS entries_by_task ON project_task_entries(project_id,task_id,id);
     CREATE INDEX IF NOT EXISTS project_task_scope ON project_tasks(project_id, status);
     -- Replace legacy triggers in the store's migration transaction. Record only rows

@@ -245,5 +245,5 @@ export function createQueue({initial,save,getFolders,launch,getJump}) {
     return pendingTick;
   }
 
-  return {command,tick,close(){ closed=true;epoch++;running=false; }};
+  return {command,tick,get busy(){ return running || jobs.some(j=>j.state==="launching"); },close(){ closed=true;epoch++;running=false; }};
 }

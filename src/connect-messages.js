@@ -6,7 +6,7 @@ const messages = {
       "  npm run team:connect -- (--url <서버 주소> | --runtime-file <절대 경로>) --project <번호> [--client codex|claude|both|print]\n" +
       "                          [--name <이름>] [--token-file <절대 경로>] [--ca <인증서 경로>]\n" +
       "                          [--claude-scope local|user|project] [--cwd <폴더>] [--lang ko|en]\n" +
-      "                          [--git-root <path> --repo-id <id>] [--force] [--print-only]\n" +
+      "                          [--git-root <path> --repo-id <id> [--auto-detect]] [--force] [--print-only]\n" +
       "  npm run team:connect -- verify (--url <서버 주소> | --runtime-file <절대 경로>) --project <번호> --token-file <절대 경로>\n" +
       "                                 [--ca <인증서 경로>] [--lang ko|en]\n\n" +
       "보안상 --token 인수는 받지 않습니다. 연결 토큰(64자리 16진수)은 프롬프트나 표준 입력으로 전달하세요.",
@@ -63,7 +63,7 @@ const messages = {
       "  npm run team:connect -- (--url <server-origin> | --runtime-file <abs-path>) --project <id> [--client codex|claude|both|print]\n" +
       "                          [--name <server-name>] [--token-file <abs-path>] [--ca <cert-path>]\n" +
       "                          [--claude-scope local|user|project] [--cwd <dir>] [--lang ko|en]\n" +
-      "                          [--git-root <path> --repo-id <id>] [--force] [--print-only]\n" +
+      "                          [--git-root <path> --repo-id <id> [--auto-detect]] [--force] [--print-only]\n" +
       "  npm run team:connect -- verify (--url <server-origin> | --runtime-file <abs-path>) --project <id> --token-file <abs-path>\n" +
       "                                 [--ca <cert-path>] [--lang ko|en]\n\n" +
       "For security, --token is rejected on the command line. Provide the 64-hex secret via the hidden prompt or stdin.",

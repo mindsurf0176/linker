@@ -32,6 +32,7 @@ const messages = {
     aiProject: "프로젝트 번호",
     chooseProject: "프로젝트 폴더 선택",
     folderHint: "Claude Code 또는 Git 공유에 필요합니다.",
+    autoDetect: "작업 등록 전에도 자동 감지 · MCP 실행 중 새로 변경된 상대 경로를 팀에 표시합니다. 다른 사람의 변경도 포함될 수 있습니다.",
     aiSync: "Git 변경 파일 경로 공유",
     gitHelp: "Git 저장소의 최상위 폴더를 선택하세요. MCP에서 start_work를 호출하면 최대 2시간 동안 새로 변경된 파일의 상대 경로를 팀과 공유합니다. 다른 작업에서 만든 파일도 포함될 수 있습니다. 파일 내용은 보내지 않습니다.",
     aiRepo: "팀에서 정한 저장소 ID",
@@ -85,6 +86,7 @@ const messages = {
     aiProject: "Project ID",
     chooseProject: "Choose project folder",
     folderHint: "Required for Claude Code or Git sharing.",
+    autoDetect: "Auto-detect before task registration. Show newly changed paths to the team while MCP runs. May include edits by others.",
     aiSync: "Share changed Git file paths",
     gitHelp: "Choose the Git repository root. After MCP calls start_work, share relative paths of newly changed files for up to two hours. This can include files from other tasks. File contents stay local.",
     aiRepo: "Repository ID agreed with your team",
@@ -242,6 +244,7 @@ $("choose-project").addEventListener("click", () => act(() => window.linkerSetup
 $("ai-sync").addEventListener("change", () => {
   $("git-settings").hidden = !$("ai-sync").checked;
   $("ai-repo").required = $("ai-sync").checked;
+  if (!$("ai-sync").checked) $("ai-detect").checked = false;
   if (!$("ai-sync").checked) $("ai-repo").value = "";
 });
 $("ai-form").addEventListener("submit", event => {
@@ -249,7 +252,7 @@ $("ai-form").addEventListener("submit", event => {
   if (busy) return;
   const input = {
     project: Number($("ai-project").value), client: $("ai-client").value, token: $("ai-token").value,
-    sync: $("ai-sync").checked, repo: $("ai-repo").value, rotate: $("ai-rotate").checked,
+    detect: $("ai-sync").checked && $("ai-detect").checked, sync: $("ai-sync").checked, repo: $("ai-repo").value, rotate: $("ai-rotate").checked,
   };
   $("ai-token").value = "";
   act(() => {

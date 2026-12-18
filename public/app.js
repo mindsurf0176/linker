@@ -83,6 +83,7 @@ async function request(path, options) {
   if (response.ok) return body;
   const error = new Error(body.error || t("common.requestFailed"));
   error.status = response.status;
+  if (response.status === 409 && body.code === "SCOPE_CONFLICT") error.conflict = body;
   if (epoch === sessionEpoch && response.headers.get("X-Linker-Account-Mismatch") === "1") showLogin("", "account.changed");
   throw error;
 }
@@ -1051,11 +1052,44 @@ async function loadAdministration() {
 $("team-refresh").addEventListener("click", () => loadAdministration().catch(administrationError));
 $("channels-refresh").addEventListener("click", () => loadChannels().catch(reportBoardError));
 
+function showScopeWarning(panel, tasks, hidden, retry, detected = []) {
+  panel.replaceChildren();
+  if (!tasks.length && !hidden && !detected.length) return;
+  panel.append(el("strong", { text:t(retry ? "scope.stopped" : "scope.check") }));
+  for (const row of tasks) {
+    const owner = row.owner || t("task.formerOwner", {id:row.owner_account_id});
+    panel.append(el("div", {text:`#${row.id} · ${owner} · ${t("status."+row.status)} · ${row.title}`}));
+    for (const match of row.matches) {
+      const other = match.path === match.other_path ? "" : " ↔ "+match.other_path;
+      panel.append(el("code",{text:match.repo_id+" · "+match.path+other+" · "+t("scope."+match.source)}));
+    }
+  }
+  for (const row of detected) {
+    panel.append(el("div", { text: t("detect.label") + " · " + row.username }));
+    for (const path of row.paths) panel.append(el("code", { text: row.repo_id + " · " + path }));
+  }
+  if (hidden) panel.append(el("div",{text:t("scope.hidden")}));
+  if (retry) {
+    panel.append(el("p",{text:t("scope.hint")}));
+    const proceed=el("button",{text:t("scope.proceed")});
+    proceed.type="button";
+    proceed.addEventListener("click",retry);
+    panel.append(proceed);
+    panel.scrollIntoView?.({block:"nearest"});
+  }
+}
+
 function projectForm(label, fields, endpoint, build, revisionValue, draftTarget) {
   const error = el("p", { className: "form-error" }); error.setAttribute("role", "status");
   const button = typeof label === "function" ? localizedNode("button", label) : el("button", { text: label });
   button.type = "submit";
-  const form = el("form", {}, [...fields, button, error]);
+  const scope = el("div",{className:"scope-notice"});
+  scope.setAttribute("role","status");
+  const resourceIndex = fields.findIndex(field=>field.lastChild?.name==="resources");
+  const content = [...fields, button, error];
+  if (resourceIndex>=0) content.splice(resourceIndex+1,0,scope);
+  else if (/^(work-requests|tasks)\//.test(endpoint)) content.push(scope);
+  const form = el("form", {}, content);
   form.setAttribute("aria-label", typeof label === "function" ? label() : label);
   const project = channelId; const version = viewVersion;
   if (draftTarget === undefined) {
@@ -1064,10 +1098,37 @@ function projectForm(label, fields, endpoint, build, revisionValue, draftTarget)
         : /^tasks\/\d+\/entries$/.test(endpoint) ? `task-entry:${endpoint.split("/")[1]}` : endpoint === "proposals" ? "decision:new" : null;
   }
   if (draftTarget) { form.dataset.draftTarget = draftTarget; drafts.bind(form, project, draftTarget, revisionValue); }
-  let pending;
+  let pending, approval, timer, sequence=0;
+  const resourceField = fields[resourceIndex]?.lastChild;
+  function invalidate() {
+    clearTimeout(timer);
+    sequence++;
+    approval=undefined;
+    scope.replaceChildren();
+  }
+  form.addEventListener("input", event=>{
+    invalidate();
+    if (!resourceField || event.target!==resourceField || !resourceField.value.trim()) return;
+    const token=sequence;
+    const valid=()=>token===sequence && project===channelId && version===viewVersion && form.isConnected;
+    timer=setTimeout(async()=>{
+      if (!valid()) return;
+      let resources;
+      try { resources=parseResources(resourceField.value); } catch { return; }
+      const id=/^tasks\/(\d+)$/.exec(endpoint)?.[1];
+      try {
+        const data=await postJson(`/api/projects/${project}/overlaps`,{resources,...(id?{exclude_task_id:Number(id)}:{})});
+        if (valid()) showScopeWarning(scope,data.tasks,data.hidden_overlap,undefined,data.detected);
+      } catch {
+        if (valid()) scope.textContent=t("scope.unavailable");
+      }
+    },400);
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (button.disabled || project !== channelId || version !== viewVersion) return;
+    const approved=approval;
+    invalidate();
     let controls;
     try {
       button.disabled = true;
@@ -1080,13 +1141,14 @@ function projectForm(label, fields, endpoint, build, revisionValue, draftTarget)
       const signature = JSON.stringify(body);
       if (pending?.signature !== signature) pending = { signature, body: { ...body, request_key: submissionKey ?? crypto.randomUUID() } };
       error.textContent = "";
-      const result = await postJson(`/api/projects/${project}/${endpoint}`, pending.body);
+      const result = await postJson(`/api/projects/${project}/${endpoint}`,
+        approved?.signature===signature ? {...pending.body,confirm_overlap:approved.token} : pending.body);
       if (project === channelId && version === viewVersion) {
         await drafts.clear(form, submissionKey);
         if (project !== channelId || version !== viewVersion) return;
         await loadProject();
         if (project !== channelId || version !== viewVersion) return;
-        if (result.context_ref?.kind === "rule") {
+        if (["rule", "memory"].includes(result.context_ref?.kind)) {
           focusProjectTarget(document.getElementById("project-document-" + result.document_id));
         }
         if (result.entry && draftTarget?.startsWith("review:")) {
@@ -1105,6 +1167,14 @@ function projectForm(label, fields, endpoint, build, revisionValue, draftTarget)
       }
     } catch (e) {
       if (project === channelId && version === viewVersion) {
+        if (e.conflict) {
+          const signature=pending.signature;
+          showScopeWarning(scope,e.conflict.conflicts,false,()=>{
+            approval={signature,token:e.conflict.confirm_overlap};
+            form.requestSubmit();
+          });
+          return;
+        }
         error.textContent = e.status === 409 && draftTarget ? t("draft.preserved", { message: e.message }) : e.message;
         if (e.status === 409 && !form.querySelector("[data-read-latest]")) {
           const latest = el("button", { text: t("draft.readLatest") }); latest.type = "button"; latest.dataset.readLatest = "true";
@@ -1123,9 +1193,10 @@ function taskFields(task = {}, members = projectMembers) {
       ...members.map((member) => [String(member.id), member.username]),
       ...(task.owner_account_id && !members.some((m) => m.id === task.owner_account_id) ? [[String(task.owner_account_id), t("task.formerOwner", { id: task.owner_account_id })]] : []),
     ] }),
-    field(t(solo ? "personal.resources" : "task.resources"), task.resources?.map((r) => `${r.repo_id} ${r.kind} ${r.path}`).join("\n") ?? (solo ? "" : "app file src/example.js"), { name: "resources", multiline: true }),
+    field(t(solo ? "personal.resources" : "task.resources"), task.resources?.map((r) => `${r.repo_id} ${r.kind} ${r.path}`).join("\n") ?? "", { name: "resources", multiline: true }),
     field(t("common.status"), task.status ?? "planned", { name: "status", options: [["planned", t("task.plan")], ["active", t("status.active")], ["blocked", t("status.blocked")], ["done", t("status.done")], ["cancelled", t("status.cancelled")]] }),
     field(t("task.links"), task.links?.join("\n"), { name: "links", multiline: true })].map((label) => {
+      if (label.lastChild.name === "resources" && !solo) label.lastChild.placeholder = "app file src/example.js";
       if (["description", "links"].includes(label.lastChild.name) || (solo && label.lastChild.name === "resources")) label.lastChild.required = false;
       return label;
     }).concat(provenanceFields(task));
@@ -1376,7 +1447,41 @@ function boardLink(id, text) {
   return link;
 }
 
-function renderTasks(rows, requestUI) {
+function detectionViews(rows, create) {
+  if (!rows.length) return [];
+  return [el("section", { className: "knowledge-section git-detections" }, [
+    el("h3", { text: t("detect.heading") }),
+    el("p", { className: "meta", text: t("detect.hint") }),
+    ...rows.map(row => {
+      const use = el("button", { text: t("detect.use") });
+      use.type = "button";
+      use.addEventListener("click", () => {
+        create.open = true;
+        const form = create.querySelector("form");
+        const paths = form.elements.namedItem("resources");
+        if (paths.disabled || paths.readOnly) return;
+        const previous = paths.value.split("\n").filter(Boolean);
+        const merged = [...new Set([...previous, ...row.paths.map(path => row.repo_id + " file " + path)])];
+        if (merged.length > 20) {
+          form.querySelector(".form-error").textContent = t("detect.limit");
+          paths.focus();
+          return;
+        }
+        paths.value = merged.join("\n");
+        paths.dispatchEvent(new Event("input", { bubbles: true }));
+        form.elements.namedItem("title").focus();
+      });
+      return el("div", { className: "work-line" }, [
+        el("strong", { text: row.username + " · " + row.repo_id }),
+        el("code", { text: row.paths.join(", ") }),
+        ...(row.truncated ? [el("span", { className: "meta", text: t("detect.more") })] : []),
+        ...(row.account_id === accountId ? [use] : []),
+      ]);
+    }),
+  ])];
+}
+
+function renderTasks(rows, requestUI, detections) {
   const create = disclosure(t("task.new"), [
     projectForm(t("task.create"), taskFields(), "tasks", taskBody),
     el("p", { className: "meta", text: t("task.overlapNote") }),
@@ -1411,7 +1516,7 @@ function renderTasks(rows, requestUI) {
   chips.setAttribute("role", "group");
   chips.setAttribute("aria-label", t("task.statusFilter"));
   $("project-tasks").replaceChildren(el("div", { className: "view-toolbar task-toolbar" }, [create, ...($("workspace").dataset.personal === "true" ? [] : [requestUI.create]), chips]),
-    ...requestUI.panels, empty, ...rows.map(({ node }) => node));
+    ...detectionViews(detections, create), ...requestUI.panels, empty, ...rows.map(({ node }) => node));
 }
 
 async function loadProject({ preserveConnections = false, background = false } = {}) {
@@ -1420,7 +1525,7 @@ async function loadProject({ preserveConnections = false, background = false } =
   if (!(await drafts.flush())) throw new Error(t("draft.reloadBlocked"));
   if (project === undefined || version !== viewVersion || epoch !== sessionEpoch) return;
   const base = `/api/projects/${project}`;
-  const [context, { tasks, task_version, work_requests = [] }, { connections }, { audit }] = await Promise.all([
+  const [context, { tasks, task_version, work_requests = [], detections = [] }, { connections }, { audit }] = await Promise.all([
     request(`${base}/context`), request(`${base}/tasks`), request(`${base}/connections`), request(`${base}/audit`),
   ]);
   await drafts.load(project);
@@ -1457,7 +1562,7 @@ async function loadProject({ preserveConnections = false, background = false } =
     projectForm(t("document.add"), [field(t("document.newTitle"), "", { name: "title" }), field(t("document.body"), "", { name: "body", multiline: true }),
       ...provenanceFields()], "documents", projectBody),
   ], true);
-  $("project-context").replaceChildren(goal, ...knowledge.ruleSummary(), el("div", { className: "view-toolbar" }, [
+  $("project-context").replaceChildren(goal, ...knowledge.memorySummary(), ...knowledge.ruleSummary(), el("div", { className: "view-toolbar" }, [
     el("h3", { text: t("document.shared") }), documentCreate,
   ]), ...(documentCards.length ? documentCards : [el("p", { className: "empty view-empty", text: t("document.empty") })]));
   const exportLinks = [["md", "Markdown"], ["json", "JSON"]].map(([extension, label]) => {
@@ -1605,7 +1710,7 @@ async function loadProject({ preserveConnections = false, background = false } =
     node.id = `project-task-${task.id}`;
     return { task, node };
   });
-  renderTasks(taskRows, requestUI);
+  renderTasks(taskRows, requestUI, detections);
   renderOverview({ context, sortedDecisions, tasks, requestUI, followupsByHandoff, assigneeName, accountId, boardLink });
   $("project-current-decisions").append(...knowledge.overview());
   const auditText = audit.map((r) => t("connection.auditLine", { date: r.created_at, action: r.action, outcome: r.outcome, account: r.account_id ?? "-", connection: r.connection_id ?? "-", refs: JSON.stringify(r.returned_refs ?? []) })).join("\n");

@@ -2,6 +2,30 @@ import { el, shortDate, statusLabel } from "./dom.js";
 import { t } from "./i18n.js";
 
 export function knowledgeViews({ context, tasks, projectForm, boardLink, linkNode, postJson, project, current }) {
+  const memory = context.project_memory ?? { notes: [], decisions: [] };
+  const pins = new Map(memory.notes.map(({ pin }) => [pin.document_id, pin]));
+  function memorySummary() {
+    const notes = context.documents.filter(doc => pins.get(doc.id)?.enabled);
+    if (!notes.length && !memory.decisions.length) return [];
+    return [el("div", { className: "knowledge-section memory-summary" }, [
+      el("h3", { text: t("memory.heading") }),
+      el("p", { className: "meta", text: t("memory.help") }),
+      ...notes.map(doc => {
+        const pin = pins.get(doc.id);
+        const by = context.members.find(m => m.id === pin.updated_by)?.username ?? "#" + pin.updated_by;
+        return el("div", { className: "work-line" }, [
+          el("span", { className: "status-tag " + (pin.active ? "status-active" : "status-pending"),
+            text: t(pin.active ? "memory.note" : "memory.stale") }),
+          boardLink("project-document-" + doc.id, doc.title),
+          el("span", { className: "meta", text: "r" + pin.document_revision + " · " + t("memory.by") + " " + by }),
+        ]);
+      }),
+      ...memory.decisions.map(d => el("div", { className: "work-line" }, [
+        el("span", { className: "status-tag", text: t("kind.decision") }),
+        boardLink("project-decision-" + d.id, d.title),
+      ])),
+    ])];
+  }
   const rules = new Map((context.rules ?? []).map(rule => [rule.document_id, rule]));
   const decisions = new Map(context.decisions.map(decision => [decision.id, decision]));
   const affected = new Map();
@@ -25,9 +49,14 @@ export function knowledgeViews({ context, tasks, projectForm, boardLink, linkNod
   function ruleControls(doc) {
     if (!["owner", "approver"].includes(context.role)) return [];
     const rule = rules.get(doc.id);
+    const pin = pins.get(doc.id);
+    const remember = enabled => projectForm(t(!enabled ? "memory.remove" : pin?.enabled ? "memory.renew" : "memory.pin"),
+      [], "documents/" + doc.id + "/memory", () => ({ enabled, document_revision: doc.revision }), pin?.revision ?? 0, null);
     const toggle = enabled => projectForm(t(!enabled ? "rule.remove" : rule?.enabled ? "rule.renew" : "rule.add"),
       [], "documents/" + doc.id + "/rule", () => ({ enabled, document_revision: doc.revision }), rule?.revision ?? 0, null);
     return [el("div", { className: "rule-controls" }, [
+      el("p", { className: "meta", text: t("memory.explain") }),
+      ...(!pin?.active ? [remember(true)] : []), ...(pin?.enabled ? [remember(false)] : []),
       el("p", { className: "meta", text: t("rule.explain") }),
       ...(!rule?.active ? [toggle(true)] : []), ...(rule?.enabled ? [toggle(false)] : []),
     ])];
@@ -116,5 +145,5 @@ export function knowledgeViews({ context, tasks, projectForm, boardLink, linkNod
       el("ul", { className: "overview-list" }, rows),
     ])];
   }
-  return { ruleBadge, ruleControls, ruleSummary, impact, changes, alerts, overview, github };
+  return { memorySummary, ruleBadge, ruleControls, ruleSummary, impact, changes, alerts, overview, github };
 }

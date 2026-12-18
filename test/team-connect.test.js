@@ -389,8 +389,12 @@ test("Git observation needs an explicit root and repo ID and stays out of projec
     assert.throws(() => parseConnectArgs([...args, ...extra]), ConnectError);
   }
   assert.ok(!buildClientCommands(parseConnectArgs(args)).codex.expected.env.LINKER_GIT_ROOT);
+  assert.throws(() => parseConnectArgs([...args, "--auto-detect"]), ConnectError);
+  const enabled = buildClientCommands(parseConnectArgs([...args, ...pair, "--auto-detect"]));
+  for (const command of Object.values(enabled)) assert.equal(command.expected.env.LINKER_AUTO_DETECT, "1");
   const commands = buildClientCommands(parseConnectArgs([...args, ...pair]));
   for (const command of Object.values(commands)) {
+    assert.equal(command.expected.env.LINKER_AUTO_DETECT, undefined);
     assert.equal(command.expected.env.LINKER_GIT_ROOT, process.cwd());
     assert.equal(command.expected.env.LINKER_REPO_ID, "app");
   }

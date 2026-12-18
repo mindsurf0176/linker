@@ -207,6 +207,16 @@ Use the prefix `/api/projects/:project`. Both POST routes require a human sessio
 - `get_task_brief` and the `brief` returned when an AI starts or accepts work include `references, rules, related_tasks, decision_changes, github`. The last five entries are shown. Evidence includes all structured handoffs and direct references from the source, review target and prerequisite tasks. Retries rebuild the brief under current permissions. Each accepted review on the original task includes its current status and `latest_result` under `work_requests[].review`. The result is `null` until the reviewer posts one.
 - `list_tasks` exposes `decision_ids`. `get_decision` returns `affected_tasks` across the visible replacement chain. Unauthorized decisions in that chain appear only as an ID and `permitted: false`.
 
+### Automatic work detection and project memory
+
+In desktop AI setup, enable **Share changed Git file paths** and **Auto-detect before task registration**. For CLI registration, add `--git-root "$PWD" --repo-id shop --auto-detect`. Agree on a repository ID and restart the client after registration. Existing connections stay opted out.
+
+- While Team MCP (stdio) runs, it checks Git about every five seconds. It skips paths already dirty at startup and filters sensitive names. It shares up to 20 relative paths without file contents. Edits committed between scans can be missed.
+- The Tasks view identifies the reporting account. Anyone using that folder could have edited the files. You can add your own observed paths to a new task. Matches from other accounts appear in `check_scope_overlap` and brief `overlaps` under `detected`. Observations alone never block work or mark it complete.
+- `POST /detections` requires a connection token. Entries in `list_tasks.detections` expire 90 seconds after the last report or on server restart. Automatic detection pauses during explicit Git tracking and takes a fresh baseline afterward.
+- An owner or approver can open a shared document and choose **Pin to project memory**. `POST /documents/:id/memory` takes the same fields as the rule endpoint above. After editing or restoring the document, pin the new revision to resume sharing through memory. Unpinning preserves existing document access.
+- `get_project_context` and task briefs return `project_memory` with authorized pinned documents (`notes`) and current approved decisions (`decisions`). Starting work and accepting requests recheck permissions. Development rules remain in `rules`.
+
 ### Fourteen Team MCP tools
 
 | Tool | Purpose |
@@ -412,7 +422,11 @@ npm run desktop:win
 
 Packaging sets publishing to `never`, macOS signing identity to `null`, notarization to `false`, and enables `signAndEditExecutable` only on Windows to embed the icon and version. The builder's child environment omits signing credentials and disables automatic certificate discovery. These are unsigned development builds. Testing on physical Windows PCs and production Gatekeeper and SmartScreen checks remain pending. The Windows installer workflow tests file permissions, installs the NSIS package, launches the app in an isolated profile, then connects and verifies a synthetic token.
 
-Task scope uses `repo_id`, a `kind` of `file` or `dir`, and a relative POSIX `path`. Absolute paths, `..`, empty paths, and globs are rejected. The comparison covers tasks in `planned`, `active`, or `blocked` status. Overlaps produce a warning only. The check does not resolve prose, symbolic links, or actual code conflicts.
+Task scope uses `repo_id`, a `kind` of `file` or `dir`, and a relative POSIX `path`. Paths overlap when equal or nested under a declared directory in the same repository ID. Linker does not resolve symbolic links, compare file contents or predict merge conflicts.
+
+- The board and Team MCP `check_scope_overlap` compare planned, active and blocked tasks. Visible matches include the owner, status and `matches` with source `declared` or `git`. Other projects contribute only a `hidden_overlap` flag.
+- The server checks again inside the write transaction. Active overlaps in the same project pause starts, activation, scope additions, reassignment and acceptance of implementation requests. Planned, blocked and cross-project matches are advisory. Reviews may share the target scope. Reported Git changes on review tasks still count.
+- HTTP 409 or an MCP error returns `code: SCOPE_CONFLICT`, `conflicts` and `confirm_overlap` without creating or accepting work. Narrow the scope or report the paths and owner to the user. Only after explicit approval retry the original payload and `request_key` with the returned `confirm_overlap`. Changed conflicts require fresh confirmation. This does not lock files or detect unreported edits.
 
 ---
 

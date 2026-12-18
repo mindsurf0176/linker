@@ -2,6 +2,8 @@ import { resourceSchema, key, handoffText } from "./handoff.js";
 export { resourceSchema } from "./handoff.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { projectDetections } from "./project-detections.js";
+import { shareable } from "./git-scope.js";
 import { projectKnowledge } from "./project-knowledge.js";
 import { projectTasks } from "./project-tasks.js";
 import { projectDocuments } from "./project-documents.js";
@@ -17,6 +19,7 @@ const revision = z.number().int().nonnegative().safe();
 
 const write = { request_key: key };
 const edit = { ...write, expected_revision: revision };
+const confirmation = { confirm_overlap: z.string().regex(/^[a-f0-9]{64}$/).optional() };
 const states = ["planned", "active", "blocked", "done", "cancelled"];
 const httpLink = z.string().max(1000).refine((v) => {
   try { const u = new URL(v); return ["http:", "https:"].includes(u.protocol) && !u.username && !u.password; }
@@ -40,6 +43,7 @@ const description = z.string().max(4000);
 const status = z.enum(states);
 const githubLookup = { id, expected_revision: revision, snapshot_revision: revision, url: httpLink };
 export const projectSchemas = {
+  set_memory: z.object({ ...edit, id, document_revision: revision, enabled: z.boolean() }).strict(),
   set_rule: z.object({ ...edit, id, document_revision: revision, enabled: z.boolean() }).strict(),
   prepare_github: z.object(githubLookup).strict(),
   save_github: z.object({ ...githubLookup, title: z.string().trim().min(1).max(512), state: z.enum(["open", "closed", "merged"]) }).strict(),
@@ -49,21 +53,23 @@ export const projectSchemas = {
   list_tasks: z.object({}).strict(),
   request_work: z.object({ ...write, recipient_account_id: id, title, description: description.default(""),
     resources: task.resources.optional(), review_task_id: id.optional(), depends_on_task_id: id.optional() }).strict(),
-  respond_work_request: z.object({ ...edit, id, decision: z.enum(["accept", "decline", "cancel"]),
+  respond_work_request: z.object({ ...confirmation, ...edit, id, decision: z.enum(["accept", "decline", "cancel"]),
     note: z.string().trim().max(1000).default("") }).strict(),
   get_task_brief: z.object({ id }).strict(),
-  start_work: z.object({ ...write, title, description: description.default(""), resources: task.resources,
+  start_work: z.object({ ...confirmation, ...write, title, description: description.default(""), resources: task.resources,
     source_handoff_id: id.optional(), evidence: evidence.optional() }).strict(),
   finish_work: z.object({ ...edit, id, result: text, status: z.enum(["blocked", "done", "cancelled"]),
     links: links.default([]), handoff: handoffSchema.omit({ result: true }).optional() }).strict(),
+  report_detection: z.object({ session: z.string().uuid(), repo_id: resourceSchema.shape.repo_id,
+    paths: z.array(resourceSchema.shape.path.refine(shareable)).max(20), truncated: z.boolean() }).strict(),
   report_git_scope: z.object({ id, expected_revision: revision, repo_id: resourceSchema.shape.repo_id,
     paths: z.array(resourceSchema.shape.path).max(100), truncated: z.boolean() }).strict(),
   check_scope_overlap: z.object({ resources: z.array(resourceSchema).min(1).max(20), exclude_task_id: id.optional() }).strict(),
-  create_task: z.object({ ...write, ...task, source_handoff_id: id.optional(),
+  create_task: z.object({ ...confirmation, ...write, ...task, source_handoff_id: id.optional(),
     description: description.default(""), status: status.default("planned"), links: links.default([]) }).strict(),
-  update_task: z.object({ ...edit, id, ...task,
+  update_task: z.object({ ...confirmation, ...edit, id, ...task,
     description: description.optional(), status: status.optional(), links: links.optional() }).strict(),
-  append_task_entry: z.object({ ...edit, id, kind: z.enum(["result", "handoff", "proposal"]), body: text, links: links.default([]),
+  append_task_entry: z.object({ ...confirmation, ...edit, id, kind: z.enum(["result", "handoff", "proposal"]), body: text, links: links.default([]),
     handoff: handoffSchema.optional(), task_status: z.enum(states).optional() }).strict(),
   propose_change: z.object({ ...write, kind: z.enum(["goal", "document", "decision"]), target_id: id.optional(),
     expected_revision: revision.optional(), title, body: text, assignee_account_id: id.nullable().optional(), ...provenance }).strict(),
@@ -194,12 +200,15 @@ export function projectStoreMethods(db, clock, atomic) {
   // Every domain runs inside projectRequest's authentication, replay and audit transaction.
   const services = { db, clock, all, decode, visible, member, contextItem, fail, human, approver,
     checkRevision, provenanceFor, attachProvenance, sha };
+  const detections = projectDetections(services);
+  services.detections = detections;
   const documentActions = projectDocuments(services);
   const decisionsDomain = projectDecisions(services, documentActions);
   const { actions: decisionActions, target, decisionIndex, decisionWithChain } = decisionsDomain;
   const knowledge = projectKnowledge(services, decisionsDomain);
-  const { actions: taskActions, ownTask, handoffSource, checkResponder } = projectTasks(services, knowledge);
+  const { actions: taskActions, ownTask, handoffSource, checkResponder, conflictsFor } = projectTasks(services, knowledge);
   const actions = {
+    report_detection: detections.report,
     ...taskActions, ...documentActions, ...decisionActions, ...projectConnections(services), ...knowledge.actions,
     get_decision(p, a) {
       const decision = decisionActions.get_decision(p, a);
@@ -210,7 +219,7 @@ export function projectStoreMethods(db, clock, atomic) {
       const decisionRecords = all("project_decisions", p.projectId);
       const indexedDecisions = decisionIndex(decisionRecords);
       const decisions = decisionRecords.filter((r) => !p.connection || p.connection.decision_ids.includes(r.id));
-      return { project_id: p.projectId, rules: knowledge.rules(p), project: db.prepare("SELECT id,name FROM channels WHERE id=?").get(p.projectId),
+      return { project_id: p.projectId, rules: knowledge.rules(p), project_memory: knowledge.memory(p), project: db.prepare("SELECT id,name FROM channels WHERE id=?").get(p.projectId),
         access: { account_id: p.accountId, connection_id: p.connectionId, expires_at: p.connection?.expires_at ?? null,
           document_ids: p.connection?.document_ids ?? documents.map((r) => r.id), decision_ids: p.connection?.decision_ids ?? decisions.map((r) => r.id),
           shared: ["goal", "tasks", "task_entries", "work_requests"], writes: p.connection ? ["own_connection_tasks", "own_task_entries", "work_requests", "change_proposals"] : ["human_project_content", "tasks", "work_requests", "change_proposals", "own_connections"],
@@ -241,7 +250,7 @@ export function projectStoreMethods(db, clock, atomic) {
     AND ${taskActivity}`);
   return {
     taskVersion(projectId) {
-      return sha(String(activity.get(projectId).latest ?? 0));
+      return sha(JSON.stringify([activity.get(projectId).latest, detections.list(projectId)]));
     },
     verifyProjectBearer(bearer, projectId) {
       try { authenticate({ bearer }, projectId); }
@@ -289,12 +298,14 @@ export function projectStoreMethods(db, clock, atomic) {
             }
           }
           if (["save_goal", "save_document", "restore_document", "list_document_versions", "resolve_proposal", "issue_connection", "revoke_connection", "list_connections", "list_audit"].includes(action)) human(p);
-          if (action === "resolve_proposal" || action === "set_rule") approver(p);
-          if (action === "set_rule") visible(p, "project_documents", a.id);
+          if (action === "resolve_proposal" || action === "set_rule" || action === "set_memory") approver(p);
+          if (action === "set_rule" || action === "set_memory") visible(p, "project_documents", a.id);
           const actor = p.connectionId ? `ai:${p.connectionId}` : `human:${p.accountId}`;
           // Older task updates stored creation defaults, so omitted fields were
           // indistinguishable from explicit resets. Version new requests to keep those distinct.
-          const fingerprint = sha(stable({ projectId, action, a, version: action === "update_task" ? 2 : undefined }));
+          // A confirmation retries the original write with the same request key.
+          const { confirm_overlap, ...payload } = a;
+          const fingerprint = sha(stable({ projectId, action, a: payload, version: action === "update_task" ? 2 : undefined }));
           if (a.request_key) {
             const previous = db.prepare("SELECT * FROM project_requests WHERE actor=? AND request_key=?").get(actor, a.request_key);
             if (previous) {
@@ -326,6 +337,16 @@ export function projectStoreMethods(db, clock, atomic) {
               return response;
             }
           }
+          // Check after replay, under the same write lock as task creation.
+          const conflicts = conflictsFor(p, action, a);
+          if (conflicts.length) {
+            const token = sha(stable({ actor, fingerprint, conflicts }));
+            if (confirm_overlap !== token) {
+              const error = new ProjectError(409, "진행 중인 작업과 경로가 겹칩니다. 담당자와 범위를 조율하세요.");
+              error.conflict = { code:"SCOPE_CONFLICT", conflicts, confirm_overlap:token };
+              throw error;
+            }
+          }
           const result = actions[action](p, a, [clock(), p.accountId]);
           authenticate(auth, projectId);
           if (a.request_key) {
@@ -334,7 +355,7 @@ export function projectStoreMethods(db, clock, atomic) {
             db.prepare("INSERT INTO project_requests VALUES(?,?,?,?)").run(actor, a.request_key, fingerprint, JSON.stringify(saved));
           }
           const response = withBrief(p, action, result);
-          audit(p, action, a.id ?? result.id ?? result.request?.id ?? result.task?.id, "ok", returnedRefs(response, p.projectId));
+          if (action !== "report_detection") audit(p, action, a.id ?? result.id ?? result.request?.id ?? result.task?.id, "ok", returnedRefs(response, p.projectId));
           return response;
         });
       } catch (error) {

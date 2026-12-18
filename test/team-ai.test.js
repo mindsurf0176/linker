@@ -494,6 +494,10 @@ test("SDKクライアント2個が実stdio→HTTPで照会→作業→重複→�
   const first = await call(clients[0], "create_task", task({ status: "active", description: "SDK", links: ["https://example.test/1"] }));
   assert.equal(first.error, false);
   assert.equal(first.data.task.owner_account_id, f.alice.id);
+  const race = await call(clients[1], "start_work", task());
+  assert.equal(race.error, true);
+  assert.equal(race.data.code, "SCOPE_CONFLICT");
+  assert.equal(race.data.conflicts[0].owner, "alice");
   const second = await call(clients[1], "create_task", task());
   assert.equal(second.error, false); assert.equal(second.data.overlaps.tasks[0].id, first.data.task.id);
   assert.equal((await call(clients[1], "check_scope_overlap", { resources: [resource()] })).data.tasks.length, 2);
@@ -937,4 +941,191 @@ test("원작업에서 리뷰별 상태와 최신 결과를 구분하고 다른 �
   assert.equal(pending.review.latest_result, null);
   const refs = f.human("list_audit").audit.find(r => r.action === "get_task_brief").returned_refs;
   assert.ok(refs.some(ref => ref.kind === "task_entry" && ref.source_id === entry.id));
+});
+
+function scopeConflict(run) {
+  let data;
+  assert.throws(run, error=>{
+    data=error.conflict;
+    return error.status===409 && data?.code==="SCOPE_CONFLICT";
+  });
+  assert.match(data.confirm_overlap,/^[a-f0-9]{64}$/);
+  return data;
+}
+
+test("concurrent overlapping starts reserve one active scope and require a fresh confirmation",async t=>{
+  const f=await fixture(t),base=await f.web();
+  const attempts=[f.a,f.b].map((connection,index)=>({
+    headers:{Authorization:"Bearer "+connection.token,"X-Linker-Lang":"en"},
+    args:task({title:"owner "+index,resources:[resource(index?"src/app.js":"src",index?"file":"dir")]})
+  }));
+  const send=({headers,args},extra={})=>postJson(base+"/api/projects/1/tasks/start",{...args,...extra},headers);
+  const responses=await Promise.all(attempts.map(a=>send(a)));
+  assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+  const i=responses.findIndex(r=>r.status===409),retry=attempts[i];
+  const {task:started}=await responses[1-i].json();
+  const blocked=await responses[i].json();
+  assert.equal(blocked.code,"SCOPE_CONFLICT");
+  assert.equal(blocked.conflicts[0].id,started.id);
+  assert.equal(blocked.conflicts[0].owner,i?"alice":"bob");
+  assert.equal(blocked.conflicts[0].matches[0].source,"declared");
+  assert.equal(f.human("list_tasks").tasks.length,1);
+  const changed=await send(retry,{title:"different",confirm_overlap:blocked.confirm_overlap});
+  assert.equal(changed.status,409);
+  const confirmed=await send(retry,{confirm_overlap:blocked.confirm_overlap});
+  assert.equal(confirmed.status,200);
+  const accepted=await confirmed.json();
+  assert.equal((await (await send(retry)).json()).task.id,accepted.task.id);
+  assert.equal(f.human("list_tasks").tasks.length,2);
+});
+
+test("Git changes invalidate prior confirmations without exposing unrelated paths or other projects",async t=>{
+  const f=await fixture(t);
+  const a=f.ai("start_work",task()).task;
+  const report=paths=>f.ai("report_git_scope",{id:a.id,expected_revision:1,repo_id:"app",paths,truncated:false});
+  report(["lib/a.js","private.txt"]);
+  f.human("create_task",task({title:"HIDDEN",status:"active",resources:[resource("lib","dir")]}),f.bob.id,f.other.id);
+  const args=task({resources:[resource("lib","dir")]});
+  const send=extra=>f.ai("start_work",{...args,...extra},f.b);
+  const first=scopeConflict(()=>send());
+  assert.equal(first.conflicts[0].matches[0].source,"git");
+  assert.doesNotMatch(JSON.stringify(first),/private.txt|HIDDEN/);
+  report(["lib/b.js"]);
+  const changed=scopeConflict(()=>send({confirm_overlap:first.confirm_overlap}));
+  assert.notEqual(changed.confirm_overlap,first.confirm_overlap);
+  report([]);
+  assert.equal(send().overlaps.hidden_overlap,true);
+});
+
+test("planned work is advisory; activation, widening and request acceptance check before writing",async t=>{
+  const f=await fixture(t);
+  const scheduled=f.ai("create_task",task(),f.b).task;
+  const a=f.ai("start_work",task()).task;
+  const activate=task({id:scheduled.id,status:"active",expected_revision:1});
+  scopeConflict(()=>f.ai("update_task",activate,f.b));
+  assert.equal(f.ai("get_task_brief",{id:scheduled.id}).task.status,"planned");
+  const b=f.ai("start_work",task({resources:[resource("src/b")]}),f.b).task;
+  scopeConflict(()=>f.ai("update_task",task({id:b.id,expected_revision:1}),f.b));
+  const request=f.ai("request_work",task({recipient_account_id:f.bob.id})).request;
+  const accept={id:request.id,expected_revision:1,request_key:requestKey(),decision:"accept"};
+  const conflict=scopeConflict(()=>f.ai("respond_work_request",accept,f.b));
+  assert.equal(f.human("list_tasks").work_requests[0].status,"pending");
+  assert.equal(conflict.conflicts[0].id,a.id);
+  assert.equal(f.ai("respond_work_request",{...accept,confirm_overlap:conflict.confirm_overlap},f.b).request.status,"accepted");
+});
+
+test("공통 기억은 현재 승인 버전과 연결 범위만 전달하고 재시도 때 다시 조립한다", async t => {
+  const f = await fixture(t);
+  const pin = { request_key: requestKey(), id: f.doc.id, enabled: true, expected_revision: 0, document_revision: 1 };
+  denied(() => f.ai("set_memory", pin), 403);
+  denied(() => f.human("set_memory", pin, f.bob.id), 403);
+  denied(() => f.human("set_memory", { ...pin, id: f.foreign.id }), 404);
+  const version = f.store.taskVersion(1);
+  f.human("set_memory", pin);
+  assert.notEqual(f.store.taskVersion(1), version);
+  f.human("set_memory", { ...pin, id: f.hidden.id, request_key: requestKey() });
+  const start = task();
+  const read = () => f.ai("start_work", start, f.b).brief.project_memory;
+  assert.deepEqual(read().notes.map(n => n.document.body), [f.doc.body]);
+  assert.deepEqual(read().decisions.map(d => d.id), [f.decision.id]);
+  assert.doesNotMatch(JSON.stringify(read()), /HIDDEN_/);
+  const restricted = f.human("issue_connection", { request_key: requestKey(), label: "none", document_ids: [], decision_ids: [], expires_at: "2026-12-02T00:00:00.000Z" });
+  assert.deepEqual(f.ai("get_project_context", {}, restricted).project_memory, { notes: [], decisions: [] });
+  f.human("save_document", { id: f.doc.id, request_key: requestKey(), expected_revision: 1, title: "edited", body: "edited" });
+  assert.equal(f.human("get_project_context").project_memory.notes[0].pin.active, false);
+  assert.deepEqual(read().notes, []);
+  denied(() => f.human("set_memory", { ...pin, request_key: requestKey(), expected_revision: 1 }), 409);
+  const renewed = { ...pin, request_key: requestKey(), expected_revision: 1, document_revision: 2 };
+  f.human("set_memory", renewed);
+  assert.equal(read().notes[0].document.body, "edited");
+  f.human("set_memory", { ...renewed, request_key: requestKey(), expected_revision: 2, enabled: false });
+  assert.deepEqual(read().notes, []);
+});
+
+test("임시 감지는 작업 생성 없이 타인에게만 경고하고 만료 및 폐기를 반영한다", async t => {
+  const f = await fixture(t);
+  const observation = { session: "648fe981-8766-4c95-9b94-1a1546c5dd51", repo_id: "app", paths: ["src/a", "docs/b"], truncated: false };
+  const check = () => f.ai("check_scope_overlap", { resources: [resource("src", "dir")] }, f.b);
+  denied(() => f.human("report_detection", observation), 403);
+  for (const path of [".env", "keys/token.txt", "/tmp/file", "../x"]) {
+    denied(() => f.ai("report_detection", { ...observation, paths: [path] }), 400);
+  }
+  const before = f.store.taskVersion(1);
+  f.ai("report_detection", observation);
+  const after = f.store.taskVersion(1);
+  assert.notEqual(after, before);
+  assert.deepEqual(f.human("list_tasks").tasks, []);
+  assert.deepEqual(f.human("list_tasks", {}, f.bob.id, f.other.id).detections, []);
+  assert.deepEqual(check().detected[0].paths, ["src/a"]);
+  assert.equal(f.ai("check_scope_overlap", { resources: [resource()] }).detected, undefined);
+  f.setNow("2026-12-01T00:00:30.000Z");
+  f.ai("report_detection", observation);
+  assert.equal(f.store.taskVersion(1), after);
+  f.setNow("2026-12-01T00:02:01.000Z");
+  assert.equal(f.store.taskVersion(1), before);
+  assert.equal(check().detected, undefined);
+  f.ai("report_detection", observation);
+  const start = task();
+  assert.ok(f.ai("start_work", start, f.b).brief.overlaps.detected);
+  f.human("revoke_connection", { request_key: requestKey(), id: f.a.id, expected_revision: 1 });
+  assert.equal(f.ai("start_work", start, f.b).brief.overlaps.detected, undefined);
+  assert.deepEqual(f.human("list_tasks").detections, []);
+});
+
+test("자동 감지는 실제 stdio 연결 이후 Git 변경만 보고하고 복구하면 지운다", { timeout: 30000 }, async t => {
+  const f = await fixture(t);
+  const base = await f.web();
+  const root = join(dirname(f.dbPath), "auto");
+  assert.equal(spawnSync("git", ["init", "-q", root]).status, 0);
+  writeFileSync(join(root, "old.js"), "prior");
+  const path = f.dbPath + ".token";
+  writeFileSync(path, f.a.token, { mode: 0o600 });
+  const client = new Client({ name: "auto-qa", version: "1" });
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL("../src/team-mcp.js", import.meta.url))],
+    env: { ...process.env, LINKER_TEAM_URL: base, LINKER_PROJECT_ID: "1", LINKER_TOKEN_FILE: path, LINKER_GIT_ROOT: root,
+      LINKER_REPO_ID: "app", LINKER_AUTO_DETECT: "1" }, stderr: "pipe" }));
+  const context = await client.callTool({ name: "get_project_context", arguments: {} });
+  assert.ok(!context.isError);
+  const observed = () => f.ai("list_tasks", {}, f.b).detections.flatMap(d => d.paths);
+  assert.deepEqual(observed(), []);
+  writeFileSync(join(root, ".env"), "private");
+  writeFileSync(join(root, "new file.js"), "private");
+  const waitFor = async count => {
+    for (let i = 0; i < 48 && observed().length !== count; i++) await new Promise(resolve => setTimeout(resolve, 250));
+  };
+  await waitFor(1);
+  assert.deepEqual(observed(), ["new file.js"]);
+  const { unlinkSync } = await import("node:fs");
+  unlinkSync(join(root, "new file.js"));
+  await waitFor(0);
+  assert.deepEqual(observed(), []);
+});
+
+test("자동 감지는 명시적 추적 후 기준을 새로 잡고 토큰 교체 시 중단한다", async t => {
+  const { autoDetect } = await import("../src/auto-detect.js");
+  let token = "first", tracking = false, time = 0;
+  const files = ["old.js"], reports = [];
+  const watcher = autoDetect({ repoId: "app", readToken: async () => token, tracking: () => tracking,
+    now: () => time, scan: async () => files, interval: 60000,
+    report: async row => { reports.push(row.paths); return { isError: false }; } });
+  t.after(watcher.stop);
+  await watcher.ready;
+  files.push("new.js");
+  await watcher.refresh();
+  await watcher.refresh();
+  time = 30001;
+  await watcher.refresh();
+  tracking = true;
+  await watcher.syncTracking();
+  files.push("explicit.js");
+  await watcher.refresh();
+  tracking = false;
+  await watcher.refresh();
+  files.push("after.js");
+  await watcher.refresh();
+  token = "second";
+  files.push("secret.js", "next.js");
+  await watcher.refresh();
+  assert.deepEqual(reports, [["new.js"], ["new.js"], [], ["after.js"]]);
 });
