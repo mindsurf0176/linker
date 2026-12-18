@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/linker-bridge"><img src="https://img.shields.io/npm/v/linker-bridge?style=flat-square&amp;label=bridge&amp;labelColor=111827&amp;color=2563eb" alt="Linker Bridge on npm"></a>
-  <a href="#desktop"><img src="https://img.shields.io/badge/desktop-v0.4.2-334155?style=flat-square&amp;labelColor=111827" alt="Desktop v0.4.2"></a>
+  <a href="#desktop"><img src="https://img.shields.io/badge/desktop-v0.4.3-334155?style=flat-square&amp;labelColor=111827" alt="Desktop v0.4.3"></a>
   <a href="https://github.com/mindsurf0176/linker/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mindsurf0176/linker/ci.yml?branch=main&amp;style=flat-square&amp;label=CI&amp;labelColor=111827" alt="CI"></a>
 </p>
 
@@ -151,19 +151,23 @@ linker-bridge pilot --help
 
 <a id="desktop"></a>
 
-## v0.4.2 협업 보드
+## v0.4.3 협업 보드
 
 [보드와 팀 채팅 화면 보기](#screens)
 
 <p align="center">
-  <strong>링커 v0.4.2 다운로드</strong><br>
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.2/Linker-0.4.2-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.2/Linker-0.4.2-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.2/Linker-Setup-0.4.2.exe">Windows x64 (EXE)</a><br>
-  미서명 빌드 · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.2">릴리스 노트</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.2/SHA256SUMS.txt">SHA-256 체크섬</a>
+  <strong>링커 v0.4.3 다운로드</strong><br>
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.3/Linker-0.4.3-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.3/Linker-0.4.3-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.3/Linker-Setup-0.4.3.exe">Windows x64 (EXE)</a><br>
+  미서명 빌드 · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.3">릴리스 노트</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.3/SHA256SUMS.txt">SHA-256 체크섬</a>
 </p>
 
 개인 모드는 링커 로그인 없이 열립니다. 신뢰하는 프로젝트 폴더를 등록하면 Git 변경과 WORKLOG를 확인할 수 있습니다. [AI 도구 실행·작업 템플릿·사용량 관리](docs/ai-tools.ko.md)와 [Orca 연동·프로젝트 관리](docs/personal-operations.ko.md)를 참고하세요. 직접 실행은 도구의 계정과 권한을 사용하며 요금이 발생할 수 있습니다.
+
+[데스크톱 자동 업데이트와 서명 안내](docs/desktop-updates.ko.md) · 공개 v0.4.2 이하를 사용 중이라면 v0.4.3을 한 번 직접 설치하세요.
+
+팀 작업을 시작하기 전에 다른 작업과 경로가 겹치는지 확인합니다. [자동 감지와 프로젝트 공통 기억](docs/reference.ko.md#자동-작업-감지와-프로젝트-공통-기억)을 사용하면 작업 등록 전의 Git 변경 경로를 공유하고 승인한 문서를 AI 작업 요약에 포함할 수 있습니다.
 
 개요에서 새 작업을 등록하거나 받은 인계의 **내 후속 작업 준비**를 눌러 등록 양식을 열 수 있습니다. **후속 대기 인계**를 누르면 아직 후속 작업이 없는 인계만 표시합니다.
 
@@ -321,7 +325,7 @@ flowchart LR
 
 ---
 
-## v0.4.2 범위 및 검증 현황
+## v0.4.3 범위 및 검증 현황
 
 **업데이트 전** 팀 DB를 백업하고 공유 서버와 앱을 같은 버전으로 맞추세요. AI 클라이언트는 연결 설정을 마친 뒤 다시 시작하세요.
 

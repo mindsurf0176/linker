@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/linker-bridge"><img src="https://img.shields.io/npm/v/linker-bridge?style=flat-square&amp;label=bridge&amp;labelColor=111827&amp;color=2563eb" alt="Linker Bridge on npm"></a>
-  <a href="#desktop"><img src="https://img.shields.io/badge/desktop-v0.4.2-334155?style=flat-square&amp;labelColor=111827" alt="Desktop v0.4.2"></a>
+  <a href="#desktop"><img src="https://img.shields.io/badge/desktop-v0.4.3-334155?style=flat-square&amp;labelColor=111827" alt="Desktop v0.4.3"></a>
   <a href="https://github.com/mindsurf0176/linker/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mindsurf0176/linker/ci.yml?branch=main&amp;style=flat-square&amp;label=CI&amp;labelColor=111827" alt="CI"></a>
 </p>
 
@@ -151,19 +151,23 @@ To run from source, use `npm ci --ignore-scripts` followed by `node bin/linker-b
 
 <a id="desktop"></a>
 
-## v0.4.2 collaboration board
+## v0.4.3 collaboration board
 
 [View board and chat screenshots](#screens)
 
 <p align="center">
-  <strong>Download Linker v0.4.2</strong><br>
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.2/Linker-0.4.2-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.2/Linker-0.4.2-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
-  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.2/Linker-Setup-0.4.2.exe">Windows x64 (EXE)</a><br>
-  Unsigned builds · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.2">Release notes</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.2/SHA256SUMS.txt">SHA-256 checksums</a>
+  <strong>Download Linker v0.4.3</strong><br>
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.3/Linker-0.4.3-arm64.dmg">macOS · Apple Silicon (DMG)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.3/Linker-0.4.3-arm64-mac.zip">macOS · Apple Silicon (ZIP)</a> |
+  <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.3/Linker-Setup-0.4.3.exe">Windows x64 (EXE)</a><br>
+  Unsigned builds · <a href="https://github.com/mindsurf0176/linker/releases/tag/v0.4.3">Release notes</a> · <a href="https://github.com/mindsurf0176/linker/releases/download/v0.4.3/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
 
 Personal mode opens without a Linker login. Register a trusted folder to review Git changes and WORKLOG entries. Run installed AI CLIs, queue reusable task templates, and track reported and estimated costs. Direct execution uses your CLI accounts and permissions and may incur charges.
+
+[Desktop updates and signing](docs/desktop-updates.md) · Install v0.4.3 manually if you use public v0.4.2 or earlier.
+
+Linker checks for overlapping paths before team work starts. [Automatic detection and project memory](docs/reference.md#automatic-work-detection-and-project-memory) let you share Git paths before registering a task and include approved documents in AI task briefs.
 
 Start a new task from Overview or choose **Prepare my follow-up task** on an incoming handoff. Select **Pending handoffs** to see only handoffs that still need a follow-up.
 
@@ -321,7 +325,7 @@ Connect Codex or Claude with one command via `npm run team:connect` (reads the s
 
 ---
 
-## Scope &amp; Verification Status (`v0.4.2`)
+## Scope &amp; Verification Status (`v0.4.3`)
 
 **Before upgrading**, back up your team database and update the shared server and app together. Restart your AI client after setup.
 
