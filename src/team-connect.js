@@ -74,6 +74,7 @@ export function parseConnectArgs(argv = [], { env = process.env, platform = proc
     langExplicit: false,
     help: false,
     url: undefined,
+    transport: "stdio",
     projectId: undefined,
     client: "both",
     name: undefined,
@@ -137,6 +138,11 @@ export function parseConnectArgs(argv = [], { env = process.env, platform = proc
         opts.client = value;
         break;
       }
+      case "--transport": {
+        if (value !== "stdio" && value !== "http") throw new ConnectError(msg(activeLang, "invalidTransport"), "INVALID_ARGS");
+        opts.transport = value;
+        break;
+      }
       case "--name": {
         if (!NAME_RE.test(value)) throw new ConnectError(msg(activeLang, "invalidName"), "INVALID_ARGS");
         opts.name = value;
@@ -175,6 +181,10 @@ export function parseConnectArgs(argv = [], { env = process.env, platform = proc
   }
   if (!opts.projectId) throw new ConnectError(msg(opts.lang, "missingProject"), "INVALID_ARGS");
 
+  if (opts.transport === "http") {
+    if (opts.runtimeFile || !opts.url) throw new ConnectError(msg(opts.lang, "invalidTransport"), "INVALID_ARGS");
+    if (opts.autoDetect || opts.gitRoot || opts.repoId) throw new ConnectError(msg(opts.lang, "invalidTransport"), "INVALID_ARGS");
+  }
   if (opts.autoDetect || opts.gitRoot || opts.repoId) {
     if (mode !== "connect" || !opts.gitRoot || !isAbsolute(opts.gitRoot) || !opts.repoId ||
         !/^[A-Za-z0-9_.-]{1,80}$/.test(opts.repoId) || opts.claudeScope === "project") {
@@ -488,8 +498,72 @@ export function buildClientCommands({
   lang,
   langExplicit = false,
   caPath,
+  transport = "stdio",
   platform = process.platform,
 }) {
+  const selected = new Set(parseClientSelection(client) ?? ["codex", "claude"]);
+  if (transport === "http") {
+    const endpoint = `${url}/mcp/projects/${projectId}`;
+    const tokenEnvVar = `LINKER_TOKEN_${name.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`;
+    const expected = { name, transport: "http", url: endpoint, projectId: String(projectId), bearerEnvVar: tokenEnvVar };
+    const envExportHint = platform === "win32"
+      ? `$env:${tokenEnvVar}="<YOUR_TOKEN>"; `
+      : `export ${tokenEnvVar}="<YOUR_TOKEN>" && `;
+    const codexAdd = ["mcp", "add", name, "--url", endpoint, "--bearer-token-env-var", tokenEnvVar];
+    const codexRemove = ["mcp", "remove", name];
+    const claudeAdd = ["mcp", "add", "--transport", "http", "--scope", claudeScope, name, endpoint];
+    const claudeRemove = ["mcp", "remove", "--scope", claudeScope, name];
+    const headerPlaceholder = "Authorization: Bearer <YOUR_TOKEN>";
+    const commands = {};
+    if (selected.has("codex")) {
+      commands.codex = {
+        client: "codex", mode: "cli",
+        expected, bin: "codex",
+        label: "Codex",
+        addArgs: codexAdd,
+        removeArgs: codexRemove,
+        manual: envExportHint + ["codex", ...codexAdd].map((a) => shellQuote(a, platform)).join(" "),
+      };
+    }
+    if (selected.has("claude")) {
+      commands.claude = {
+        client: "claude", mode: "cli",
+        expected, claudeScope, bin: "claude",
+        label: "Claude Code",
+        addArgs: claudeAdd,
+        removeArgs: claudeRemove,
+        manual: ["claude", ...claudeAdd, "--header", headerPlaceholder].map((a) => shellQuote(a, platform)).join(" "),
+      };
+    }
+    if (selected.has("cursor")) {
+      const cursorPathHint = platform === "win32" ? "%USERPROFILE%\\.cursor\\mcp.json" : "~/.cursor/mcp.json";
+      commands.cursor = {
+        client: "cursor", mode: "file",
+        expected, bin: "cursor",
+        label: "Cursor",
+        manual: `${cursorPathHint}: ${JSON.stringify({ mcpServers: { [name]: { url: endpoint, headers: { Authorization: "Bearer <YOUR_TOKEN>" } } } })}`,
+      };
+    }
+    if (selected.has("gemini")) {
+      const geminiManual = ["gemini", "mcp", "add", "--scope", "user", "--transport", "http", "-H", headerPlaceholder, name, endpoint];
+      commands.gemini = {
+        client: "gemini", mode: "file",
+        expected, bin: "gemini",
+        label: "Gemini CLI",
+        manual: geminiManual.map((a) => shellQuote(a, platform)).join(" "),
+      };
+    }
+    if (selected.has("opencode")) {
+      const opencodePathHint = platform === "win32" ? "%USERPROFILE%\\.config\\opencode\\opencode.json" : "~/.config/opencode/opencode.json";
+      commands.opencode = {
+        client: "opencode", mode: "file",
+        expected, bin: "opencode",
+        label: "OpenCode",
+        manual: `${opencodePathHint}: ${JSON.stringify({ mcp: { [name]: { type: "remote", url: endpoint, headers: { Authorization: "Bearer <YOUR_TOKEN>" }, oauth: false } } })}`,
+      };
+    }
+    return commands;
+  }
   const envEntries = [
     runtimeFile ? ["LINKER_RUNTIME_FILE", runtimeFile] : ["LINKER_TEAM_URL", url],
     ["LINKER_PROJECT_ID", String(projectId)],
@@ -499,7 +573,6 @@ export function buildClientCommands({
   if (gitRoot && repoId) envEntries.push(["LINKER_GIT_ROOT", gitRoot], ["LINKER_REPO_ID", repoId]);
   if (langExplicit) envEntries.push(["LINKER_LANG", lang]);
   if (caPath) envEntries.push(["NODE_EXTRA_CA_CERTS", caPath]);
-  const selected = new Set(parseClientSelection(client) ?? ["codex", "claude"]);
   const envArgs = envEntries.flatMap(([k, v]) => ["--env", `${k}=${v}`]);
 
   const codexAdd = ["mcp", "add", name, ...envArgs, "--", nodePath, mcpPath];
@@ -628,6 +701,10 @@ export async function registerClient(spec, options = {}) {
   }
 
   const run = args => runExec(execFile, spec.bin, args, { cwd });
+  const isClaudeHttp = spec.client === "claude" && spec.expected?.transport === "http";
+  const addArgs = isClaudeHttp && typeof options.token === "string" && options.token
+    ? [...spec.addArgs, "--header", `Authorization: Bearer ${options.token}`]
+    : spec.addArgs;
   if (repair) {
     const state = await inspectProjectRegistration(spec, run, options);
     if (state === "missing_cli") return result(state);
@@ -638,13 +715,13 @@ export async function registerClient(spec, options = {}) {
       if (removed.code !== 0) {
         throw new ConnectError(msg(lang, "registerFailed", { client: spec.label, detail: removed.errnoCode || `exit ${removed.code}` }), "REGISTER_FAILED");
       }
-      const add = await run(spec.addArgs);
+      const add = await run(addArgs);
       if (add.code === 0) return result("repaired");
       if (add.errnoCode === "ENOENT") return result("missing_cli");
       throw new ConnectError(msg(lang, "registerFailed", { client: spec.label, detail: add.errnoCode || `exit ${add.code}` }), "REGISTER_FAILED");
     }
     if (state !== "absent") throw new ConnectError(msg(lang, "conflict", { client: spec.label }), "CONFIG_CONFLICT");
-    const add = await run(spec.addArgs);
+    const add = await run(addArgs);
     if (add.code === 0) return result("registered");
     if (add.errnoCode === "ENOENT") return result("missing_cli");
     throw new ConnectError(msg(lang, "registerFailed", { client: spec.label, detail: add.errnoCode || `exit ${add.code}` }), "REGISTER_FAILED");
@@ -657,7 +734,7 @@ export async function registerClient(spec, options = {}) {
   if (state === "same") throw new ConnectError(msg(lang, "alreadyConfiguredHint", { client: spec.label, name: spec.expected.name }), "ALREADY_CONFIGURED");
   if (state !== "absent") throw new ConnectError(msg(lang, "conflict", { client: spec.label }), "CONFIG_CONFLICT");
 
-  const add = await run(spec.addArgs);
+  const add = await run(addArgs);
   if (add.code === 0) return result("registered");
   if (add.errnoCode === "ENOENT") return result("missing_cli");
   // Do not echo arbitrary CLI output or remove an entry after a failed add.
@@ -670,8 +747,9 @@ async function registerAndPublish(commands, token, opts, io) {
   const registrations = [];
   try {
     for (const spec of Object.values(commands)) {
+      const regOpts = spec.expected?.transport === "http" ? { ...opts, ...io, token } : { ...opts, ...io };
       const reg = opts.printOnly ? { client: spec.label, status: "manual", manual: spec.manual }
-        : await registerClient(spec, { ...opts, ...io });
+        : await registerClient(spec, regOpts);
       if (reg.status === "missing_cli" && (staged.replacing || io.requireClients)) {
         throw new ConnectError(msg(opts.lang, "registerFailed", { client: spec.label, detail: "ENOENT" }), "MISSING_CLIENT");
       }
@@ -685,14 +763,15 @@ async function registerAndPublish(commands, token, opts, io) {
   } catch (error) {
     for (const { spec, previous } of created.reverse()) {
       let removed = false;
+      const inspectOpts = spec.expected?.transport === "http" ? { ...opts, ...io, token } : { ...opts, ...io };
       try {
         if (spec.mode === "file") {
-          if (await inspectRegistration(spec, null, { ...opts, ...io }) === "same") {
-            removed = await removeClientConfig(spec, { ...opts, ...io, previous });
+          if (await inspectRegistration(spec, null, inspectOpts) === "same") {
+            removed = await removeClientConfig(spec, { ...inspectOpts, previous });
           }
         } else {
           const run = args => runExec(io.execFile, spec.bin, args, { cwd: opts.cwd });
-          if (await inspectRegistration(spec, run, { ...opts, ...io }) === "same") {
+          if (await inspectRegistration(spec, run, inspectOpts) === "same") {
             removed = (await run(spec.removeArgs)).code === 0;
           }
         }
@@ -789,6 +868,7 @@ export async function runConnectCli(argv = process.argv.slice(2), io = {}) {
     lang: opts.lang,
     langExplicit: opts.langExplicit,
     caPath: opts.caPath,
+    transport: opts.transport,
     platform,
   });
 

@@ -1,0 +1,3 @@
+{$LINKER_DOMAIN} {
+  reverse_proxy linker:4177
+}

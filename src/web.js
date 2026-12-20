@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
+import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -14,7 +15,7 @@ import { COOKIE_NAME, createSessions, hashPassword, readSessionCookie, sessionCo
 import { ProjectError } from "./team-ai.js";
 import { handleTeamMcpHttp } from "./team-mcp-http.js";
 import { decisionMarkdown, langFromRequest, translateServerMessage } from "./i18n.js";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 const HOST = "127.0.0.1";
 const MAX_BODY_BYTES = 16 * 1024;
@@ -51,6 +52,17 @@ const loginSchema = z.object({ username: agentNameSchema, password: z.string().m
 const joinSchema = loginSchema.extend({
   token: z.string().regex(/^[a-f0-9]{64}$/), password: z.string().min(12).max(256).regex(/^[^\r\n]+$/),
 }).strict();
+const bootstrapSchema = z.object({
+  token: z.string().min(16).max(256).regex(/^[^\s]+$/),
+  username: agentNameSchema,
+  password: z.string().min(12).max(256).regex(/^[^\r\n]+$/),
+}).strict();
+const validBootstrapToken = (value) => typeof value === "string" && /^[^\s]{16,256}$/.test(value);
+const secretMatches = (a, b) => {
+  const ha = createHash("sha256").update(a).digest();
+  const hb = createHash("sha256").update(b).digest();
+  return timingSafeEqual(ha, hb);
+};
 const teamMessageSchema = messageSchema.extend({
   requestKey: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
   channelId: z.number().int().positive().safe().default(1),
@@ -129,12 +141,21 @@ const parseId = (text) => {
 
 function sharedSettings(shared) {
   if (!shared) return undefined;
-  const { origin, bind = HOST, key, cert } = shared;
+  const { origin, bind = HOST, proxy = false, key, cert } = shared;
   const url = new URL(origin);
-  if (url.protocol !== "https:" || url.origin !== origin || !isIP(bind) || !key || !cert) {
+  if (url.protocol !== "https:" || url.origin !== origin || !isIP(bind)) {
     throw new Error("공유 모드는 정확한 HTTPS origin, IP 바인드 주소와 TLS 인증서·키가 필요합니다.");
   }
-  return { url, bind, key, cert };
+  if (proxy) {
+    if (key !== undefined || cert !== undefined) {
+      throw new Error("프록시 공유 모드에는 LINKER_SHARED_ORIGIN과 TEAM_DB가 필요하며 TLS 키·인증서는 함께 지정할 수 없습니다.");
+    }
+    return { url, bind, proxy: true, key: undefined, cert: undefined };
+  }
+  if (!key || !cert) {
+    throw new Error("공유 모드는 정확한 HTTPS origin, IP 바인드 주소와 TLS 인증서·키가 필요합니다.");
+  }
+  return { url, bind, proxy: false, key, cert };
 }
 
 function connectionGuide(sharedOrigin, port, projectId) {
@@ -152,12 +173,16 @@ function connectionGuide(sharedOrigin, port, projectId) {
   };
 }
 
-export function createWebServer(store, { sessionNow, runtimeVerifier, shared, githubFetch } = {}) {
+export function createWebServer(store, { sessionNow, runtimeVerifier, shared, bootstrapToken, githubFetch } = {}) {
   const team = typeof store.findMember === "function";
   const settings = sharedSettings(shared);
   if (settings && (!team || runtimeVerifier)) throw new Error("공유 TLS 모드는 독립 팀 서버에서만 지원합니다.");
+  if (bootstrapToken !== undefined && !validBootstrapToken(bootstrapToken)) {
+    throw new Error("부트스트랩 토큰이 올바르지 않습니다.");
+  }
+  let activeBootstrapToken = settings && team && bootstrapToken ? bootstrapToken : null;
   const sessionFrom = (req) => readSessionCookie(req.headers.cookie, Boolean(settings));
-  const sessions = createSessions(sessionNow);
+  const sessions = createSessions(sessionNow, team ? store : null);
   const clients = new Set();
   let pendingLogins = 0;
   let shuttingDown = false;
@@ -384,6 +409,35 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared, gi
 
     const token = sessionFrom(req);
     const member = () => team ? requireMember(token) : undefined;
+    if (settings && team && url.pathname === "/api/bootstrap-status" && method === "GET") {
+      return sendJson(res, 200, { required: Boolean(activeBootstrapToken && store.needsBootstrap()) });
+    }
+    if (settings && team && url.pathname === "/api/bootstrap" && method === "POST") {
+      if (!activeBootstrapToken || !store.needsBootstrap()) {
+        throw new HttpError(409, "이미 초기 설정이 완료되었습니다.");
+      }
+      if (sessions.get(token)) throw new HttpError(409, "이미 초기 설정이 완료되었습니다.");
+      const { token: supplied, username, password } = parseOrThrow(bootstrapSchema, await readJsonBody(req));
+      if (pendingLogins >= 4) throw new HttpError(429, "잠시 후 다시 로그인해 주세요.");
+      if (!secretMatches(supplied, activeBootstrapToken)) {
+        throw new HttpError(403, "부트스트랩 토큰이 올바르지 않습니다.");
+      }
+      let account;
+      pendingLogins++;
+      try {
+        if (!activeBootstrapToken || !store.needsBootstrap()) {
+          throw new HttpError(409, "이미 초기 설정이 완료되었습니다.");
+        }
+        account = store.bootstrapOwner(username, await hashPassword(password));
+        activeBootstrapToken = null;
+      } finally {
+        pendingLogins--;
+      }
+      const newToken = sessions.create(account.id);
+      if (!newToken) throw new HttpError(503, "잠시 후 다시 로그인해 주세요.");
+      res.setHeader("Set-Cookie", sessionCookie(newToken, undefined, true));
+      return sendJson(res, 200, { username: account.username, role: "owner" });
+    }
     if (team && url.search && !["/api/messages", "/api/events", "/api/threads", "/api/messages/search"].includes(url.pathname) && !/^\/api\/messages\/\d+$/.test(url.pathname)) {
       throw new HttpError(400, "지원하지 않는 필터");
     }
@@ -574,6 +628,16 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared, gi
 
   const handle = async (req, res) => {
     if (shuttingDown) { res.destroy(); return; }
+    if (req.method === "GET" && req.url === "/healthz") {
+      try {
+        const ok = typeof store.healthCheck === "function" ? store.healthCheck() : true;
+        res.writeHead(ok ? 200 : 503, { ...SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8" });
+        return res.end(JSON.stringify({ ok: Boolean(ok) }));
+      } catch {
+        res.writeHead(503, { ...SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8" });
+        return res.end(JSON.stringify({ ok: false }));
+      }
+    }
     try {
       if (settings ? req.headers.host?.toLowerCase() !== settings.url.host : !isLocalHost(req.headers.host)) throw new HttpError(403, "허용되지 않은 Host");
       const origin = req.headers.origin;
@@ -604,7 +668,9 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared, gi
       sendJson(res, 500, { error: lang === "en" ? "Server error" : "서버 오류" });
     }
   };
-  const server = settings ? https.createServer({ key: settings.key, cert: settings.cert, minVersion: "TLSv1.2" }, handle) : http.createServer(handle);
+  const server = settings && !settings.proxy
+    ? https.createServer({ key: settings.key, cert: settings.cert, minVersion: "TLSv1.2" }, handle)
+    : http.createServer(handle);
   // Main-process API only. No HTTP endpoint grants a personal session.
   if (!settings && runtimeVerifier) {
     server.personalCookie = () => {
@@ -632,13 +698,13 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared, gi
   return server;
 }
 
-export function startWeb({ port = process.env.PORT === undefined ? 4177 : Number(process.env.PORT), store, sessionNow, runtimeVerifier, shared, githubFetch } = {}) {
+export function startWeb({ port = process.env.PORT === undefined ? 4177 : Number(process.env.PORT), store, sessionNow, runtimeVerifier, shared, bootstrapToken, githubFetch } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("포트는 0~65535 정수여야 합니다.");
   const settings = sharedSettings(shared);
   const ownsStore = store === undefined;
   store ??= openStore(process.env.TEAM_DB || "./team.db", undefined, { mode: "team" });
   let server;
-  try { server = createWebServer(store, { sessionNow, runtimeVerifier, shared, githubFetch }); }
+  try { server = createWebServer(store, { sessionNow, runtimeVerifier, shared, bootstrapToken, githubFetch }); }
   catch (error) { if (ownsStore) store.close(); throw error; }
   if (ownsStore) server.once("close", () => store.close());
   return new Promise((resolve, reject) => {
@@ -656,13 +722,55 @@ export function startWeb({ port = process.env.PORT === undefined ? 4177 : Number
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { LINKER_SHARED_ORIGIN: origin, LINKER_TLS_KEY: keyPath, LINKER_TLS_CERT: certPath, LINKER_BIND: bind } = process.env;
-  const sharedEnabled = [origin, keyPath, certPath, bind].some((value) => value !== undefined);
-  if (sharedEnabled && (!origin || !keyPath || !certPath || !process.env.TEAM_DB)) {
-    throw new Error("공유 모드에는 LINKER_SHARED_ORIGIN, LINKER_TLS_KEY, LINKER_TLS_CERT, TEAM_DB가 필요합니다.");
+  const {
+    LINKER_SHARED_ORIGIN: origin,
+    LINKER_TLS_KEY: keyPath,
+    LINKER_TLS_CERT: certPath,
+    LINKER_BIND: bind,
+    LINKER_TRUST_PROXY: trustProxyRaw,
+    LINKER_BOOTSTRAP_TOKEN: envBootstrapToken,
+  } = process.env;
+  const trustProxy = trustProxyRaw === "1" || trustProxyRaw === "true";
+  const sharedEnabled = trustProxy || [origin, keyPath, certPath, bind].some((value) => value !== undefined);
+  let shared;
+  if (sharedEnabled) {
+    if (trustProxy) {
+      if (!origin || !process.env.TEAM_DB || keyPath !== undefined || certPath !== undefined) {
+        throw new Error("프록시 공유 모드에는 LINKER_SHARED_ORIGIN과 TEAM_DB가 필요하며 TLS 키·인증서는 함께 지정할 수 없습니다.");
+      }
+      shared = { origin, bind: bind || "0.0.0.0", proxy: true };
+    } else {
+      if (!origin || !keyPath || !certPath || !process.env.TEAM_DB) {
+        throw new Error("공유 모드에는 LINKER_SHARED_ORIGIN, LINKER_TLS_KEY, LINKER_TLS_CERT, TEAM_DB가 필요합니다.");
+      }
+      shared = { origin, bind, key: await readFile(keyPath), cert: await readFile(certPath) };
+    }
   }
-  const shared = sharedEnabled ? { origin, bind, key: await readFile(keyPath), cert: await readFile(certPath) } : undefined;
-  const server = await startWeb({ shared });
+  const dbPath = process.env.TEAM_DB || "./team.db";
+  if (dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
+  const store = openStore(dbPath, undefined, { mode: "team" });
+  let bootstrapToken;
+  if (shared && store.needsBootstrap()) {
+    if (envBootstrapToken) {
+      if (!validBootstrapToken(envBootstrapToken)) {
+        store.close();
+        throw new Error("부트스트랩 토큰이 올바르지 않습니다.");
+      }
+      bootstrapToken = envBootstrapToken;
+    } else {
+      bootstrapToken = randomBytes(32).toString("hex");
+      console.error(`bootstrap_token: ${bootstrapToken}`);
+    }
+    console.error(`bootstrap_url: ${origin}/#bootstrap=${bootstrapToken}`);
+  }
+  let server;
+  try {
+    server = await startWeb({ store, shared, bootstrapToken });
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+  server.once("close", () => store.close());
   console.error(`board: ${shared ? origin : `http://${HOST}:${server.address().port}`}`);
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => {

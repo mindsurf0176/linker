@@ -499,7 +499,7 @@ test("gemini settings preserve security/hooks, handle mcp.excluded on inspect/re
   const geminiHome = nodePath.join(sandbox, "gem-home");
   const env = { GEMINI_CLI_HOME: geminiHome };
   const settingsFile = geminiConfigPath({ home: sandbox, env });
-  assert.equal(settingsFile, nodePath.join(geminiHome, "settings.json"));
+  assert.equal(settingsFile, nodePath.join(geminiHome, ".gemini", "settings.json"));
 
   const tokenFile = nodePath.join(sandbox, "gemini-token.txt");
   const cmd = buildClientCommands({
@@ -512,7 +512,7 @@ test("gemini settings preserve security/hooks, handle mcp.excluded on inspect/re
     mcpPath,
   }).gemini;
 
-  nodeFs.mkdirSync(geminiHome, { recursive: true });
+  nodeFs.mkdirSync(nodePath.dirname(settingsFile), { recursive: true });
   nodeFs.writeFileSync(settingsFile, JSON.stringify({
     security: { auth: { selectedType: "oauth" } },
     hooks: { enabled: true },
@@ -664,7 +664,7 @@ test("runConnectCli registers comma-separated and all 5 clients while diagnosePr
   assert.equal(fileRun.code, 0);
   assert.equal(fileRun.registrations.length, 3);
   assert.equal(nodeFs.existsSync(nodePath.join(env.CURSOR_CONFIG_DIR, "mcp.json")), true);
-  assert.equal(nodeFs.existsSync(nodePath.join(env.GEMINI_CLI_HOME, "settings.json")), true);
+  assert.equal(nodeFs.existsSync(nodePath.join(env.GEMINI_CLI_HOME, ".gemini", "settings.json")), true);
   assert.equal(nodeFs.existsSync(nodePath.join(env.OPENCODE_CONFIG_DIR, "opencode.json")), true);
 
   // Mock codex & claude CLI registrations for --client all on separate sandbox
@@ -782,7 +782,7 @@ test("runConnectCli registers comma-separated and all 5 clients while diagnosePr
   cursorParsed.mcpServers[serverName].args = ["/old/team-mcp.js"];
   nodeFs.writeFileSync(cursorFile, JSON.stringify(cursorParsed));
 
-  const geminiFile = nodePath.join(envAll.GEMINI_CLI_HOME, "settings.json");
+  const geminiFile = nodePath.join(envAll.GEMINI_CLI_HOME, ".gemini", "settings.json");
   const geminiParsed = JSON.parse(nodeFs.readFileSync(geminiFile, "utf8"));
   geminiParsed.mcp = { excluded: [serverName] };
   nodeFs.writeFileSync(geminiFile, JSON.stringify(geminiParsed));

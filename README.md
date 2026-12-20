@@ -14,6 +14,7 @@
 
 <p align="center">
   <a href="#bridge">Install Bridge (beta)</a> ·
+  <a href="docs/self-hosting.en.md">Self-host team server</a> ·
   <a href="#desktop">Desktop</a> ·
   <a href="#demo">Demo</a> ·
   <a href="#docs">Docs</a>
@@ -315,7 +316,7 @@ Connect Codex or Claude with one command via `npm run team:connect` (reads the s
 | `npm test` | Run the Node test suite |
 | `npm run test:electron` | Check scope selection, token issuance and reconnection across desktop launches in an isolated profile |
 | `npm run demo:en` / `npm run demo` | Start the English or Korean in-memory demo |
-| `npm run web` | Start the web server (`http://127.0.0.1:4177` by default, or HTTPS via `LINKER_SHARED_ORIGIN`) |
+| `npm run web` | Start the web server (`http://127.0.0.1:4177` by default, or [self-host](docs/self-hosting.en.md) with `LINKER_SHARED_ORIGIN` and `LINKER_TRUST_PROXY=1`) |
 | `npm run team:mcp` | Run the Team MCP stdio adapter |
 | `npm run team:connect` | Save a `0600` token file from hidden input, probe the server, and register Codex/Claude MCP (`verify` re-checks later) |
 | `npm run team:backup` | Create, verify, or restore a team SQLite backup (`0600`) |

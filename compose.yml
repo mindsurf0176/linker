@@ -1,0 +1,36 @@
+services:
+  linker:
+    build: .
+    restart: unless-stopped
+    environment:
+      PORT: "4177"
+      LINKER_BIND: "0.0.0.0"
+      LINKER_TRUST_PROXY: "1"
+      LINKER_SHARED_ORIGIN: ${LINKER_SHARED_ORIGIN:?Set LINKER_SHARED_ORIGIN (e.g. https://linker.example.com)}
+      TEAM_DB: /data/team.db
+      LINKER_BOOTSTRAP_TOKEN: ${LINKER_BOOTSTRAP_TOKEN:-}
+    ports:
+      - "${LINKER_LISTEN:-127.0.0.1:4177}:4177"
+    volumes:
+      - linker-data:/data
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - linker
+    environment:
+      LINKER_DOMAIN: ${LINKER_DOMAIN:?Set LINKER_DOMAIN when using --profile caddy}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile.example:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  linker-data:
+  caddy-data:
+  caddy-config:

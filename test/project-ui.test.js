@@ -1201,11 +1201,16 @@ test("연결 발급 폼 기간 프리셋·일괄 선택, 발급 후 2단계 빠�
   assert.equal(selectAll.indeterminate, false);
   assert.equal(docCheck.checked, true);
 
-  // Shared HTTPS guide contains team:connect, verify, codex/claude manual commands, and Streamable HTTP
+  // Shared HTTPS guide contains Remote HTTP MCP (all 5 clients) + stdio fallback commands
   const guideText = ui.get("project-connections").textContent;
+  assert.match(guideText, /npm run team:connect -- --url https:\/\/team\.example\.test:8443 --project 1 --client all --transport http/);
   assert.match(guideText, /npm run team:connect -- --url https:\/\/team\.example\.test:8443 --project 1 --client both/);
   assert.match(guideText, /npm run team:connect -- verify --url https:\/\/team\.example\.test:8443 --project 1/);
   assert.match(guideText, /https:\/\/team\.example\.test:8443\/mcp\/projects\/1/);
+  assert.match(guideText, /codex mcp add linker-project-1-0011223344556677 --url https:\/\/team\.example\.test:8443\/mcp\/projects\/1 --bearer-token-env-var /);
+  assert.match(guideText, /claude mcp add --transport http --scope local linker-project-1-0011223344556677 https:\/\/team\.example\.test:8443\/mcp\/projects\/1/);
+  assert.match(guideText, /gemini mcp add --scope user --transport http -H "Authorization: Bearer <YOUR_TOKEN>"/);
+  assert.match(guideText, /"type": "remote"/);
   assert.match(guideText, /codex mcp add linker-project-1-0011223344556677 /);
   assert.match(guideText, /claude mcp add --transport stdio --scope local linker-project-1-0011223344556677 /);
   assert.match(guideText, /linker\/0011223344556677\/project-1\.token/);
@@ -1225,14 +1230,25 @@ test("연결 발급 폼 기간 프리셋·일괄 선택, 발급 후 2단계 빠�
   const allTab = walk(panel).find((n) => n.tag === "button" && n.dataset.clientOption === "all");
   assert.ok(copyTokenBtn && copyCmdBtn && codexTab && claudeTab && cursorTab && geminiTab && opencodeTab && allTab);
 
-  // Switch client selector and copy command (verify token is NEVER present in command)
+  const httpTab = walk(panel).find((n) => n.tag === "button" && n.dataset.transportOption === "http");
+  const stdioTab = walk(panel).find((n) => n.tag === "button" && n.dataset.transportOption === "stdio");
+  assert.ok(httpTab && stdioTab);
+  assert.equal(httpTab.attrs["aria-pressed"], "true");
+  assert.equal(stdioTab.attrs["aria-pressed"], "false");
+
+  // Switch client selector and copy command (verify token is NEVER present in command, defaults to --transport http)
   for (const [tab, flag] of [[claudeTab, "claude"], [cursorTab, "cursor"], [geminiTab, "gemini"], [opencodeTab, "opencode"], [allTab, "all"]]) {
     await tab.listeners.click();
     assert.equal(tab.attrs["aria-pressed"], "true");
-    const quickPre = walk(panel).find((n) => n.tag === "pre" && n.textContent.includes(`--client ${flag}`));
-    assert.ok(quickPre, `quick CLI command must update to --client ${flag}`);
+    const quickPre = walk(panel).find((n) => n.tag === "pre" && n.textContent.includes(`--client ${flag} --transport http`));
+    assert.ok(quickPre, `quick CLI command must update to --client ${flag} --transport http`);
     assert.equal(quickPre.textContent.includes(secret.value), false);
   }
+  await stdioTab.listeners.click();
+  assert.equal(stdioTab.attrs["aria-pressed"], "true");
+  assert.equal(httpTab.attrs["aria-pressed"], "false");
+  assert.ok(walk(panel).find((n) => n.tag === "pre" && n.textContent.endsWith("--client all")));
+  await httpTab.listeners.click();
   assert.equal(codexTab.attrs["aria-pressed"], "false");
 
   await copyTokenBtn.listeners.click();
@@ -1338,4 +1354,69 @@ test("memory candidates render in KO/EN without Hangul leaks and trigger scan an
     assert.equal(calls[1][1].decision, "approve");
     assert.equal(calls[1][1].expected_revision, 1);
   }
+});
+
+test("secretCard zero-clone direct remote snippets switch cleanly across 5 clients and hide on stdio without leaking token", async () => {
+  const token = "f0e1d2c3".repeat(8);
+  const ui = await screen(async () => ({ id: 12, revision: 1, token }), {
+    lang: "en",
+    connectionGuide: { shared_origin: "https://hub.example.test", server_key: "aabbccddeeff0011" },
+  });
+  await submit(ui.forms("connections")[0]);
+  const panel = ui.get("project-connections");
+  const directWrap = walk(panel).find((n) => n.className === "direct-connect-wrap");
+  assert.ok(directWrap);
+  assert.equal(directWrap.hidden, false);
+
+  const directPre = () => walk(directWrap).find((n) => n.tag === "pre");
+  const tab = (k) => walk(panel).find((n) => n.tag === "button" && n.dataset.clientOption === k);
+
+  assert.equal(directPre().textContent, "https://hub.example.test/mcp/projects/1");
+  await tab("codex").listeners.click();
+  assert.match(directPre().textContent, /codex mcp add linker-project-1-aabbccddeeff0011 --url https:\/\/hub\.example\.test\/mcp\/projects\/1 --bearer-token-env-var/);
+  await tab("claude").listeners.click();
+  assert.match(directPre().textContent, /claude mcp add --transport http --scope local linker-project-1-aabbccddeeff0011 https:\/\/hub\.example\.test\/mcp\/projects\/1/);
+  await tab("cursor").listeners.click();
+  assert.match(directPre().textContent, /"mcpServers"/);
+  await tab("gemini").listeners.click();
+  assert.match(directPre().textContent, /gemini mcp add --scope user --transport http -H "Authorization: Bearer <YOUR_TOKEN>"/);
+  await tab("opencode").listeners.click();
+  assert.match(directPre().textContent, /"type": "remote"/);
+
+  // Token must never appear in direct snippet or CLI command
+  assert.equal(walk(directWrap).map((n) => n.textContent).join("\n").includes(token), false);
+  assert.doesNotMatch(walk(directWrap).map((n) => n.textContent).join("\n"), /[\uAC00-\uD7A3]/);
+
+  // Switching to stdio hides direct HTTP snippet
+  const stdioTab = walk(panel).find((n) => n.tag === "button" && n.dataset.transportOption === "stdio");
+  await stdioTab.listeners.click();
+  assert.equal(directWrap.hidden, true);
+});
+
+test("team quick-start card renders pending steps for new owner, navigates, dismisses, and hides when complete or personal", async () => {
+  const fresh = await screen(async () => {}, { lang: "en", role: "owner", members: [{ id: 1, username: "lead" }], tasks: [], connections: [] });
+  const qs = fresh.get("project-quickstart");
+  assert.equal(qs.hidden, false);
+  const qsText = walk(qs).flatMap((n) => [n.text, n.value, ...Object.values(n.attrs)]).join("\n");
+  assert.match(qsText, /Team quick start.*Issue an AI connection token.*Create a teammate invite link.*Add the first goal or task/s);
+  assert.doesNotMatch(qsText, /[\uAC00-\uD7A3]/);
+
+  // Clicking AI step switches view to settings; dismiss hides card
+  const aiBtn = walk(qs).find((n) => n.dataset.quickstartAction === "ai");
+  assert.ok(aiBtn);
+  aiBtn.listeners.click();
+  assert.equal(fresh.get("project-panel").dataset.activeView, "settings");
+  const dismissBtn = walk(qs).find((n) => n.dataset.quickstartDismiss === "true");
+  dismissBtn.listeners.click();
+  assert.equal(qs.hidden, true);
+
+  // Complete state hides quick-start automatically
+  const done = await screen(async () => {}, {
+    lang: "ko",
+    role: "owner",
+    members: [{ id: 1, username: "lead" }, { id: 2, username: "dev" }],
+    tasks: [{ id: 1, title: "T", status: "active", owner_account_id: 1, resources: [], entries: [] }],
+    connections: [connection()],
+  });
+  assert.equal(done.get("project-quickstart").hidden, true);
 });

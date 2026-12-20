@@ -3,7 +3,10 @@
   "version": "0.4.5",
   "description": "Shared collaboration board, structured handoffs, and Team MCP server for small dev teams using Codex & Claude.",
   "main": "desktop/main.cjs",
-  "bin": { "linker-bridge": "bin/linker-bridge.js" },
+  "bin": {
+    "linker": "bin/linker.js",
+    "linker-bridge": "bin/linker-bridge.js"
+  },
   "scripts": {
     "bridge": "node bin/linker-bridge.js mcp",
     "bridge:pack": "node bin/pack-bridge.js",
@@ -19,6 +22,8 @@
     "test:electron": "node test/connection-electron.cjs",
     "test:board": "node --test --test-concurrency=1 test/store.test.js test/web.test.js test/e2e.test.js test/team-chat.test.js",
     "team:mcp": "node src/team-mcp.js",
+    "team:init": "node bin/linker.js init",
+    "team:up": "node bin/linker.js up",
     "team:connect": "node src/team-connect.js",
     "team:backup": "node src/team-backup.js",
     "test:ai": "node --test --test-concurrency=1 test/team-ai.test.js test/project-ui.test.js",

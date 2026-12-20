@@ -14,6 +14,7 @@
 
 <p align="center">
   <a href="#bridge">브리지 설치 (베타)</a> ·
+  <a href="docs/self-hosting.ko.md">팀 서버 셀프호스팅</a> ·
   <a href="#desktop">앱 다운로드</a> ·
   <a href="#demo">보드 체험</a> ·
   <a href="#docs">문서</a>
@@ -315,7 +316,7 @@ flowchart LR
 | `npm test` | Node 자동 테스트 실행 |
 | `npm run test:electron` | 격리 프로필에서 전체 선택·발급과 앱 재실행 후 연결 확인 |
 | `npm run demo` / `npm run demo:en` | 한국어 또는 영어 인메모리 체험 서버 실행 |
-| `npm run web` | 웹 서버 시작 (기본 `http://127.0.0.1:4177`, `LINKER_SHARED_ORIGIN`으로 HTTPS 공유) |
+| `npm run web` | 웹 서버 시작 (기본 `http://127.0.0.1:4177`, `LINKER_SHARED_ORIGIN` 및 `LINKER_TRUST_PROXY=1`로 [셀프호스팅](docs/self-hosting.ko.md)) |
 | `npm run team:mcp` | 팀 MCP stdio 어댑터 실행 |
 | `npm run team:connect` | 숨김 입력 토큰으로 서버 확인·`0600` 파일 저장·Codex/Claude MCP 등록 (`verify`로 재확인) |
 | `npm run team:backup` | 팀 SQLite DB 백업 생성·무결성 검사·복원 (`0600`) |

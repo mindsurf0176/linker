@@ -316,7 +316,7 @@
   #kpi-btn-blocked[data-alert="true"] .kpi-value { color:var(--no); }
   #kpi-btn-handoffs[data-alert="true"] .kpi-value { color:var(--warn); }
   #kpi-btn-proposals[data-alert="true"] .kpi-value { color:var(--ok); }
-  #project-panel:not([data-active-view="overview"]) :is(#dashboard-kpis, .team-dashboard, .project-overview),
+  #project-panel:not([data-active-view="overview"]) :is(#dashboard-kpis, #project-quickstart, .team-dashboard, .project-overview),
   #project-panel:not([data-active-view="overview"], [data-active-view="handoffs"]) .overview-secondary,
   #project-panel:not([data-active-view="tasks"]) #work-tasks,
   #project-panel:not([data-active-view="decisions"]) #work-decisions,
@@ -325,6 +325,16 @@
   #project-compose:empty { display:none; }
   #project-compose { margin-block:12px; }
   .team-dashboard, #project-panel[data-active-view="overview"] .overview-secondary { margin-top:22px; }
+  .quickstart-card { margin-block:12px 16px; padding:14px 16px; border:1px solid var(--line); border-radius:var(--radius-lg); background:var(--card); display:grid; gap:10px; }
+  .quickstart-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+  .quickstart-head h3 { margin:0; font-size:14px; font-weight:620; }
+  .quickstart-head p { margin:2px 0 0; }
+  .quickstart-list { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+  .quickstart-step { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--rail); font-size:13px; }
+  .quickstart-step[data-done="true"] { color:var(--muted); background:transparent; }
+  .quickstart-step-label { min-width:0; overflow-wrap:anywhere; }
+  .quickstart-step-done { flex:none; font-size:12px; font-weight:600; color:var(--ok); }
+  .direct-connect-wrap { display:grid; gap:6px; }
   .team-dashboard, .project-overview { display:grid; grid-template-columns:minmax(0,1.17fr) minmax(0,1fr); gap:clamp(20px,3.5cqi,36px); align-items:start; }
   .team-dashboard > *, .project-overview > * { min-width:0; }
   .project-overview { grid-column:1 / -1; padding-top:20px; border-top:1px solid var(--line); }
@@ -851,6 +861,11 @@
   </div>
   <form id="login-form" aria-label="로그인" data-i18n-aria="account.login" method="post" action="/api/login">
     <p hidden id="invite-info" class="meta" data-i18n="invite.signUpHint">새 계정 이름과 12자 이상의 비밀번호를 설정하세요.</p>
+    <p hidden id="bootstrap-info" class="meta" data-i18n="bootstrap.hint">서버 로그에 출력된 부트스트랩 토큰을 입력하고 최초 소유자 계정을 만드세요.</p>
+    <div hidden id="bootstrap-token-wrap">
+      <label for="bootstrap-token" data-i18n="bootstrap.token">부트스트랩 토큰</label>
+      <input id="bootstrap-token" name="bootstrap_token" type="password" autocomplete="off" spellcheck="false" maxlength="256">
+    </div>
     <label for="username" data-i18n="account.username">계정 이름</label>
     <input id="username" name="username" autocomplete="username" spellcheck="false" maxlength="40" required>
     <label for="password" data-i18n="account.password">비밀번호</label>
@@ -1001,6 +1016,7 @@
       </div>
       <section id="folder-panel" hidden aria-label="프로젝트 폴더" data-i18n-aria="folders.local"></section>
       <p id="project-error" role="status"></p>
+      <section id="project-quickstart" class="quickstart-card" aria-labelledby="quickstart-title" hidden></section>
       <div id="dashboard-kpis" role="group" aria-label="프로젝트 주요 수치" data-i18n-aria="board.kpis">
         <button id="kpi-btn-active" type="button"><span data-i18n="board.active">진행 작업</span><span id="kpi-active" class="kpi-value">0</span></button>
         <button id="kpi-btn-blocked" type="button"><span data-i18n="board.blocked">막힌 작업</span><span id="kpi-blocked" class="kpi-value">0</span></button>

@@ -755,9 +755,14 @@ $("message-search-query").addEventListener("input", () => { searchVersion++; sea
 $("search-more").addEventListener("click", () => searchMessages(true));
 
 let invitation;
+let bootstrapMode = false;
+let bootstrapHashToken = "";
 if (location.hash?.startsWith("#invite=")) {
   // The secret belongs only in memory and in the HTTPS POST body.
   invitation = location.protocol === "https:" ? location.hash.slice(8) : "";
+  history.replaceState(null, "", location.pathname);
+} else if (location.hash?.startsWith("#bootstrap=")) {
+  bootstrapHashToken = location.protocol === "https:" ? location.hash.slice(11) : "";
   history.replaceState(null, "", location.pathname);
 }
 
@@ -765,17 +770,29 @@ $("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const button = form.querySelector("button");
-  const { username, password } = Object.fromEntries(new FormData(form));
+  const { username, password, bootstrap_token: bootstrapToken } = Object.fromEntries(new FormData(form));
   button.disabled = true;
   $("login-error").textContent = "";
   try {
-    if (invitation) await postJson("/api/join", { username, password, token: invitation });
+    if (bootstrapMode) {
+      const tokenValue = bootstrapHashToken || String(bootstrapToken ?? "").trim();
+      await postJson("/api/bootstrap", { token: tokenValue, username, password });
+    } else if (invitation) await postJson("/api/join", { username, password, token: invitation });
     else await postJson("/api/login", { username, password });
     form.reset();
     location.reload();
   } catch (error) {
     $("login-error").textContent = error.message;
-    $("password").focus();
+    if (bootstrapMode && bootstrapHashToken && error.status === 403) {
+      bootstrapHashToken = "";
+      $("bootstrap-info").dataset.i18n = "bootstrap.hint";
+      $("bootstrap-token-wrap").hidden = false;
+      $("bootstrap-token").required = true;
+      applyStaticTranslations(document);
+      $("bootstrap-token").focus();
+    } else {
+      $("password").focus();
+    }
   } finally {
     button.disabled = false;
   }
@@ -1718,7 +1735,7 @@ async function loadProject({ preserveConnections = false, background = false } =
     return { task, node };
   });
   renderTasks(taskRows, requestUI, detections);
-  renderOverview({ context, sortedDecisions, tasks, requestUI, followupsByHandoff, assigneeName, accountId, boardLink });
+  renderOverview({ context, sortedDecisions, tasks, connections, role, personal: $("workspace").dataset.personal === "true", requestUI, followupsByHandoff, assigneeName, accountId, boardLink, openView: (view) => setDashboardView(view) });
   $("project-current-decisions").append(...knowledge.overview());
   const auditText = audit.map((r) => t("connection.auditLine", { date: r.created_at, action: r.action, outcome: r.outcome, account: r.account_id ?? "-", connection: r.connection_id ?? "-", refs: JSON.stringify(r.returned_refs ?? []) })).join("\n");
   $("project-audit").textContent = auditText;
@@ -1865,7 +1882,7 @@ start().then(() => {
     invitation = undefined;
     setLocalizedText($("page-error"), () => t("invite.signedIn"));
   }
-}).catch((error) => {
+}).catch(async (error) => {
   if (accessLost(error)) {
     if (invitation !== undefined) {
       if (!/^[a-f0-9]{64}$/.test(invitation)) {
@@ -1877,6 +1894,28 @@ start().then(() => {
       $("password").minLength = 12;
       $("invite-info").hidden = $("invite-cancel").hidden = false;
       applyStaticTranslations(document);
+    } else {
+      try {
+        const res = await fetch("/api/bootstrap-status", { headers: { Accept: "application/json" } });
+        if (res.ok && (await res.json())?.required === true) {
+          bootstrapMode = true;
+          $("login-title").dataset.i18n = $("login-submit").dataset.i18n = $("login-form").dataset.i18nAria = "bootstrap.title";
+          $("password").autocomplete = "new-password";
+          $("password").minLength = 12;
+          $("bootstrap-info").hidden = false;
+          if (/^[^\s]{16,256}$/.test(bootstrapHashToken)) {
+            $("bootstrap-info").dataset.i18n = "bootstrap.hintReady";
+            $("bootstrap-token-wrap").hidden = true;
+            $("bootstrap-token").required = false;
+          } else {
+            bootstrapHashToken = "";
+            $("bootstrap-info").dataset.i18n = "bootstrap.hint";
+            $("bootstrap-token-wrap").hidden = false;
+            $("bootstrap-token").required = true;
+          }
+          applyStaticTranslations(document);
+        }
+      } catch { /* Fall through to standard login form. */ }
     }
     showLogin(error.status === 403 ? error.message : "");
   } else {

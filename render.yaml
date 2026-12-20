@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: linker-team
+    runtime: docker
+    plan: starter
+    healthCheckPath: /healthz
+    disk:
+      name: linker-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PORT
+        value: "4177"
+      - key: LINKER_BIND
+        value: "0.0.0.0"
+      - key: LINKER_TRUST_PROXY
+        value: "1"
+      - key: TEAM_DB
+        value: /data/team.db
+      - key: LINKER_SHARED_ORIGIN
+        sync: false
+      - key: LINKER_BOOTSTRAP_TOKEN
+        generateValue: true

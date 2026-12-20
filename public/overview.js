@@ -148,7 +148,82 @@ function renderMyNext(requestUI, tasks, handoffs, followupsByHandoff, assigneeNa
 
 }
 
-export function renderOverview({ context, sortedDecisions, tasks, requestUI, followupsByHandoff, assigneeName, accountId, boardLink }) {
+function quickstartDismissed(projectId) {
+  try {
+    return globalThis.localStorage?.getItem(`linker-qs-dismissed-${projectId}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function dismissQuickstart(projectId) {
+  try {
+    globalThis.localStorage?.setItem(`linker-qs-dismissed-${projectId}`, "1");
+  } catch {}
+}
+
+function renderQuickstart({ context, tasks, connections, role, personal, openView }) {
+  const card = $("project-quickstart");
+  if (!card) return;
+  const projectId = context.project?.id ?? 1;
+  if (personal || quickstartDismissed(projectId)) {
+    card.hidden = true;
+    card.replaceChildren();
+    return;
+  }
+  const hasActiveConn = connections.some((c) => !c.revoked_at && Date.parse(c.expires_at) > Date.now());
+  const steps = [
+    { key: "ai", done: hasActiveConn, label: t("quickstart.stepAi"), action: t("quickstart.stepAiAction"), onClick: () => openView?.("settings") },
+    ...(role === "owner" ? [{ key: "invite", done: (context.members?.length ?? 0) >= 2, label: t("quickstart.stepInvite"), action: t("quickstart.stepInviteAction"), onClick: () => openView?.("team") }] : []),
+    { key: "work", done: tasks.length > 0 || Boolean(context.goal?.body), label: t("quickstart.stepWork"), action: t("quickstart.stepWorkAction"), onClick: () => {
+      const btn = $("overview-create");
+      if (typeof btn?.click === "function") btn.click();
+      else openView?.("tasks");
+    } },
+  ];
+  if (steps.every((step) => step.done)) {
+    card.hidden = true;
+    card.replaceChildren();
+    return;
+  }
+  const title = el("h3", { text: t("quickstart.title") });
+  title.id = "quickstart-title";
+  const dismiss = el("button", { text: t("quickstart.dismiss") });
+  dismiss.type = "button";
+  dismiss.dataset.quickstartDismiss = "true";
+  dismiss.addEventListener("click", () => {
+    dismissQuickstart(projectId);
+    card.hidden = true;
+    card.replaceChildren();
+  });
+  const list = el("ul", { className: "quickstart-list" }, steps.map((step) => {
+    const item = el("li", { className: "quickstart-step" });
+    item.dataset.step = step.key;
+    item.dataset.done = String(step.done);
+    const labelNode = el("span", { className: "quickstart-step-label", text: step.label });
+    if (step.done) {
+      item.append(labelNode, el("span", { className: "quickstart-step-done", text: t("quickstart.done") }));
+    } else {
+      const actionBtn = el("button", { className: "send", text: step.action });
+      actionBtn.type = "button";
+      actionBtn.dataset.quickstartAction = step.key;
+      actionBtn.addEventListener("click", step.onClick);
+      item.append(labelNode, actionBtn);
+    }
+    return item;
+  }));
+  card.hidden = false;
+  card.replaceChildren(
+    el("div", { className: "quickstart-head" }, [
+      el("div", {}, [title, el("p", { className: "meta", text: t("quickstart.subtitle") })]),
+      dismiss,
+    ]),
+    list,
+  );
+}
+
+export function renderOverview({ context, sortedDecisions, tasks, connections = [], role = "member", personal = false, requestUI, followupsByHandoff, assigneeName, accountId, boardLink, openView }) {
+  renderQuickstart({ context, tasks, connections, role, personal, openView });
   const handoffs = tasks.flatMap((task) => task.entries.filter((entry) => entry.handoff)
     .map((entry) => ({ task, entry }))).sort((a, b) => newestFirst(a.entry, b.entry));
   const activeCount = tasks.filter((task) => task.status === "active").length;

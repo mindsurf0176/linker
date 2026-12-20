@@ -16,7 +16,7 @@ export function cursorConfigPath({ home = homedir(), env = process.env } = {}) {
 }
 
 export function geminiConfigPath({ home = homedir(), env = process.env } = {}) {
-  return join(env.GEMINI_CLI_HOME || join(home, ".gemini"), "settings.json");
+  return join(env.GEMINI_CLI_HOME || home, ".gemini", "settings.json");
 }
 
 export function opencodeConfigDir({ home = homedir(), env = process.env } = {}) {
@@ -200,8 +200,31 @@ function classifyOpencodeEntry(entry, { command, args, expectedEnv }) {
   return isDisabled ? "disabled" : "drifted";
 }
 
+function classifyHttpEntry(entry, { url, bearerEnvVar, token, client }, extraDisabled = false) {
+  const isDisabled = extraDisabled || entry?.disabled === true || entry?.enabled === false;
+  if (client === "codex") {
+    const typeOk = entry?.type === "streamable_http" || entry?.type === "http";
+    const sameUrl = entry?.url === url;
+    if (!sameUrl || !typeOk) return "conflict";
+    if (!isDisabled && entry?.bearer_token_env_var === bearerEnvVar) return "same";
+    return isDisabled ? "disabled" : "drifted";
+  }
+  const typeOk = client === "opencode" ? entry?.type === "remote"
+    : client === "gemini" ? entry?.type === "http"
+    : client === "claude" ? (entry?.type === "http" || entry?.type === "streamable-http")
+    : (entry?.type === undefined || entry?.type === "http" || entry?.type === "streamable-http");
+  if (!typeOk || entry?.url !== url) return "conflict";
+  const authHeader = entry?.headers?.Authorization;
+  const expectedAuth = typeof token === "string" && token ? `Bearer ${token}` : null;
+  const authMatches = expectedAuth ? authHeader === expectedAuth : (typeof authHeader === "string" && authHeader.startsWith("Bearer "));
+  const oauthOk = client !== "opencode" || entry?.oauth === false;
+  if (!isDisabled && authMatches && oauthOk) return "same";
+  return isDisabled ? "disabled" : "drifted";
+}
+
 async function inspectJsonClient(client, spec, options = {}) {
-  const { name, command, args, env: expectedEnv } = spec.expected;
+  const isHttp = spec.expected?.transport === "http";
+  const { name, command, args, env: expectedEnv, url } = spec.expected;
   const file = await clientConfigFile(client, options);
   if (!file) return "unknown";
   await assertNoSymlinksForConfig(file);
@@ -211,13 +234,17 @@ async function inspectJsonClient(client, spec, options = {}) {
   if (client === "cursor") {
     const entry = isPlainObject(data.mcpServers) ? data.mcpServers[name] : undefined;
     if (entry === undefined) return "absent";
-    return classifyStdioEntry(entry, { command, args, expectedEnv });
+    return isHttp
+      ? classifyHttpEntry(entry, { url, token: options.token, client })
+      : classifyStdioEntry(entry, { command, args, expectedEnv });
   }
   if (client === "gemini") {
     const entry = isPlainObject(data.mcpServers) ? data.mcpServers[name] : undefined;
     if (entry === undefined) return "absent";
     const excluded = Array.isArray(data.mcp?.excluded) && data.mcp.excluded.includes(name);
-    return classifyStdioEntry(entry, { command, args, expectedEnv }, excluded);
+    return isHttp
+      ? classifyHttpEntry(entry, { url, token: options.token, client }, excluded)
+      : classifyStdioEntry(entry, { command, args, expectedEnv }, excluded);
   }
   if (client === "opencode") {
     const servers = isPlainObject(data.mcp?.servers) ? data.mcp.servers : null;
@@ -225,14 +252,17 @@ async function inspectJsonClient(client, spec, options = {}) {
     const hasServersEntry = Boolean(servers && Object.hasOwn(servers, name));
     const hasRootEntry = Boolean(mcpRoot && name !== "servers" && name !== "timeout" && Object.hasOwn(mcpRoot, name));
     if (!hasServersEntry && !hasRootEntry) return "absent";
+    const classify = (entry) => isHttp
+      ? classifyHttpEntry(entry, { url, token: options.token, client })
+      : classifyOpencodeEntry(entry, { command, args, expectedEnv });
     if (hasServersEntry && hasRootEntry) {
-      const sState = classifyOpencodeEntry(servers[name], { command, args, expectedEnv });
-      const rState = classifyOpencodeEntry(mcpRoot[name], { command, args, expectedEnv });
+      const sState = classify(servers[name]);
+      const rState = classify(mcpRoot[name]);
       if (sState === "conflict" || rState === "conflict") return "conflict";
       return "drifted";
     }
     const entry = hasServersEntry ? servers[name] : mcpRoot[name];
-    return classifyOpencodeEntry(entry, { command, args, expectedEnv });
+    return classify(entry);
   }
   return "unknown";
 }
@@ -267,7 +297,11 @@ export async function writeClientConfig(spec, options = {}) {
     throw makeCodeError("CONFIG_CONFLICT", `Refusing to overwrite commented JSONC file: ${file}`, { path: file });
   }
 
-  const { name, command, args, env } = spec.expected;
+  const isHttp = spec.expected?.transport === "http";
+  if (isHttp && (typeof options.token !== "string" || !/^[a-f0-9]{64}$/.test(options.token))) {
+    throw makeCodeError("CONFIG_CONFLICT", `Missing bearer token for HTTP MCP config: ${client}`, { path: file });
+  }
+  const { name, command, args, env, url } = spec.expected;
   const next = structuredClone(data);
   let previous = null;
 
@@ -279,7 +313,9 @@ export async function writeClientConfig(spec, options = {}) {
     previous = Object.hasOwn(next.mcpServers, name)
       ? { exists, target: "mcpServers", entry: structuredClone(next.mcpServers[name]) }
       : { exists, target: "mcpServers", entry: undefined };
-    next.mcpServers[name] = { command, args: [...args], env: { ...env } };
+    next.mcpServers[name] = isHttp
+      ? { url, headers: { Authorization: `Bearer ${options.token}` } }
+      : { command, args: [...args], env: { ...env } };
   } else if (client === "gemini") {
     if (next.mcpServers !== undefined && !isPlainObject(next.mcpServers)) {
       throw makeCodeError("CONFIG_CONFLICT", `Invalid mcpServers object in ${file}`, { path: file });
@@ -289,7 +325,9 @@ export async function writeClientConfig(spec, options = {}) {
     previous = Object.hasOwn(next.mcpServers, name)
       ? { exists, target: "mcpServers", entry: structuredClone(next.mcpServers[name]), excludedBefore }
       : { exists, target: "mcpServers", entry: undefined, excludedBefore };
-    next.mcpServers[name] = { command, args: [...args], env: { ...env } };
+    next.mcpServers[name] = isHttp
+      ? { url, type: "http", headers: { Authorization: `Bearer ${options.token}` } }
+      : { command, args: [...args], env: { ...env } };
     if (Array.isArray(next.mcp?.excluded)) {
       next.mcp.excluded = next.mcp.excluded.filter((item) => item !== name);
     }
@@ -305,7 +343,9 @@ export async function writeClientConfig(spec, options = {}) {
     const prevServers = useV2 && Object.hasOwn(next.mcp.servers, name) ? structuredClone(next.mcp.servers[name]) : undefined;
     const prevRoot = Object.hasOwn(next.mcp, name) ? structuredClone(next.mcp[name]) : undefined;
     previous = { exists, target: useV2 ? "mcp.servers" : "mcp", serversEntry: prevServers, rootEntry: prevRoot };
-    const entry = { type: "local", command: [command, ...args], environment: { ...env } };
+    const entry = isHttp
+      ? { type: "remote", url, headers: { Authorization: `Bearer ${options.token}` }, oauth: false }
+      : { type: "local", command: [command, ...args], environment: { ...env } };
     if (useV2) {
       next.mcp.servers[name] = entry;
       if (Object.hasOwn(next.mcp, name)) delete next.mcp[name];
@@ -314,7 +354,7 @@ export async function writeClientConfig(spec, options = {}) {
     }
   }
 
-  await atomicWriteJsonFile(file, next, mode);
+  await atomicWriteJsonFile(file, next, isHttp ? 0o600 : mode);
   return { file, previous };
 }
 
@@ -400,7 +440,8 @@ export async function inspectRegistration(spec, run, options = {}) {
       return state === "unknown" ? "unknown" : "conflict";
     } catch { return "unknown"; }
   }
-  const { name, command, args, env } = spec.expected;
+  const { name, command, args, env, transport, url, bearerEnvVar } = spec.expected;
+  const isHttp = transport === "http";
   let entry;
   try {
     if (client === "codex") {
@@ -420,6 +461,9 @@ export async function inspectRegistration(spec, run, options = {}) {
       return "unknown";
     }
   } catch { return "unknown"; }
+  if (isHttp) {
+    return classifyHttpEntry(entry, { url, bearerEnvVar, token: options.token, client }) === "same" ? "same" : "conflict";
+  }
   return entry?.type === "stdio" && entry.command === command && isDeepStrictEqual(entry.args, args)
     && isDeepStrictEqual(entry.env, env) ? "same" : "conflict";
 }
@@ -476,7 +520,11 @@ export async function inspectProjectRegistration(spec, run, options = {}) {
     }
   } catch { return "unknown"; }
 
+  const isHttp = spec.expected?.transport === "http";
   const isDisabled = disabled || entry?.enabled === false || entry?.disabled === true;
+  if (isHttp) {
+    return classifyHttpEntry(entry, { url: spec.expected.url, bearerEnvVar: spec.expected.bearerEnvVar, token: options.token, client }, disabled);
+  }
   if (!isDisabled && entry?.type === "stdio" && entry.command === command
       && isDeepStrictEqual(entry.args, args) && isDeepStrictEqual(entry.env, expectedEnv)) {
     return "same";

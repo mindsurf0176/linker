@@ -1,0 +1,15 @@
+node_modules
+.git
+.github
+dist
+build
+desktop
+test
+docs
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
+WORKLOG.md

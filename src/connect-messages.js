@@ -3,13 +3,15 @@ const messages = {
     gitError: "Git 공유에는 --git-root로 저장소 루트 절대 경로와 --repo-id를 지정하세요. Git 설치를 확인하고 Claude local 또는 user 범위를 사용하세요.",
     usage:
       "사용법:\n" +
-      "  npm run team:connect -- (--url <서버 주소> | --runtime-file <절대 경로>) --project <번호> [--client codex|claude|cursor|gemini|opencode|both|all|print]\n" +
+      "  npm run team:connect -- (--url <서버 주소> | --runtime-file <절대 경로>) --project <번호> [--transport stdio|http]\n" +
+      "                          [--client codex|claude|cursor|gemini|opencode|both|all|print]\n" +
       "                          [--name <이름>] [--token-file <절대 경로>] [--ca <인증서 경로>]\n" +
       "                          [--claude-scope local|user|project] [--cwd <폴더>] [--lang ko|en]\n" +
       "                          [--git-root <path> --repo-id <id> [--auto-detect]] [--force] [--repair] [--print-only]\n" +
       "  npm run team:connect -- verify (--url <서버 주소> | --runtime-file <절대 경로>) --project <번호> --token-file <절대 경로>\n" +
       "                                 [--ca <인증서 경로>] [--lang ko|en]\n\n" +
       "보안상 --token 인수는 받지 않습니다. 연결 토큰(64자리 16진수)은 프롬프트나 표준 입력으로 전달하세요.",
+    invalidTransport: "--transport는 stdio 또는 http여야 하며, http는 공유/로컬 --url과 함께만 사용할 수 있습니다(Git 경로 공유 및 --runtime-file 제외).",
     tokenArgForbidden:
       "보안상 명령줄(--token)으로 토큰 원문을 전달할 수 없습니다. --token을 빼고 실행한 뒤 숨김 입력 또는 표준 입력(stdin)으로 전달하세요.",
     invalidLang: "언어는 ko 또는 en만 지정할 수 있습니다.",
@@ -61,13 +63,15 @@ const messages = {
     gitError: "Git sharing requires Git, an absolute repository root (--git-root), a --repo-id, and local or user scope for Claude.",
     usage:
       "Usage:\n" +
-      "  npm run team:connect -- (--url <server-origin> | --runtime-file <abs-path>) --project <id> [--client codex|claude|cursor|gemini|opencode|both|all|print]\n" +
+      "  npm run team:connect -- (--url <server-origin> | --runtime-file <abs-path>) --project <id> [--transport stdio|http]\n" +
+      "                          [--client codex|claude|cursor|gemini|opencode|both|all|print]\n" +
       "                          [--name <server-name>] [--token-file <abs-path>] [--ca <cert-path>]\n" +
       "                          [--claude-scope local|user|project] [--cwd <dir>] [--lang ko|en]\n" +
       "                          [--git-root <path> --repo-id <id> [--auto-detect]] [--force] [--repair] [--print-only]\n" +
       "  npm run team:connect -- verify (--url <server-origin> | --runtime-file <abs-path>) --project <id> --token-file <abs-path>\n" +
       "                                 [--ca <cert-path>] [--lang ko|en]\n\n" +
       "For security, --token is rejected on the command line. Provide the 64-hex secret via the hidden prompt or stdin.",
+    invalidTransport: "--transport must be stdio or http. http requires --url and cannot be combined with --runtime-file or Git path sharing.",
     tokenArgForbidden:
       "Passing --token on the command line is not allowed. Omit --token and provide it through the hidden prompt or stdin.",
     invalidLang: "Language must be ko or en.",

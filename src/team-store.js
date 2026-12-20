@@ -65,6 +65,12 @@ export function configureTeamStorage(db, mode) {
         channel_id INTEGER NOT NULL REFERENCES channels(id), expires_at TEXT NOT NULL,
         revoked_at TEXT, accepted_by INTEGER REFERENCES team_accounts(id)
       );
+      CREATE TABLE IF NOT EXISTS team_sessions (
+        token_hash TEXT PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES team_accounts(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS team_sessions_expires ON team_sessions (expires_at);
       CREATE TRIGGER IF NOT EXISTS invalidate_invitations AFTER UPDATE OF role,is_member ON team_accounts
         WHEN OLD.role='owner' AND (NEW.role!='owner' OR NEW.is_member=0) BEGIN
           UPDATE team_invitations SET revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -308,6 +314,7 @@ export function teamStoreMethods(db, clock, atomic) {
             && db.prepare("SELECT count(*) AS n FROM team_accounts WHERE role='owner' AND is_member=1").get().n === 1) deny(409, "마지막 소유자는 제거할 수 없습니다.");
           result = db.prepare("UPDATE team_accounts SET role=?,is_member=?,revision=revision+1 WHERE id=? RETURNING id,username,role,is_member,revision")
             .get(a.role, Number(a.is_member), a.id);
+          if (old.is_member === 0 && a.is_member) db.prepare("DELETE FROM team_sessions WHERE account_id=?").run(a.id);
         } else {
           const channel = db.prepare("SELECT * FROM channels WHERE id=?").get(a.id);
           checkRevision(channel, a.expected_revision);
@@ -321,7 +328,55 @@ export function teamStoreMethods(db, clock, atomic) {
         return secret ? { ...result, token: secret } : result;
       });
     },
-    setMembership: (username, member) => setMembership.run(Number(member), username).changes > 0,
+    healthCheck() {
+      return Boolean(db.prepare("SELECT 1 AS ok").get());
+    },
+    needsBootstrap() {
+      return !db.prepare("SELECT 1 FROM team_accounts LIMIT 1").get();
+    },
+    bootstrapOwner(username, passwordHash) {
+      return atomic(() => {
+        if (db.prepare("SELECT 1 FROM team_accounts LIMIT 1").get()) deny(409, "이미 초기 설정이 완료되었습니다.");
+        const account = createAccount.get(username, passwordHash, 1);
+        db.prepare("INSERT INTO channel_members VALUES (1, ?)").run(account.id);
+        db.prepare("UPDATE team_accounts SET role='owner',revision=revision+1 WHERE id=?").run(account.id);
+        log(account.id, "initialize_owner", account.id);
+        return memberById.get(account.id);
+      });
+    },
+    saveSession(tokenHash, accountId, expiresAtMs, nowMs = Date.now()) {
+      return atomic(() => {
+        db.prepare("DELETE FROM team_sessions WHERE expires_at <= ?").run(nowMs);
+        if (db.prepare("SELECT count(*) AS n FROM team_sessions").get().n >= 1000) return false;
+        db.prepare("INSERT INTO team_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)").run(tokenHash, accountId, expiresAtMs);
+        return true;
+      });
+    },
+    getSession(tokenHash, nowMs = Date.now()) {
+      const row = db.prepare("SELECT account_id, expires_at FROM team_sessions WHERE token_hash = ?").get(tokenHash);
+      if (!row) return null;
+      if (row.expires_at <= nowMs) {
+        db.prepare("DELETE FROM team_sessions WHERE token_hash = ?").run(tokenHash);
+        return null;
+      }
+      return { accountId: row.account_id, expiresAt: row.expires_at };
+    },
+    deleteSession(tokenHash) {
+      db.prepare("DELETE FROM team_sessions WHERE token_hash = ?").run(tokenHash);
+    },
+    deleteAccountSessions(accountId) {
+      db.prepare("DELETE FROM team_sessions WHERE account_id = ?").run(accountId);
+    },
+    setMembership(username, member) {
+      return atomic(() => {
+        const previous = accountByName.get(username);
+        const changed = setMembership.run(Number(member), username).changes > 0;
+        if (changed && member && previous?.is_member === 0) {
+          db.prepare("DELETE FROM team_sessions WHERE account_id = ?").run(previous.id);
+        }
+        return changed;
+      });
+    },
     createChannel(name) {
       return db.prepare("INSERT INTO channels (name) VALUES (?) RETURNING id, name, revision").get(name);
     },

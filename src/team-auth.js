@@ -1,4 +1,4 @@
-import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 const derive = promisify(scrypt);
@@ -36,7 +36,9 @@ export function sessionCookie(token, maxAge = SESSION_SECONDS, secure = false) {
   return `${name}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
-export function createSessions(now = Date.now) {
+const hashToken = (token) => createHash("sha256").update(token).digest("hex");
+
+export function createSessions(now = Date.now, persistence = null) {
   const sessions = new Map();
   return {
     create(accountId, { personal = false } = {}) {
@@ -44,22 +46,31 @@ export function createSessions(now = Date.now) {
       for (const [token, session] of sessions) {
         if (session.expiresAt <= time) sessions.delete(token);
       }
-      if (sessions.size >= MAX_SESSIONS) return null;
       const token = randomBytes(32).toString("hex");
       // A personal session dies with the desktop server, including on restart.
-      sessions.set(token, personal ? { accountId, personal: true, expiresAt: Infinity }
-        : { accountId, expiresAt: time + SESSION_SECONDS * 1000 });
-      return token;
+      if (personal || !persistence) {
+        if (sessions.size >= MAX_SESSIONS) return null;
+        sessions.set(token, personal ? { accountId, personal: true, expiresAt: Infinity }
+          : { accountId, expiresAt: time + SESSION_SECONDS * 1000 });
+        return token;
+      }
+      const expiresAt = time + SESSION_SECONDS * 1000;
+      return persistence.saveSession(hashToken(token), accountId, expiresAt, time) ? token : null;
     },
     get(token) {
+      if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) return null;
       const session = sessions.get(token);
-      if (!session) return null;
-      if (session.expiresAt > now()) return session;
-      sessions.delete(token);
-      return null;
+      if (session) {
+        if (session.expiresAt > now()) return session;
+        sessions.delete(token);
+        return null;
+      }
+      return persistence ? persistence.getSession(hashToken(token), now()) : null;
     },
     revoke(token) {
+      if (typeof token !== "string" || !token) return;
       sessions.delete(token);
+      if (persistence && /^[a-f0-9]{64}$/.test(token)) persistence.deleteSession(hashToken(token));
     },
   };
 }
