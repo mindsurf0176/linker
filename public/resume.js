@@ -89,9 +89,15 @@ export function resumePanel({summary,id,request,orca,api}) {
       jump.title=recent.title || recent.agent;
       actions.append(jump);
     }
-    if (orca) actions.append(button(say("작업 지시문 작성","Draft next task"),()=>{
-      node.closest("dialog")?.close();
-      orca.independent({resume:true,project:id,brief});
+    if (orca) actions.append(button(t("resume.copy"),async()=>{
+      try {
+        const writer=globalThis.navigator?.clipboard?.writeText;
+        if (typeof writer!=="function") throw new Error();
+        await writer.call(globalThis.navigator.clipboard,brief);
+        status.textContent=t("resume.copied");
+      } catch {
+        status.textContent=t("resume.copyFailed");
+      }
     }));
     if (summary.git?.repo && api.health) {
       const gh=button(say("GitHub 상태 확인","Check GitHub"),async()=>{

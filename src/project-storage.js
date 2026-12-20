@@ -1,4 +1,4 @@
-export const taskActivity = "outcome='ok' AND action IN ('start_work','finish_work','create_task','update_task','append_task_entry','report_git_scope','request_work','respond_work_request','resolve_proposal','save_document','restore_document','set_rule','set_memory','save_goal','save_github')";
+export const taskActivity = "outcome='ok' AND action IN ('start_work','finish_work','create_task','update_task','append_task_entry','report_git_scope','request_work','respond_work_request','resolve_proposal','save_document','restore_document','set_rule','set_memory','scan_memory_candidates','resolve_memory_candidate','save_goal','save_github')";
 
 export function configureProjectStorage(db) {
   db.exec(`
@@ -76,6 +76,23 @@ export function configureProjectStorage(db) {
       updated_at TEXT NOT NULL, updated_by INTEGER NOT NULL REFERENCES team_accounts(id),
       PRIMARY KEY(project_id, document_id)
     );
+    CREATE TABLE IF NOT EXISTS project_memory_candidates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES channels(id),
+      fingerprint TEXT NOT NULL,
+      category TEXT NOT NULL CHECK(category IN ('architecture','decision_rule','issue_fix','recurring','feature_status','commit_reason','open_issue')),
+      source TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','dismissed')),
+      document_id INTEGER REFERENCES project_documents(id),
+      revision INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      updated_by INTEGER NOT NULL REFERENCES team_accounts(id),
+      UNIQUE(project_id, fingerprint)
+    );
+    CREATE INDEX IF NOT EXISTS memory_candidates_by_project ON project_memory_candidates(project_id, status, id);
     CREATE TABLE IF NOT EXISTS project_github (
       id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES channels(id),
       task_id INTEGER NOT NULL REFERENCES project_tasks(id), url TEXT NOT NULL, title TEXT NOT NULL,
@@ -85,7 +102,8 @@ export function configureProjectStorage(db) {
     );
     DROP INDEX IF EXISTS project_activity_v3;
     DROP INDEX IF EXISTS project_activity_v4;
-    CREATE INDEX IF NOT EXISTS project_activity_v5 ON project_audit(project_id,id) WHERE ${taskActivity};
+    DROP INDEX IF EXISTS project_activity_v5;
+    CREATE INDEX IF NOT EXISTS project_activity_v6 ON project_audit(project_id,id) WHERE ${taskActivity};
     CREATE INDEX IF NOT EXISTS entries_by_task ON project_task_entries(project_id,task_id,id);
     CREATE INDEX IF NOT EXISTS project_task_scope ON project_tasks(project_id, status);
     -- Replace legacy triggers in the store's migration transaction. Record only rows

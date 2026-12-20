@@ -29,19 +29,12 @@ const STATIC = new Map([
   ["/dom.js", ["dom.js", "text/javascript; charset=utf-8"]],
   ["/work-requests.js", ["work-requests.js", "text/javascript; charset=utf-8"]],
   ["/knowledge.js", ["knowledge.js", "text/javascript; charset=utf-8"]],
-  ["/orca-launch.js", ["orca-launch.js", "text/javascript; charset=utf-8"]],
   ["/orca-reply.js", ["orca-reply.js", "text/javascript; charset=utf-8"]],
   ["/orca.js", ["orca.js", "text/javascript; charset=utf-8"]],
   ["/folders.js", ["folders.js", "text/javascript; charset=utf-8"]],
   ["/review.js", ["review.js", "text/javascript; charset=utf-8"]],
   ["/inbox.js", ["inbox.js", "text/javascript; charset=utf-8"]],
   ["/resume.js", ["resume.js", "text/javascript; charset=utf-8"]],
-  ["/templates.js", ["templates.js", "text/javascript; charset=utf-8"]],
-  ["/templates.css", ["templates.css", "text/css; charset=utf-8"]],
-  ["/usage.js", ["usage.js", "text/javascript; charset=utf-8"]],
-  ["/usage.css", ["usage.css", "text/css; charset=utf-8"]],
-  ["/operations.js", ["operations.js", "text/javascript; charset=utf-8"]],
-  ["/remote.js", ["remote.js", "text/javascript; charset=utf-8"]],
   ["/personal.js", ["personal.js", "text/javascript; charset=utf-8"]],
   ["/overview.js", ["overview.js", "text/javascript; charset=utf-8"]],
   ["/connection-guide.js", ["connection-guide.js", "text/javascript; charset=utf-8"]],
@@ -348,12 +341,15 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared, gi
       return sendJson(res, 200, store.projectRequest(auth, project, "save_github", { ...args, ...snapshot }));
     }
 
-    const projectRoute = url.pathname.match(/^\/api\/projects\/(\d+)\/(context|connection-summary|documents|decisions|tasks|work-requests|overlaps|detections|proposals|goal|connections|audit)(?:\/(\d+))?(?:\/(entries|resolve|revoke|history|restore|scope|start|finish|respond|rule|memory))?$/);
+    const projectRoute = url.pathname.match(/^\/api\/projects\/(\d+)\/(context|connection-summary|documents|decisions|tasks|work-requests|overlaps|detections|proposals|goal|connections|audit|memory-candidates)(?:\/(\d+))?(?:\/(entries|resolve|revoke|history|restore|scope|start|finish|respond|rule|memory|scan))?$/);
     if (team && projectRoute) {
       if (url.search) throw new HttpError(400, "지원하지 않는 필터");
       const [, project, resource, item, suffix] = projectRoute;
       const actions = {
         "POST:documents:item:memory": "set_memory", "POST:documents:item:rule": "set_rule",
+        "GET:memory-candidates": "list_memory_candidates",
+        "POST:memory-candidates:scan": "scan_memory_candidates",
+        "POST:memory-candidates:item:resolve": "resolve_memory_candidate",
         "GET:connection-summary": "get_connection_summary",
         "GET:context": "get_project_context", "GET:documents:item": "get_context_document", "GET:decisions:item": "get_decision",
         "POST:work-requests": "request_work", "POST:work-requests:item:respond": "respond_work_request",
@@ -375,7 +371,9 @@ export function createWebServer(store, { sessionNow, runtimeVerifier, shared, gi
       // Bearer never falls back to a browser cookie, including on failure.
       const auth = authorization !== undefined ? { bearer: authorization.startsWith("Bearer ") ? authorization.slice(7) : "" }
         : { accountId: requireMember(sessionFrom(req)).id, personal: sessions.get(sessionFrom(req))?.personal === true };
-      const result = store.projectRequest(auth, parseId(project), action, { ...body, ...(item ? { id: parseId(item) } : {}) });
+      const payload = action === "scan_memory_candidates" && body.lang === undefined
+        ? { ...body, lang: langFromRequest(req) } : body;
+      const result = store.projectRequest(auth, parseId(project), action, { ...payload, ...(item ? { id: parseId(item) } : {}) });
       if (action === "list_tasks" && auth.accountId !== undefined) result.task_version = store.taskVersion(Number(project));
       if (action === "get_project_context" && auth.accountId !== undefined) {
         result.connection_guide = connectionGuide(settings?.url.origin, req.socket.localPort, Number(project));

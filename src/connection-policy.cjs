@@ -35,4 +35,27 @@ function isTlsError(code) {
   return tlsCodes.has(code) || /^ERR_(TLS|SSL)_/.test(code);
 }
 
-module.exports = { serverOrigin, serverKey, defaultTokenFile, isTlsError, isSupportedNodeVersion };
+const MCP_CLIENT_IDS = Object.freeze(["codex", "claude", "cursor", "gemini", "opencode"]);
+const MCP_CLIENT_SET = new Set(MCP_CLIENT_IDS);
+
+function parseClientSelection(value) {
+  if (typeof value !== "string") return null;
+  const raw = value.trim();
+  if (!raw) return null;
+  if (raw === "both") return ["codex", "claude"];
+  if (raw === "all" || raw === "print") return [...MCP_CLIENT_IDS];
+  if (!raw.includes(",")) return MCP_CLIENT_SET.has(raw) ? [raw] : null;
+  const seen = new Set();
+  const list = [];
+  for (const part of raw.split(",")) {
+    const id = part.trim();
+    if (!id || !MCP_CLIENT_SET.has(id)) return null;
+    if (!seen.has(id)) {
+      seen.add(id);
+      list.push(id);
+    }
+  }
+  return list.length ? list : null;
+}
+
+module.exports = { serverOrigin, serverKey, defaultTokenFile, isTlsError, isSupportedNodeVersion, MCP_CLIENT_IDS, parseClientSelection };

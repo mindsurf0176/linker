@@ -21,7 +21,7 @@ function shellOrigin(guide) {
 }
 
 function buildConnectCommand(guide, projectId, client = "both") {
-  const activeClient = ["codex", "claude", "both"].includes(client) ? client : "both";
+  const activeClient = ["codex", "claude", "cursor", "gemini", "opencode", "both", "all"].includes(client) ? client : "both";
   const target = guide.runtime_file ? `--runtime-file ${quote(guide.runtime_file, isWindows(guide))}` : `--url ${shellOrigin(guide)}`;
   return `npm run team:connect -- ${target} --project ${projectId} --client ${activeClient}`;
 }
@@ -80,9 +80,17 @@ export function connectionInstructions(context, project, onCopyError) {
       ? `"$env:LOCALAPPDATA\\Linker\\${key}\\project-${project}.token"`
       : `"\${XDG_DATA_HOME:-$HOME/.local/share}/linker/${key}/project-${project}.token"`;
     const adapter = windows ? '"$PWD\\src\\team-mcp.js"' : '"$PWD/src/team-mcp.js"';
+    const rawAdapter = windows ? "$PWD\\src\\team-mcp.js" : "$PWD/src/team-mcp.js";
+    const rawTokenPath = windows
+      ? `%LOCALAPPDATA%\\Linker\\${key}\\project-${project}.token`
+      : `~/.local/share/linker/${key}/project-${project}.token`;
+    const sharedEnv = { LINKER_TEAM_URL: guide.shared_origin, LINKER_PROJECT_ID: String(project), LINKER_TOKEN_FILE: rawTokenPath };
     const args = `${serverName} --env LINKER_TEAM_URL=${shellOrigin(guide)} --env LINKER_PROJECT_ID=${project} --env LINKER_TOKEN_FILE=${tokenPath} -- node ${adapter}`;
     const codexCli = `codex mcp add ${args}`;
     const claudeCli = `claude mcp add --transport stdio --scope local ${args}`;
+    const cursorConfig = JSON.stringify({ mcpServers: { [serverName]: { command: "node", args: [rawAdapter], env: sharedEnv } } }, null, 2);
+    const geminiCli = `gemini mcp add --scope user --transport stdio -e LINKER_TEAM_URL=${shellOrigin(guide)} -e LINKER_PROJECT_ID=${project} -e LINKER_TOKEN_FILE=${tokenPath} ${serverName} node ${adapter}`;
+    const opencodeCli = `opencode mcp add ${serverName} --env LINKER_TEAM_URL=${shellOrigin(guide)} --env LINKER_PROJECT_ID=${project} --env LINKER_TOKEN_FILE=${tokenPath} -- node ${adapter}`;
     const verifyCli = `npm run team:connect -- verify --url ${shellOrigin(guide)} --project ${project} --token-file ${tokenPath}`;
     return el("div", {}, [
       localizedNode("p", () => t("connection.sharedOrigin", { origin: guide.shared_origin, project })),
@@ -94,6 +102,15 @@ export function connectionInstructions(context, project, onCopyError) {
         copyCodeBlock("connection.manualCliHeading", () => codexCli, { labelKey: "connection.copyCommand", onError: onCopyError }).block,
         localizedNode("h3", () => t("connection.claude")),
         copyCodeBlock("connection.manualCliHeading", () => claudeCli, { labelKey: "connection.copyCommand", onError: onCopyError }).block,
+        localizedNode("h3", () => t("connection.cursor")),
+        localizedNode("p", () => t("connection.cursorPath", { path: windows ? "%USERPROFILE%\\.cursor\\mcp.json" : "~/.cursor/mcp.json" })),
+        copyCodeBlock("connection.cursor", () => cursorConfig, { onError: onCopyError }).block,
+        localizedNode("h3", () => t("connection.gemini")),
+        localizedNode("p", () => t("connection.geminiPath", { path: windows ? "%USERPROFILE%\\.gemini\\settings.json" : "~/.gemini/settings.json" })),
+        copyCodeBlock("connection.manualCliHeading", () => geminiCli, { labelKey: "connection.copyCommand", onError: onCopyError }).block,
+        localizedNode("h3", () => t("connection.opencode")),
+        localizedNode("p", () => t("connection.opencodePath", { path: windows ? "%USERPROFILE%\\.config\\opencode\\opencode.json" : "~/.config/opencode/opencode.json" })),
+        copyCodeBlock("connection.manualCliHeading", () => opencodeCli, { labelKey: "connection.copyCommand", onError: onCopyError }).block,
         localizedNode("h3", () => t("connection.streamableHeading")),
         localizedNode("p", () => t("connection.streamableNote")),
         copyCodeBlock("connection.streamableHeading", () => `${guide.shared_origin}/mcp/projects/${project}`, { onError: onCopyError }).block,
@@ -106,6 +123,12 @@ export function connectionInstructions(context, project, onCopyError) {
   const env = { ...(guide.runtime_file ? { LINKER_RUNTIME_FILE: guide.runtime_file } : { LINKER_TEAM_URL: localOrigin() }), LINKER_PROJECT_ID: String(project), LINKER_TOKEN_FILE: guide.token_file_example };
   const codex = `[mcp_servers.${serverName}]\ncommand = ${JSON.stringify(guide.node_path)}\nargs = [${JSON.stringify(guide.adapter_path)}]\n\n[mcp_servers.${serverName}.env]\n${Object.entries(env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join("\n")}`;
   const claude = JSON.stringify({ mcpServers: { [serverName]: { command: guide.node_path, args: [guide.adapter_path], env } } }, null, 2);
+  const cursor = claude;
+  const gemini = claude;
+  const opencode = JSON.stringify({ mcp: { [serverName]: { type: "local", command: [guide.node_path, guide.adapter_path], environment: env } } }, null, 2);
+  const cursorPath = windows ? "%USERPROFILE%\\.cursor\\mcp.json" : "~/.cursor/mcp.json";
+  const geminiPath = windows ? "%USERPROFILE%\\.gemini\\settings.json" : "~/.gemini/settings.json";
+  const opencodePath = windows ? "%USERPROFILE%\\.config\\opencode\\opencode.json" : "~/.config/opencode/opencode.json";
   const fileExample = () => windows ? t("connection.windowsExample", { path: guide.token_file_example })
     : t("connection.unixExample", { directory: quote(guide.token_directory_example), path: quote(guide.token_file_example) });
   const filePre = localizedNode("pre", fileExample);
@@ -126,6 +149,12 @@ export function connectionInstructions(context, project, onCopyError) {
     copyCodeBlock("connection.codex", () => codex, { onError: onCopyError }).block,
     localizedNode("h3", () => t("connection.claude")), localizedNode("p", () => t("connection.claudePath", { path: guide.claude_config_example })),
     copyCodeBlock("connection.claude", () => claude, { onError: onCopyError }).block,
+    localizedNode("h3", () => t("connection.cursor")), localizedNode("p", () => t("connection.cursorPath", { path: cursorPath })),
+    copyCodeBlock("connection.cursor", () => cursor, { onError: onCopyError }).block,
+    localizedNode("h3", () => t("connection.gemini")), localizedNode("p", () => t("connection.geminiPath", { path: geminiPath })),
+    copyCodeBlock("connection.gemini", () => gemini, { onError: onCopyError }).block,
+    localizedNode("h3", () => t("connection.opencode")), localizedNode("p", () => t("connection.opencodePath", { path: opencodePath })),
+    copyCodeBlock("connection.opencode", () => opencode, { onError: onCopyError }).block,
     localizedNode("p", () => t("connection.merge")),
     localizedNode("p", () => t("connection.handoffs"))]);
 }
@@ -150,7 +179,15 @@ export function secretCard(guide, project, token, onClose) {
     for (const [k, btn] of clientButtons) btn.setAttribute("aria-pressed", String(k === selectedClient));
     cmdBlock.refresh();
   };
-  for (const [key, i18nKey] of [["both", "connection.clientBoth"], ["codex", "connection.clientCodex"], ["claude", "connection.clientClaude"]]) {
+  for (const [key, i18nKey] of [
+    ["both", "connection.clientBoth"],
+    ["all", "connection.clientAll"],
+    ["codex", "connection.clientCodex"],
+    ["claude", "connection.clientClaude"],
+    ["cursor", "connection.clientCursor"],
+    ["gemini", "connection.clientGemini"],
+    ["opencode", "connection.clientOpencode"],
+  ]) {
     const btn = localizedNode("button", () => t(i18nKey));
     btn.type = "button";
     btn.dataset.clientOption = key;

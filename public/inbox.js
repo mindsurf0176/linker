@@ -11,7 +11,7 @@ export function inboxItems(projects, agents, folders, accountId) {
     const project = byId.get(a.project);
     if (!project || !["waiting","blocked","done"].includes(a.state)) continue;
     items.push({group:a.state==="done" && a.read ? "read" : a.state, project,
-      title:a.title || a.agent || "Orca", detail:[a.agent,a.error && t("tools.failure")].filter(Boolean).join(" · "), date:a.updatedAt, agent:a});
+      title:a.title || a.agent || "Orca", detail:a.agent, date:a.updatedAt, agent:a});
   }
   for (const {project,tasks,requests=[],proposals} of projects) {
     const linked = new Set(tasks.filter(task=>task.status!=="cancelled").map(task=>task.source_handoff_id));
@@ -46,7 +46,7 @@ export function inboxItems(projects, agents, folders, accountId) {
     (b.date || "").localeCompare(a.date || ""));
 }
 
-export function createInbox({accountId,enter,view,error,orca,channels}) {
+export function createInbox({accountId,enter,view,error,orca}) {
   const panel=el("div",{className:"inbox"});
   const badge=el("span",{className:"inbox-badge"});
   badge.hidden=true;
@@ -140,20 +140,6 @@ export function createInbox({accountId,enter,view,error,orca,channels}) {
     if (!sections.length) sections.push(el("p",{className:"personal-empty",text:t("inbox.empty")}));
     list.replaceChildren(...warnings.map(text=>el("p",{className:"meta",text})),...sections);
   }
-  async function showDirect(id) {
-    const response=await window.linkerFolders.agents().catch(()=>null);
-    const a=response?.agents?.find(agent=>agent.direct===id && agent.receipt);
-    const project=channels().find(p=>p.id===a?.project);
-    if (!project || !a) return error(t("review.changed"));
-    review.show({title:a.title,agent:a,project},async()=>{
-      const result=await window.linkerFolders.markTurn(a.receipt,!a.read).catch(()=>null);
-      if (result?.ok) {
-        for (const item of status.agents) if (item.receipt===id) item.read=!a.read;
-        paint(true);
-      }
-      return result?.ok;
-    });
-  }
-  return {badge,panel,showDirect,destroy:review.destroy,projects(data){projects=data;paint();},
+  return {badge,panel,destroy:review.destroy,projects(data){projects=data;paint();},
     status(data){status=data;paint();},folders(data){folders=data;paint();}};
 }

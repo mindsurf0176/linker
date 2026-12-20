@@ -41,6 +41,8 @@ async function screen(post, {
   goal = null,
   lang = "ko",
   connectionGuide = {},
+  role,
+  memoryCandidates,
 } = {}) {
   const i18n = createI18n(lang);
   const nodes = new Map();
@@ -66,6 +68,8 @@ async function screen(post, {
           documents: [{ id: 1, title: "<img src=x>", body: "<script>literal</script>\nline", revision: 1 }],
           decisions,
           proposals,
+          ...(role ? { role } : {}),
+          ...(memoryCandidates ? { memory_candidates: memoryCandidates } : {}),
         }
       : url.endsWith("/tasks") ? { tasks, work_requests: requests } : url.endsWith("/connections") ? { connections } : { audit: [] },
     FormData: class {
@@ -523,7 +527,7 @@ test("English project copy covers connections, task filters, the dashboard, and 
   });
   assert.deepEqual([1, 2, 3, 4].map((id) => statusOf(ui, id)), ["Active", "Expired", "Revoked", "Check expiration"]);
   const connectionText = ui.get("project-connections").textContent;
-  assert.match(connectionText, /Connect Codex or Claude.*Codex · Add to TOML config.*Claude · Add to MCP JSON/s);
+  assert.match(connectionText, /Manual AI tool setup.*Codex · Add to TOML config.*Claude · Add to MCP JSON.*Cursor · Add to mcp\.json.*Gemini CLI · Add to settings.*OpenCode · Add to config/s);
   assert.match(connectionText, /Review before issuing.*Always shared: Tasks and handoffs · 5 tasks/s);
 
   const taskNodes = walk(ui.get("project-tasks"));
@@ -1215,15 +1219,21 @@ test("연결 발급 폼 기간 프리셋·일괄 선택, 발급 후 2단계 빠�
   const copyCmdBtn = walk(panel).find((n) => n.tag === "button" && n.textContent === "명령 복사" && walk(panel).some((p) => p.children.includes(n)));
   const codexTab = walk(panel).find((n) => n.tag === "button" && n.dataset.clientOption === "codex");
   const claudeTab = walk(panel).find((n) => n.tag === "button" && n.dataset.clientOption === "claude");
-  assert.ok(copyTokenBtn && copyCmdBtn && codexTab && claudeTab);
+  const cursorTab = walk(panel).find((n) => n.tag === "button" && n.dataset.clientOption === "cursor");
+  const geminiTab = walk(panel).find((n) => n.tag === "button" && n.dataset.clientOption === "gemini");
+  const opencodeTab = walk(panel).find((n) => n.tag === "button" && n.dataset.clientOption === "opencode");
+  const allTab = walk(panel).find((n) => n.tag === "button" && n.dataset.clientOption === "all");
+  assert.ok(copyTokenBtn && copyCmdBtn && codexTab && claudeTab && cursorTab && geminiTab && opencodeTab && allTab);
 
   // Switch client selector and copy command (verify token is NEVER present in command)
-  await claudeTab.listeners.click();
-  assert.equal(claudeTab.attrs["aria-pressed"], "true");
+  for (const [tab, flag] of [[claudeTab, "claude"], [cursorTab, "cursor"], [geminiTab, "gemini"], [opencodeTab, "opencode"], [allTab, "all"]]) {
+    await tab.listeners.click();
+    assert.equal(tab.attrs["aria-pressed"], "true");
+    const quickPre = walk(panel).find((n) => n.tag === "pre" && n.textContent.includes(`--client ${flag}`));
+    assert.ok(quickPre, `quick CLI command must update to --client ${flag}`);
+    assert.equal(quickPre.textContent.includes(secret.value), false);
+  }
   assert.equal(codexTab.attrs["aria-pressed"], "false");
-  const quickPre = walk(panel).find((n) => n.tag === "pre" && n.textContent.includes("--client claude"));
-  assert.ok(quickPre, "quick CLI command must update to --client claude");
-  assert.equal(quickPre.textContent.includes(secret.value), false);
 
   await copyTokenBtn.listeners.click();
   assert.equal(copied.at(-1), secret.value);
@@ -1296,4 +1306,36 @@ test("board times use the viewer's timezone and keep the original machine-readab
   assert.equal(node.textContent, pad(local.getMonth() + 1) + "/" + pad(local.getDate()) + " " + pad(local.getHours()) + ":" + pad(local.getMinutes()));
   assert.equal(node.attrs.datetime, value);
   assert.equal(ui.context.shortDate("2026-12-12 12:20:00").textContent, "12/12 12:20");
+});
+
+test("memory candidates render in KO/EN without Hangul leaks and trigger scan and resolve actions", async () => {
+  const calls = [];
+  const candidates = [
+    { id: 5, category: "architecture", source: "manifest:package.json", title: "SQLite WAL", body: "Single-file database", revision: 1 },
+  ];
+  for (const lang of ["ko", "en"]) {
+    calls.length = 0;
+    const ui = await screen(async (url, body) => {
+      calls.push([url, body]);
+      return { added: 0, candidates: [] };
+    }, { lang, role: "owner", memoryCandidates: candidates });
+    const ctx = ui.get("project-context");
+    const text = walk(ctx).flatMap((n) => [n.text, n.value, ...Object.values(n.attrs)]).join("\n");
+    assert.match(text, /SQLite WAL/);
+    if (lang === "en") assert.doesNotMatch(text, /[\uAC00-\uD7A3]/);
+
+    const buttons = walk(ctx).filter((n) => n.tag === "button");
+    const scanBtn = buttons.find((b) => /기억 후보 생성|Scan memory candidates/.test(b.textContent));
+    const approveBtn = buttons.find((b) => /공통 기억으로 승인|Approve & pin/.test(b.textContent));
+    assert.ok(scanBtn && approveBtn);
+
+    await scanBtn.listeners.click();
+    assert.equal(calls[0][0], "/api/projects/1/memory-candidates/scan");
+    assert.equal(calls[0][1].lang, lang);
+
+    await approveBtn.listeners.click();
+    assert.equal(calls[1][0], "/api/projects/1/memory-candidates/5/resolve");
+    assert.equal(calls[1][1].decision, "approve");
+    assert.equal(calls[1][1].expected_revision, 1);
+  }
 });

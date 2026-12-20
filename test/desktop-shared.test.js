@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
-import { runInNewContext } from "node:vm";
+import { constants as vmConstants, runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
 import shared from "../desktop/shared.cjs";
 import i18n from "../desktop/i18n.cjs";
@@ -353,6 +353,7 @@ test("linker:test-connection, linker:relaunch, and linker:detect-node enforce tr
     const ctx = await runInNewContext(
       `${source}\nlaunch().then(() => ({ setLocalStore: (s) => { store = s; } }))`,
       context,
+      { importModuleDynamically: vmConstants.USE_MAIN_CONTEXT_DEFAULT_LOADER },
     );
     const bootstrap = await ctx;
     return { app, windows, handlers, writes, context, setLocalStore: bootstrap.setLocalStore, getRelaunched: () => relaunched, getExited: () => exitedCode };
@@ -470,6 +471,53 @@ test("linker:test-connection, linker:relaunch, and linker:detect-node enforce tr
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(localEnv.getRelaunched(), 1);
   assert.equal(localEnv.getExited(), 0);
+
+  // Multi-client linker:register-ai support (cursor, gemini, opencode without folder; all resolved dynamically)
+  const multiCalls = [];
+  const execAIAll = (bin, args, opts, cb) => {
+    const child = new EventEmitter();
+    child.stdin = new EventEmitter();
+    child.stdin.end = (value) => {
+      multiCalls.push({ bin, args, opts, value });
+      queueMicrotask(() => {
+        cb(null, "registered");
+        child.emit("close");
+      });
+    };
+    if (args.includes("-e")) {
+      queueMicrotask(() => {
+        cb(null, JSON.stringify({ version: "26.0.0" }));
+        child.emit("close");
+      });
+    }
+    return child;
+  };
+  const multiEnv = await customStartup({ mode: "shared", httpsImpl, execFileImpl: execAIAll });
+  await multiEnv.app.menu[0].submenu[0].click();
+  const multiSetupEvt = setupEvent(multiEnv.windows[1]);
+  const registerMulti = multiEnv.handlers.get("linker:register-ai");
+  for (const [idx, client] of ["cursor", "gemini", "opencode"].entries()) {
+    const res = await registerMulti(multiSetupEvt, { ...input, client });
+    assert.equal(res.aiRegistered, true);
+    assert.equal(multiCalls[idx].value, input.token + "\n");
+    assert.deepEqual(Array.from(multiCalls[idx].args.slice(1)), ["--url", origin, "--project", "3", "--client", client]);
+  }
+  const callsBeforeAll = multiCalls.length;
+  const registeredAll = await registerMulti(multiSetupEvt, { ...input, client: "all" });
+  if (registeredAll.aiRegistered) {
+    assert.equal(multiCalls.length, callsBeforeAll + 1);
+    const args = Array.from(multiCalls[callsBeforeAll].args.slice(1));
+    assert.equal(args[0], "--url");
+    assert.equal(args[2], "--project");
+    assert.equal(args[3], "3");
+    assert.equal(args[4], "--client");
+    const chosen = args[5].split(",").filter(Boolean);
+    assert.ok(chosen.length > 0);
+    assert.ok(chosen.every((c) => ["codex", "claude", "cursor", "gemini", "opencode"].includes(c)));
+  } else {
+    assert.ok(typeof registeredAll.error === "string" && registeredAll.error.length > 0);
+    assert.ok(!registeredAll.error.includes(input.token));
+  }
 });
 
 test("setup renderer wires test-connection, restart-app, and detect-node in KO and EN", async () => {
@@ -613,4 +661,87 @@ test("desktop never takes over a password account, even when no owner is set", a
   assert.equal(store.createPersonalOwner("other"), null);
   assert.equal(server.personalCookie(), null);
   assert.equal(store.localSetupStatus().accounts.length, 1);
+});
+
+test("preload forwards detect and repair options and setup renders detected AI tools without overriding default client", async () => {
+  const preloadSrc = readFileSync(new URL("../desktop/preload.cjs", import.meta.url), "utf8");
+  const invoked = [];
+  let exposed;
+  runInNewContext(preloadSrc, {
+    require: (id) => id === "electron" ? {
+      contextBridge: { exposeInMainWorld: (_k, api) => { exposed = api; } },
+      ipcRenderer: { invoke: async (...args) => { invoked.push(args); return { ok: true }; }, on() {} },
+    } : realRequire(id),
+  });
+  await exposed.detectAiTools();
+  await exposed.registerAI({ project: 1, client: "codex", token: "a".repeat(64), sync: true, repo: "shop", rotate: true, detect: true, repair: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(invoked[0])), ["linker:detect-ai-tools"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(invoked[1])), ["linker:register-ai", { project: 1, client: "codex", token: "a".repeat(64), sync: true, repo: "shop", rotate: true, detect: true, repair: true }]);
+
+  const html = readFileSync(new URL("../desktop/setup.html", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../desktop/setup.js", import.meta.url), "utf8");
+  const nodes = new Map();
+  const makeNode = (id) => ({
+    id, attrs: {}, dataset: {}, listeners: {}, children: [], textContent: "", value: id === "ai-client" ? "codex" : "", placeholder: "", disabled: false, hidden: false, checked: false,
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    replaceChildren(...items) { this.children = items; },
+    focus() { document.activeElement = this; },
+    querySelector: () => makeNode("btn"),
+  });
+  const i18nElements = [...html.matchAll(/data-i18n="([^"]+)"/g)].map((m, i) => {
+    const n = makeNode(`i18n-${i}`); n.dataset.i18n = m[1]; return n;
+  });
+  const get = (id) => { if (!nodes.has(id)) nodes.set(id, makeNode(id)); return nodes.get(id); };
+  get("lang-switch").dataset.i18nLabel = "language";
+  get("shared-origin").dataset.i18nPlaceholder = "sharedPlaceholder";
+  const document = {
+    documentElement: { lang: "en" }, body: {}, activeElement: null,
+    getElementById: get,
+    createElement: (tag) => makeNode(tag),
+    querySelectorAll: (sel) => sel === "[data-i18n]" ? i18nElements : [],
+  };
+  document.activeElement = document.body;
+  const linkerSetup = {
+    status: async () => ({ lang: "en", sharedOrigin: "", activeSharedOrigin: null, savedOriginInvalid: false, sharedUnavailable: false, localAvailable: true, needs_owner: false, accounts: [], nodePath: null, userData: "/d" }),
+    detectAiTools: async () => ({
+      tools: [
+        { id: "claude", name: "Claude Code", installed: true, mcpSupported: true },
+        { id: "cursor", name: "Cursor", installed: true, mcpSupported: true },
+        { id: "gemini", name: "Gemini CLI", installed: true, mcpSupported: true },
+        { id: "opencode", name: "OpenCode", installed: true, mcpSupported: true },
+      ],
+    }),
+    onLangChanged() {},
+  };
+  runInNewContext(source, { document, window: { linkerSetup }, FormData: class {} });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(get("ai-client").value, "codex");
+  const currentPills = () => get("ai-detected").children.filter((c) => c.className === "ai-detected-pill");
+  let pills = currentPills();
+  assert.deepEqual(pills.map((p) => p.textContent), ["Claude Code", "Cursor", "Gemini CLI", "OpenCode"]);
+  assert.ok(pills.every((p) => !p.disabled));
+  assert.doesNotMatch(get("ai-detected").children.map((c) => c.textContent).join(" "), /[\uAC00-\uD7A3]/);
+
+  pills[0].listeners.click();
+  assert.equal(get("ai-client").value, "claude");
+  pills = currentPills();
+  assert.equal(pills[0].attrs["aria-pressed"], "true");
+  assert.equal(pills[1].attrs["aria-pressed"], "false");
+
+  pills[1].listeners.click();
+  assert.equal(get("ai-client").value, "cursor");
+  pills = currentPills();
+  assert.equal(pills[1].attrs["aria-pressed"], "true");
+  assert.equal(pills[0].attrs["aria-pressed"], "false");
+
+  pills[2].listeners.click();
+  assert.equal(get("ai-client").value, "gemini");
+  pills = currentPills();
+  assert.equal(pills[2].attrs["aria-pressed"], "true");
+
+  pills[3].listeners.click();
+  assert.equal(get("ai-client").value, "opencode");
+  pills = currentPills();
+  assert.equal(pills[3].attrs["aria-pressed"], "true");
 });

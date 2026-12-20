@@ -7,12 +7,11 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld("linkerFolders", {
     ipcRenderer.on("linker:tray",handler);
     return ()=>ipcRenderer.removeListener("linker:tray",handler);
   },
-  queue: input=>ipcRenderer.invoke("linker:folders","queue",input),
-  usage: input=>ipcRenderer.invoke("linker:folders","usage",input),
-  templates: input=>ipcRenderer.invoke("linker:folders","templates",input),
-  tools: ()=>ipcRenderer.invoke("linker:folders","tools"),
-  cancelTool: id=>ipcRenderer.invoke("linker:folders","cancelTool",id),
-  remote: process.platform==="darwin" ? input=>ipcRenderer.invoke("linker:folders","remote",input) : null,
+  aiTools: ()=>ipcRenderer.invoke("linker:folders","aiTools"),
+  discoverProjects: ()=>ipcRenderer.invoke("linker:folders","discoverProjects"),
+  mcpStatus: id=>ipcRenderer.invoke("linker:folders","mcpStatus",id),
+  mcpConnect: (id,options)=>ipcRenderer.invoke("linker:folders","mcpConnect",id,options),
+  scanMemory: id=>ipcRenderer.invoke("linker:folders","scanMemory",id),
   health: id=>ipcRenderer.invoke("linker:folders","health",id),
   watchOrca: (tick,alert,open) => {
     const update = () => tick();
@@ -30,7 +29,6 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld("linkerFolders", {
   reviewGit: id=>ipcRenderer.invoke("linker:folders","reviewGit",id),
   reviewResult: receipt=>ipcRenderer.invoke("linker:folders","reviewResult",receipt),
   markTurn: (receipt,read) => ipcRenderer.invoke("linker:folders","markTurn",receipt,read),
-  launchOrca: submission => ipcRenderer.invoke("linker:folders","launchOrca",submission),
   replyOrca: (jump,submission,receipt) => ipcRenderer.invoke("linker:folders","replyOrca",jump,submission,receipt),
   openOrca: jump => ipcRenderer.invoke("linker:folders","openOrca",jump),
   agents: () => ipcRenderer.invoke("linker:folders","agents"),

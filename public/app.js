@@ -936,6 +936,7 @@ function clearProject() {
   $("waiting-only").checked = false;
   applyTaskStatus = undefined;
   clearConnections();
+  if ($("nav-handoffs")?.dataset) delete $("nav-handoffs").dataset.emptyPersonal;
   $("project-panel").hidden = true;
   for (const part of ["context", "decisions", "tasks", "connections", "compose", "goal", "current-decisions", "team-status", "next-count", "incoming", "handoffs", "handoff-count"]) $(`project-${part}`).replaceChildren();
   $("project-title").textContent = "";
@@ -1541,7 +1542,13 @@ async function loadProject({ preserveConnections = false, background = false } =
   $("project-title").textContent = context.project.name;
   $("project-error").textContent = "";
   const knowledge = knowledgeViews({ context, tasks, projectForm, boardLink, linkNode, postJson, project,
-    current: () => project === channelId && version === viewVersion && epoch === sessionEpoch });
+    current: () => project === channelId && version === viewVersion && epoch === sessionEpoch,
+    reload: () => loadProject() });
+  if ($("nav-handoffs")?.dataset) {
+    const hasHandoffs = tasks.some((task) => task.entries?.some((entry) => entry.handoff));
+    const isPersonal = $("workspace")?.dataset?.personal === "true";
+    $("nav-handoffs").dataset.emptyPersonal = String(isPersonal && !hasHandoffs && activeView !== "handoffs");
+  }
   const goal = el("section", { className: "card goal-editor" }, [el("h3", { text: t("goal.shared") }),
     projectForm(t("goal.save"), [field(t("goal.body"), context.goal?.body, { name: "body", multiline: true })], "goal", (d) => d, context.goal?.revision ?? 0)]);
   const documentCards = context.documents.map((doc) => {
@@ -1562,7 +1569,7 @@ async function loadProject({ preserveConnections = false, background = false } =
     projectForm(t("document.add"), [field(t("document.newTitle"), "", { name: "title" }), field(t("document.body"), "", { name: "body", multiline: true }),
       ...provenanceFields()], "documents", projectBody),
   ], true);
-  $("project-context").replaceChildren(goal, ...knowledge.memorySummary(), ...knowledge.ruleSummary(), el("div", { className: "view-toolbar" }, [
+  $("project-context").replaceChildren(goal, ...knowledge.memorySummary(), ...knowledge.memoryCandidatesSection(), ...knowledge.ruleSummary(), el("div", { className: "view-toolbar" }, [
     el("h3", { text: t("document.shared") }), documentCreate,
   ]), ...(documentCards.length ? documentCards : [el("p", { className: "empty view-empty", text: t("document.empty") })]));
   const exportLinks = [["md", "Markdown"], ["json", "JSON"]].map(([extension, label]) => {
@@ -1791,8 +1798,40 @@ $("work-handoffs-summary").addEventListener("click", (event) => {
 $("lang-ko").addEventListener("click", () => setLang("ko"));
 $("lang-en").addEventListener("click", () => setLang("en"));
 
+const THEME_KEY = "linker-theme";
+function readThemePref() {
+  try {
+    return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
+  } catch {
+    return "dark";
+  }
+}
+function syncThemeControl() {
+  const toggle = $("theme-toggle");
+  if (!toggle) return;
+  const theme = document.documentElement?.dataset?.theme === "light" ? "light" : "dark";
+  const label = t(theme === "light" ? "theme.dark" : "theme.light");
+  toggle.setAttribute("aria-pressed", String(theme === "light"));
+  toggle.setAttribute("aria-label", label);
+  toggle.title = label;
+}
+function applyTheme(theme, { persist = true } = {}) {
+  const next = theme === "light" ? "light" : "dark";
+  if (document.documentElement?.dataset) document.documentElement.dataset.theme = next;
+  if (persist) {
+    try { localStorage.setItem(THEME_KEY, next); } catch {}
+  }
+  syncThemeControl();
+}
+applyTheme(readThemePref(), { persist: false });
+$("theme-toggle")?.addEventListener("click", () => {
+  const current = document.documentElement?.dataset?.theme === "light" ? "light" : "dark";
+  applyTheme(current === "light" ? "dark" : "light");
+});
+
 onLangChange(() => {
   applyStaticTranslations();
+  syncThemeControl();
   drafts.refreshLanguage();
   for (const id of ["login-error", "channel", "project-status", "chat-status", "search-status",
     "log", "search-results", "thread-actions", "project-connections"]) {

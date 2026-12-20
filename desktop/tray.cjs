@@ -23,9 +23,7 @@ function createTray({root,lang,select}) {
     tray.setContextMenu(Menu.buildFromTemplate([
       {label:summary,enabled:false},
       action(t("인박스","Inbox"),"inbox"),
-      action(t("새 작업 맡기기…","New Orca task…"),"launch"),
-      action(t("작업 대기열","Task queue"),"queue"),
-      action(t("에이전트","Agents"),"agents"),
+      action(t("AI 도구 · 연결","AI tools"),"agents"),
       ...waiting.slice(0,6).map(a=>a.canReply && a.jump
         ? action(t("답변 · ","Reply · ")+(a.title || a.agent).slice(0,54),"reply",{jump:a.jump,title:a.title})
         : action((a.title || a.agent || "Orca").slice(0,54),"inbox")),

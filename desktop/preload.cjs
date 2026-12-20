@@ -13,7 +13,8 @@ contextBridge.exposeInMainWorld("linkerSetup", Object.freeze({
   testConnection: (origin) => ipcRenderer.invoke("linker:test-connection", origin),
   relaunch: () => ipcRenderer.invoke("linker:relaunch"),
   chooseProject: () => ipcRenderer.invoke("linker:choose-project"),
-  registerAI: ({ project, client, token, sync, repo, rotate }) =>
-    ipcRenderer.invoke("linker:register-ai", { project, client, token, sync, repo, rotate }),
+  detectAiTools: () => ipcRenderer.invoke("linker:detect-ai-tools"),
+  registerAI: ({ project, client, token, sync, repo, rotate, detect, repair }) =>
+    ipcRenderer.invoke("linker:register-ai", { project, client, token, sync, repo, rotate, detect, repair }),
   finish: () => ipcRenderer.invoke("linker:finish-setup")
 }));

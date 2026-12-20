@@ -1,6 +1,7 @@
 import { taskTargets } from "./github-links.js";
+import { containsSecret, extractProjectCandidates, fingerprintCandidate } from "./memory-candidates.js";
 
-export function projectKnowledge({ db, all, decode, visible, contextItem, checkRevision, fail, approver, human }, decisions) {
+export function projectKnowledge({ db, all, decode, visible, contextItem, checkRevision, fail, approver, human }, decisions, documents) {
   const canRead = (p, kind, id) => !p.connection || p.connection[kind + "_ids"].includes(id);
   function pins(p, kind) {
     const table = kind === "rule" ? "project_rules" : "project_memories";
@@ -149,7 +150,76 @@ export function projectKnowledge({ db, all, decode, visible, contextItem, checkR
           latest_result: result ? contextItem("task_entry", result) : null, github: github(p, other, history) });
       }) };
   }
-  return { rules, memory, brief, decisionIds, affected, github, actions: {
-    set_rule: setPin.bind(null, "rule"), set_memory: setPin.bind(null, "memory"), prepare_github: checkTarget, save_github: saveGithub,
+  function memoryCandidates(p) {
+    return db.prepare("SELECT * FROM project_memory_candidates WHERE project_id=? AND status='pending' ORDER BY id DESC")
+      .all(p.projectId).map((row) => contextItem("memory_candidate", row));
+  }
+
+  function listMemoryCandidates(p) {
+    human(p);
+    return { candidates: memoryCandidates(p) };
+  }
+
+  function scanMemoryCandidates(p, a, meta) {
+    human(p);
+    const [time] = meta;
+    const tasks = all("project_tasks", p.projectId).map((row) => ({ ...decode(row), entries: [] }));
+    const byId = new Map(tasks.map((row) => [row.id, row]));
+    for (const entry of db.prepare("SELECT * FROM project_task_entries WHERE project_id=? ORDER BY id").all(p.projectId)) {
+      byId.get(entry.task_id)?.entries.push(decode(entry));
+    }
+    const docs = all("project_documents", p.projectId).map(decode);
+    const decs = all("project_decisions", p.projectId).map(decode);
+    const pinnedDocIds = pins(p, "memory").filter((pin) => pin.enabled).map((pin) => pin.document_id);
+    const dbCandidates = extractProjectCandidates({
+      tasks,
+      documents: docs,
+      decisions: decs,
+      pinnedDocIds,
+      lang: a.lang || "ko",
+    });
+    const insert = db.prepare(`INSERT OR IGNORE INTO project_memory_candidates
+      (project_id, fingerprint, category, source, title, body, status, revision, created_at, updated_at, updated_by)
+      VALUES (?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?)`);
+    let added = 0;
+    for (const item of [...dbCandidates, ...(a.local_candidates ?? [])]) {
+      const title = item.title?.trim().slice(0, 200);
+      const body = item.body?.trim().slice(0, 2000);
+      const source = item.source?.trim().slice(0, 200);
+      if (!title || !body || !source) continue;
+      if (containsSecret(title) || containsSecret(body) || containsSecret(source)) continue;
+      const fp = fingerprintCandidate({ category: item.category, title, source });
+      added += insert.run(p.projectId, fp, item.category, source, title, body, time, ...meta).changes;
+    }
+    return { added, candidates: memoryCandidates(p) };
+  }
+
+  function resolveMemoryCandidate(p, a, meta) {
+    human(p);
+    const row = visible(p, "project_memory_candidates", a.id);
+    if (row.status !== "pending") fail(409, "대기 중인 기억 후보가 아닙니다.");
+    checkRevision(row, a.expected_revision);
+    if (a.decision === "dismiss") {
+      const updated = db.prepare(`UPDATE project_memory_candidates
+        SET status='dismissed', revision=revision+1, updated_at=?, updated_by=? WHERE id=? RETURNING *`)
+        .get(...meta, row.id);
+      return { candidate: contextItem("memory_candidate", updated) };
+    }
+    approver(p);
+    const title = (a.title ?? row.title).trim();
+    const body = (a.body ?? row.body).trim();
+    if (!title || !body) fail(400, "입력 형식이 맞지 않습니다.");
+    const doc = documents.save_document(p, { title, body });
+    const pin = setPin("memory", p, { id: doc.id, document_revision: doc.revision, enabled: true, expected_revision: 0 }, meta);
+    const updated = db.prepare(`UPDATE project_memory_candidates
+      SET status='approved', document_id=?, revision=revision+1, updated_at=?, updated_by=? WHERE id=? RETURNING *`)
+      .get(doc.id, ...meta, row.id);
+    return { candidate: contextItem("memory_candidate", updated), document: doc, pin };
+  }
+
+  return { rules, memory, memoryCandidates, brief, decisionIds, affected, github, actions: {
+    set_rule: setPin.bind(null, "rule"), set_memory: setPin.bind(null, "memory"),
+    list_memory_candidates: listMemoryCandidates, scan_memory_candidates: scanMemoryCandidates, resolve_memory_candidate: resolveMemoryCandidate,
+    prepare_github: checkTarget, save_github: saveGithub,
   } };
 }

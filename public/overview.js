@@ -160,9 +160,12 @@ export function renderOverview({ context, sortedDecisions, tasks, requestUI, fol
   $("project-goal").replaceChildren(el("p", { className: "shared-text", text: goal ? goal : t("goal.empty") }),
     boardLink("work-context", t("goal.view")));
   const approved = sortedDecisions.filter((row) => row.status === "approved");
+  const candidatesCount = context.memory_candidates?.length ?? 0;
   $("project-current-decisions").replaceChildren(approved.length ? el("ul", { className: "overview-list" }, approved.map((row) => el("li", {}, [
     boardLink(`project-decision-${row.id}`, row.title), el("p", { className: "meta", text: t("decision.assigneeLabel", { name: assigneeName(row.assignee_account_id) }) }),
-  ]))) : el("p", { className: "empty", text: t("decision.noApproved") }), boardLink("work-decisions", t("decision.history")));
+  ]))) : el("p", { className: "empty", text: t("decision.noApproved") }),
+  boardLink("work-decisions", t("decision.history")),
+  ...(candidatesCount > 0 ? [boardLink("work-context", t("memory.candidatesCount", { count: candidatesCount }))] : []));
   renderTeamStatus(context, tasks, assigneeName, accountId, boardLink);
   renderMyNext(requestUI, tasks, handoffs, followupsByHandoff, assigneeName, accountId, boardLink);
   renderTeamHandoffs(handoffs, followupsByHandoff, assigneeName, boardLink, waitingHandoffs);

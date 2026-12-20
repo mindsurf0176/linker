@@ -1,7 +1,7 @@
 import { el, shortDate, statusLabel } from "./dom.js";
-import { t } from "./i18n.js";
+import { getLang, t } from "./i18n.js";
 
-export function knowledgeViews({ context, tasks, projectForm, boardLink, linkNode, postJson, project, current }) {
+export function knowledgeViews({ context, tasks, projectForm, boardLink, linkNode, postJson, project, current, reload }) {
   const memory = context.project_memory ?? { notes: [], decisions: [] };
   const pins = new Map(memory.notes.map(({ pin }) => [pin.document_id, pin]));
   function memorySummary() {
@@ -54,12 +54,16 @@ export function knowledgeViews({ context, tasks, projectForm, boardLink, linkNod
       [], "documents/" + doc.id + "/memory", () => ({ enabled, document_revision: doc.revision }), pin?.revision ?? 0, null);
     const toggle = enabled => projectForm(t(!enabled ? "rule.remove" : rule?.enabled ? "rule.renew" : "rule.add"),
       [], "documents/" + doc.id + "/rule", () => ({ enabled, document_revision: doc.revision }), rule?.revision ?? 0, null);
-    return [el("div", { className: "rule-controls" }, [
-      el("p", { className: "meta", text: t("memory.explain") }),
-      ...(!pin?.active ? [remember(true)] : []), ...(pin?.enabled ? [remember(false)] : []),
-      el("p", { className: "meta", text: t("rule.explain") }),
-      ...(!rule?.active ? [toggle(true)] : []), ...(rule?.enabled ? [toggle(false)] : []),
-    ])];
+    return [
+      el("div", { className: "rule-controls" }, [
+        el("p", { className: "meta", text: t("rule.explain") }),
+        ...(!rule?.active ? [toggle(true)] : []), ...(rule?.enabled ? [toggle(false)] : []),
+      ]),
+      el("div", { className: "memory-controls" }, [
+        el("p", { className: "meta", text: t("memory.explain") }),
+        ...(!pin?.active ? [remember(true)] : []), ...(pin?.enabled ? [remember(false)] : []),
+      ]),
+    ];
   }
   function ruleSummary() {
     const marked = context.documents.filter(doc => rules.get(doc.id)?.enabled);
@@ -145,5 +149,119 @@ export function knowledgeViews({ context, tasks, projectForm, boardLink, linkNod
       el("ul", { className: "overview-list" }, rows),
     ])];
   }
-  return { memorySummary, ruleBadge, ruleControls, ruleSummary, impact, changes, alerts, overview, github };
+  function memoryCandidatesSection() {
+    const candidates = context.memory_candidates;
+    if (!Array.isArray(candidates)) return [];
+    const canApprove = ["owner", "approver"].includes(context.role);
+    const statusLine = el("p", { className: "meta" });
+    statusLine.setAttribute("role", "status");
+    const scanBtn = el("button", { text: t("memory.scan") });
+    scanBtn.type = "button";
+    scanBtn.addEventListener("click", async () => {
+      if (!current() || scanBtn.disabled) return;
+      scanBtn.disabled = true;
+      scanBtn.textContent = t("memory.scanning");
+      statusLine.textContent = "";
+      try {
+        const local = await globalThis.window?.linkerFolders?.scanMemory?.(project).catch(() => ({ candidates: [] }));
+        const localCandidates = Array.isArray(local?.candidates) ? local.candidates : [];
+        const res = await postJson(`/api/projects/${project}/memory-candidates/scan`, {
+          lang: getLang(),
+          ...(localCandidates.length ? { local_candidates: localCandidates } : {}),
+        });
+        if (!current()) return;
+        if (res.added > 0 && typeof reload === "function") {
+          await reload();
+          return;
+        }
+        statusLine.textContent = res.added > 0 ? t("memory.scanResult", { added: res.added }) : t("memory.scanNone");
+      } catch (err) {
+        if (current()) statusLine.textContent = err.message;
+      } finally {
+        if (scanBtn.isConnected) {
+          scanBtn.disabled = false;
+          scanBtn.textContent = t("memory.scan");
+        }
+      }
+    });
+
+    const cards = candidates.map((candidate) => {
+      const card = el("article", { className: "card candidate-card" });
+      const errLine = el("p", { className: "form-error" });
+      errLine.setAttribute("role", "status");
+      card.append(
+        el("div", { className: "candidate-head" }, [
+          el("span", { className: "status-tag status-pending", text: t("memory.cat." + candidate.category) }),
+          el("span", { className: "meta", text: candidate.source }),
+        ]),
+        el("h4", { text: candidate.title }),
+        el("p", { className: "shared-text", text: candidate.body }),
+      );
+
+      let pendingApproveKey;
+      let pendingDismissKey;
+      const act = async (decision, customTitle, customBody, triggerBtn) => {
+        if (!current() || triggerBtn.disabled) return;
+        triggerBtn.disabled = true;
+        errLine.textContent = "";
+        const key = decision === "approve" ? (pendingApproveKey ??= crypto.randomUUID()) : (pendingDismissKey ??= crypto.randomUUID());
+        try {
+          await postJson(`/api/projects/${project}/memory-candidates/${candidate.id}/resolve`, {
+            request_key: key,
+            expected_revision: candidate.revision,
+            decision,
+            ...(customTitle !== undefined ? { title: customTitle } : {}),
+            ...(customBody !== undefined ? { body: customBody } : {}),
+          });
+          if (current() && typeof reload === "function") await reload();
+        } catch (err) {
+          if (current()) {
+            errLine.textContent = err.message;
+            triggerBtn.disabled = false;
+          }
+        }
+      };
+
+      const actionButtons = [];
+      if (canApprove) {
+        const approveBtn = el("button", { className: "approve", text: t("memory.approvePin") });
+        approveBtn.type = "button";
+        approveBtn.addEventListener("click", () => act("approve", undefined, undefined, approveBtn));
+        actionButtons.push(approveBtn);
+      }
+      const dismissBtn = el("button", { className: "reject", text: t("memory.dismiss") });
+      dismissBtn.type = "button";
+      dismissBtn.addEventListener("click", () => act("dismiss", undefined, undefined, dismissBtn));
+      actionButtons.push(dismissBtn);
+      card.append(el("div", { className: "candidate-actions" }, actionButtons));
+
+      if (canApprove) {
+        const titleInput = el("input");
+        titleInput.value = candidate.title;
+        titleInput.maxLength = 200;
+        const bodyInput = el("textarea");
+        bodyInput.value = candidate.body;
+        bodyInput.maxLength = 4000;
+        const saveBtn = el("button", { className: "approve", text: t("memory.approvePin") });
+        saveBtn.type = "button";
+        saveBtn.addEventListener("click", () => act("approve", titleInput.value, bodyInput.value, saveBtn));
+        const editBox = el("div", { className: "candidate-edit-box" }, [
+          el("label", {}, [el("span", { text: t("memory.titleField") }), titleInput]),
+          el("label", {}, [el("span", { text: t("memory.bodyField") }), bodyInput]),
+          saveBtn,
+        ]);
+        card.append(el("details", { className: "candidate-edit" }, [el("summary", { text: t("memory.editApprove") }), editBox]));
+      }
+      card.append(errLine);
+      return card;
+    });
+
+    return [el("section", { className: "knowledge-section memory-candidates" }, [
+      el("div", { className: "view-toolbar" }, [el("h3", { text: t("memory.candidatesHeading") }), scanBtn]),
+      el("p", { className: "meta", text: t("memory.candidatesHelp") }),
+      statusLine,
+      ...(cards.length ? cards : [el("p", { className: "meta", text: t("memory.candidatesEmpty") })]),
+    ])];
+  }
+  return { memorySummary, memoryCandidatesSection, ruleBadge, ruleControls, ruleSummary, impact, changes, alerts, overview, github };
 }

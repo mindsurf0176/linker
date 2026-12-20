@@ -7,10 +7,16 @@ import { PassThrough } from "node:stream";
 import { openStore } from "../src/store.js";
 import { hashPassword } from "../src/team-auth.js";
 import { startWeb } from "../src/web.js";
+import * as nodeFs from "node:fs";
+import * as nodeOs from "node:os";
+import * as nodePath from "node:path";
+import * as nodeStream from "node:stream";
+import * as nodeUrl from "node:url";
 import {
   buildClientCommands,
   ConnectError,
   defaultTokenFile,
+  parseClientSelection,
   parseConnectArgs,
   registerClient,
   runConnectCli,
@@ -398,4 +404,136 @@ test("Git observation needs an explicit root and repo ID and stays out of projec
     assert.equal(command.expected.env.LINKER_GIT_ROOT, process.cwd());
     assert.equal(command.expected.env.LINKER_REPO_ID, "app");
   }
+});
+
+test("parseClientSelection supports single, comma-separated, both, all, print, and rejects invalid values", () => {
+  assert.deepEqual(parseClientSelection("codex"), ["codex"]);
+  assert.deepEqual(parseClientSelection("claude"), ["claude"]);
+  assert.deepEqual(parseClientSelection("cursor"), ["cursor"]);
+  assert.deepEqual(parseClientSelection("gemini"), ["gemini"]);
+  assert.deepEqual(parseClientSelection("opencode"), ["opencode"]);
+  assert.deepEqual(parseClientSelection("both"), ["codex", "claude"]);
+  assert.deepEqual(parseClientSelection("all"), ["codex", "claude", "cursor", "gemini", "opencode"]);
+  assert.deepEqual(parseClientSelection("print"), ["codex", "claude", "cursor", "gemini", "opencode"]);
+  assert.deepEqual(parseClientSelection("cursor,gemini,opencode"), ["cursor", "gemini", "opencode"]);
+  assert.deepEqual(parseClientSelection(" codex , cursor , codex "), ["codex", "cursor"]);
+  assert.equal(parseClientSelection(""), null);
+  assert.equal(parseClientSelection(null), null);
+  assert.equal(parseClientSelection(undefined), null);
+  assert.equal(parseClientSelection("unknown"), null);
+  assert.equal(parseClientSelection("codex,unknown"), null);
+  assert.equal(parseClientSelection(","), null);
+});
+
+test("runConnectCli rolls back new and repaired file client configs when a subsequent client fails", async (t) => {
+  const sandbox = nodeFs.mkdtempSync(nodePath.join(nodeFs.realpathSync(nodeOs.tmpdir()), "linker-tc-rollback-"));
+  const store = openStore(nodePath.join(sandbox, "rb.db"), undefined, { mode: "team" });
+  const server = await startWeb({ store, port: 0, runtimeVerifier: "f".repeat(64) });
+  t.after(async () => {
+    await server.stop();
+    store.close();
+    nodeFs.rmSync(sandbox, { recursive: true, force: true });
+  });
+
+  const alice = store.createAccount({ username: "alice", passwordHash: await hashPassword("synthetic-passphrase") });
+  store.initializeOwner("alice");
+  const issued = store.projectRequest({ accountId: alice.id }, 1, "issue_connection", {
+    request_key: "rb-k1",
+    label: "rollback-e2e",
+    document_ids: [],
+    decision_ids: [],
+    expires_at: new Date(Date.now() + 3600000).toISOString(),
+  });
+  const runtime = nodePath.join(sandbox, "runtime.json");
+  nodeFs.writeFileSync(runtime, JSON.stringify({
+    base_url: `http://127.0.0.1:${server.address().port}`,
+    verifier: "f".repeat(64),
+  }), { mode: 0o600 });
+  const mcpPath = nodeUrl.fileURLToPath(new URL("../src/team-mcp.js", import.meta.url));
+
+  const cursorDir = nodePath.join(sandbox, ".cursor");
+  nodeFs.mkdirSync(cursorDir, { recursive: true });
+  const mcpJsonPath = nodePath.join(cursorDir, "mcp.json");
+  nodeFs.writeFileSync(mcpJsonPath, JSON.stringify({ mcpServers: { keepMe: { command: "node", args: ["keep.js"] } } }, null, 2));
+
+  const env = { CURSOR_CONFIG_DIR: cursorDir };
+  const failingCodexExec = (bin, args, _opts, cb) => {
+    if (nodePath.basename(bin).startsWith("codex") && args[0] === "mcp" && args[1] === "get") {
+      cb(Object.assign(new Error("absent"), { code: 1 }), "", `Error: No MCP server named '${args[2]}' found.\n`);
+      return;
+    }
+    if (nodePath.basename(bin).startsWith("codex") && args[0] === "mcp" && args[1] === "add") {
+      cb(Object.assign(new Error("codex add boom"), { code: 1 }), "", "codex add failed\n");
+      return;
+    }
+    cb(null, "", "");
+  };
+  const makeStdin = (s) => {
+    const stream = new nodeStream.PassThrough();
+    stream.end(s);
+    return stream;
+  };
+  const makeOut = () => new nodeStream.Writable({ write(_c, _e, cb) { cb(); } });
+
+  await assert.rejects(() => runConnectCli([
+    "--runtime-file", runtime,
+    "--project", "1",
+    "--client", "cursor,codex",
+    "--token-file", nodePath.join(sandbox, "t1.txt"),
+  ], {
+    home: sandbox,
+    env,
+    nodePath: process.execPath,
+    mcpPath,
+    stdin: makeStdin(issued.token + "\n"),
+    stdout: makeOut(),
+    stderr: makeOut(),
+    execFile: failingCodexExec,
+  }), { code: "REGISTER_FAILED" });
+
+  const afterFreshRollback = JSON.parse(nodeFs.readFileSync(mcpJsonPath, "utf8"));
+  assert.deepEqual(afterFreshRollback, { mcpServers: { keepMe: { command: "node", args: ["keep.js"] } } });
+
+  // Now put a drifted default-named entry, run --repair on cursor,codex, and verify rollback restores prior drifted entry
+  const tokenFile2 = nodePath.join(sandbox, "t2.txt");
+  const expectedName = buildClientCommands({
+    client: "cursor",
+    runtimeFile: runtime,
+    projectId: 1,
+    tokenFile: tokenFile2,
+    nodePath: process.execPath,
+    mcpPath,
+  }).cursor.expected.name;
+  const driftedEntry = {
+    command: "/old/node",
+    args: [mcpPath],
+    env: { LINKER_PROJECT_ID: "1", OLD: "1" },
+  };
+  nodeFs.writeFileSync(mcpJsonPath, JSON.stringify({
+    mcpServers: {
+      keepMe: { command: "node", args: ["keep.js"] },
+      [expectedName]: driftedEntry,
+    },
+  }, null, 2));
+
+  await assert.rejects(() => runConnectCli([
+    "--runtime-file", runtime,
+    "--project", "1",
+    "--client", "cursor,codex",
+    "--repair",
+    "--token-file", tokenFile2,
+  ], {
+    home: sandbox,
+    env,
+    nodePath: process.execPath,
+    mcpPath,
+    stdin: makeStdin(issued.token + "\n"),
+    stdout: makeOut(),
+    stderr: makeOut(),
+    execFile: failingCodexExec,
+  }), { code: "REGISTER_FAILED" });
+
+  const afterRepairRollback = JSON.parse(nodeFs.readFileSync(mcpJsonPath, "utf8"));
+  assert.deepEqual(afterRepairRollback.mcpServers.keepMe, { command: "node", args: ["keep.js"] });
+  assert.deepEqual(afterRepairRollback.mcpServers[expectedName], driftedEntry);
 });

@@ -9,7 +9,7 @@ async function main() {
   const { registrations } = await runConnectCli(process.argv.slice(2), {
     requireClients: true, stdout: sink, stderr: sink,
   });
-  if (!registrations?.length || registrations.some(r => !["registered", "reused"].includes(r.status))) throw new Error();
+  if (!registrations?.length || registrations.some(r => !["registered", "reused", "repaired"].includes(r.status))) throw new Error();
   process.stdout.write("registered");
 }
 main().catch(error => {

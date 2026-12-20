@@ -1,12 +1,10 @@
-import { launchComposer } from "./orca-launch.js";
 import { replyComposer } from "./orca-reply.js";
 import { $, el, shortDate } from "./dom.js";
 import { t } from "./i18n.js";
 
-export function orcaPanel({listen,showDirect,channels,current,view,more,onStatus}) {
+export function orcaPanel({listen,channels,current,view,onStatus}) {
   const api = window.linkerFolders;
   if (!api?.agents) return;
-  const launcher=launchComposer({api,channels,current,view,more,refresh});
   const active = new Map();
   const composer = replyComposer(api,channels,jump=>active.get(jump)?.());
   const panel = el("section",{className:"personal-section"});
@@ -15,12 +13,9 @@ export function orcaPanel({listen,showDirect,channels,current,view,more,onStatus
   const heading = el("h3");
   const clock = el("span",{className:"meta"});
   const list = el("div");
-  const link = el("button",{className:"personal-more"});
-  link.type = "button";
-  listen(link,"click",more);
   const message = el("p",{className:"orca-message"});
   message.setAttribute("role","status");
-  panel.append(el("div",{className:"folder-heading"},[heading,clock,link]),message,list);
+  panel.append(el("div",{className:"folder-heading"},[heading,clock]),message,list);
   let revision = 0, previous;
 
   let opening = false;
@@ -54,15 +49,13 @@ export function orcaPanel({listen,showDirect,channels,current,view,more,onStatus
     if (previous===key) return;
     previous = key;
     heading.textContent = t("orca.title");
-    link.hidden = full;
-    link.textContent = t("orca.all");
     const rows = shown.map(a=>{
       const title = el("span",{text:a.title || a.agent || "Orca"});
       title.title = title.textContent;
       const detail = [!project && projects.get(a.project),a.title && a.agent,a.updatedAt && shortDate(a.updatedAt).textContent].filter(Boolean).join(" · ");
-      const row = el(a.jump || a.direct && a.receipt ? "button" : "div",{className:"personal-row orca-row"},[
+      const row = el(a.jump ? "button" : "div",{className:"personal-row orca-row"},[
         el("span",{className:"personal-copy"},[title,el("span",{className:"meta",text:detail})]),
-        el("span",{className:"orca-state",text:t(a.error?"tools.failure":"orca."+a.state)})
+        el("span",{className:"orca-state",text:t("orca."+a.state)})
       ]);
       if (a.jump) {
         row.type = "button";
@@ -73,19 +66,7 @@ export function orcaPanel({listen,showDirect,channels,current,view,more,onStatus
         row.append(arrow);
         row.addEventListener("click",()=>jumpTo(row,a.jump));
       }
-      row.dataset.state = a.error?"blocked":a.state;
-      if (a.direct && a.receipt) row.onclick=()=>showDirect(a.direct);
-      if (a.direct && !a.receipt) {
-        const stop=el("button",{className:"tool-stop",text:t("tools.stop")});
-        stop.onclick=async()=>{
-          if (!confirm(t("tools.stopAsk"))) return;
-          stop.disabled=true;
-          const result=await api.cancelTool(a.direct).catch(()=>null);
-          if (!result?.ok) stop.disabled=false;
-          await refresh();
-        };
-        return el("div",{className:"orca-actions"},[row,stop]);
-      }
+      row.dataset.state = a.state;
       if (a.canReply && a.jump) return el("div",{className:"orca-actions"},[
         row,composer.button(a.jump,title.textContent)
       ]);
@@ -142,8 +123,7 @@ export function orcaPanel({listen,showDirect,channels,current,view,more,onStatus
     return open;
   }
   const unsubscribe = api.watchOrca(tick,showAlert,data=>showAlert(data)());
-  return {jumpTo,revise:composer.compose,independent:launcher.show,reply:composer.button,refresh:()=>{launcher.layout();return refresh(true);},destroy(){
-    launcher.destroy();
+  return {jumpTo,revise:composer.compose,reply:composer.button,refresh:()=>refresh(true),destroy(){
     ++revision;
     unsubscribe();
     composer.destroy();

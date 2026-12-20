@@ -3,10 +3,10 @@ const messages = {
     gitError: "Git 공유에는 --git-root로 저장소 루트 절대 경로와 --repo-id를 지정하세요. Git 설치를 확인하고 Claude local 또는 user 범위를 사용하세요.",
     usage:
       "사용법:\n" +
-      "  npm run team:connect -- (--url <서버 주소> | --runtime-file <절대 경로>) --project <번호> [--client codex|claude|both|print]\n" +
+      "  npm run team:connect -- (--url <서버 주소> | --runtime-file <절대 경로>) --project <번호> [--client codex|claude|cursor|gemini|opencode|both|all|print]\n" +
       "                          [--name <이름>] [--token-file <절대 경로>] [--ca <인증서 경로>]\n" +
       "                          [--claude-scope local|user|project] [--cwd <폴더>] [--lang ko|en]\n" +
-      "                          [--git-root <path> --repo-id <id> [--auto-detect]] [--force] [--print-only]\n" +
+      "                          [--git-root <path> --repo-id <id> [--auto-detect]] [--force] [--repair] [--print-only]\n" +
       "  npm run team:connect -- verify (--url <서버 주소> | --runtime-file <절대 경로>) --project <번호> --token-file <절대 경로>\n" +
       "                                 [--ca <인증서 경로>] [--lang ko|en]\n\n" +
       "보안상 --token 인수는 받지 않습니다. 연결 토큰(64자리 16진수)은 프롬프트나 표준 입력으로 전달하세요.",
@@ -24,7 +24,7 @@ const messages = {
     invalidUrl: "로컬 HTTP(http://127.0.0.1[:포트]) 또는 공유 HTTPS(https://호스트[:포트])의 정확한 origin만 지정하세요. 경로·쿼리·자격증명은 넣지 않습니다.",
     missingProject: "--project에 양의 정수 프로젝트 번호를 지정하세요.",
     invalidProject: "프로젝트 번호는 양의 정수여야 합니다.",
-    invalidClient: "--client는 codex, claude, both, print 중 하나여야 합니다.",
+    invalidClient: "--client는 codex, claude, cursor, gemini, opencode(쉼표 구분 가능), both, all, print 중 하나여야 합니다.",
     invalidName: "--name은 1~64자의 영문, 숫자, -, _만 사용할 수 있습니다.",
     invalidClaudeScope: "--claude-scope는 local, user, project 중 하나여야 합니다.",
     missingTokenFile: "verify 명령에는 --token-file <절대 경로>가 필요합니다.",
@@ -53,6 +53,7 @@ const messages = {
     connectScopeLine: "허가 범위: 문서 {documents}건 · 결정 {decisions}건 (원채팅·개인 초안 제외)",
     connectTokenFileLine: "토큰 파일(0600): {tokenFile}",
     connectClientRegistered: "{client}: MCP 서버 '{name}' 등록 완료",
+    connectClientRepaired: "{client}: MCP 서버 '{name}' 자동 복구 완료",
     connectManualHeading: "{client} 수동 등록 명령:",
     connectVerifyHint: "언제든 다시 확인하려면 실행: {command}",
   },
@@ -60,10 +61,10 @@ const messages = {
     gitError: "Git sharing requires Git, an absolute repository root (--git-root), a --repo-id, and local or user scope for Claude.",
     usage:
       "Usage:\n" +
-      "  npm run team:connect -- (--url <server-origin> | --runtime-file <abs-path>) --project <id> [--client codex|claude|both|print]\n" +
+      "  npm run team:connect -- (--url <server-origin> | --runtime-file <abs-path>) --project <id> [--client codex|claude|cursor|gemini|opencode|both|all|print]\n" +
       "                          [--name <server-name>] [--token-file <abs-path>] [--ca <cert-path>]\n" +
       "                          [--claude-scope local|user|project] [--cwd <dir>] [--lang ko|en]\n" +
-      "                          [--git-root <path> --repo-id <id> [--auto-detect]] [--force] [--print-only]\n" +
+      "                          [--git-root <path> --repo-id <id> [--auto-detect]] [--force] [--repair] [--print-only]\n" +
       "  npm run team:connect -- verify (--url <server-origin> | --runtime-file <abs-path>) --project <id> --token-file <abs-path>\n" +
       "                                 [--ca <cert-path>] [--lang ko|en]\n\n" +
       "For security, --token is rejected on the command line. Provide the 64-hex secret via the hidden prompt or stdin.",
@@ -81,7 +82,7 @@ const messages = {
     invalidUrl: "Specify an exact local HTTP (http://127.0.0.1[:port]) or shared HTTPS (https://host[:port]) origin without path, query, fragment, or credentials.",
     missingProject: "Specify a positive integer project ID with --project.",
     invalidProject: "Project ID must be a positive integer.",
-    invalidClient: "--client must be one of codex, claude, both, or print.",
+    invalidClient: "--client must be codex, claude, cursor, gemini, opencode (comma-separated allowed), both, all, or print.",
     invalidName: "--name must be 1 to 64 characters of letters, numbers, -, or _.",
     invalidClaudeScope: "--claude-scope must be one of local, user, or project.",
     missingTokenFile: "The verify command requires --token-file <absolute-path>.",
@@ -110,6 +111,7 @@ const messages = {
     connectScopeLine: "Scope: {documents} documents · {decisions} decisions (raw chat and private drafts excluded)",
     connectTokenFileLine: "Token file (0600): {tokenFile}",
     connectClientRegistered: "{client}: Registered MCP server '{name}'",
+    connectClientRepaired: "{client}: Repaired MCP server '{name}'",
     connectManualHeading: "Manual command for {client}:",
     connectVerifyHint: "Re-verify anytime with: {command}",
   },

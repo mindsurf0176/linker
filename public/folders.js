@@ -137,7 +137,7 @@ export function folderPanel({listen, changed, onFolders, channels, current, view
     }
     signature = undefined;
     panel.hidden = true;
-    if (mode !== "home" && mode !== "history" && mode !== "inbox") return;
+    if (mode !== "home" && mode !== "review" && mode !== "inbox") return;
     const history = $("folder-history");
     const items = [];
     const projects = channels();
@@ -163,7 +163,7 @@ export function folderPanel({listen, changed, onFolders, channels, current, view
       }
     }
     if (isCurrent()) onFolders(items);
-    if (mode==="history" && history && isCurrent()) {
+    if (mode==="review" && history && isCurrent()) {
       const key = JSON.stringify(items);
       if (history.dataset.key === key) return;
       history.dataset.key = key;

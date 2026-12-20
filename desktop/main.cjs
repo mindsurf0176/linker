@@ -1,4 +1,4 @@
-const { isTlsError, isSupportedNodeVersion } = require("../src/connection-policy.cjs");
+const { isTlsError, isSupportedNodeVersion, parseClientSelection } = require("../src/connection-policy.cjs");
 const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, shell } = require("electron");
 const fs = require("node:fs/promises");
 const https = require("node:https");
@@ -19,7 +19,7 @@ let settings = {}, origin, stopping = false, readyToQuit = false, setupBusy = fa
 let quitRequested = false;
 let activeSharedOrigin = null, sharedUnavailable = false, savedOriginInvalid = false;
 let settingsWrite = Promise.resolve();
-let updater, tasksBusy=()=>false;
+let updater;
 let projectFolder = null, registeringAI = false;
 const currentLang = () => detectDesktopLang(settings.lang, app, process.env);
 const t = (key, vars) => td(currentLang(), key, vars);
@@ -97,10 +97,6 @@ async function launch() {
   try {
     const loaded = JSON.parse(await fs.readFile(settingsFile, "utf8"));
     if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) throw new Error("settings");
-    if (Array.isArray(loaded.templates)) settings.templates=loaded.templates;
-    if (Array.isArray(loaded.directJobs)) settings.directJobs=loaded.directJobs;
-    if (loaded.usage?.records) settings.usage=loaded.usage;
-    if (Array.isArray(loaded.queue?.jobs)) settings.queue=loaded.queue;
     if (Array.isArray(loaded.readTurns)) settings.readTurns=loaded.readTurns.filter(id=>/^[a-f0-9]{64}$/.test(id)).slice(-2000);
     if (Array.isArray(loaded.reviewStarts)) settings.reviewStarts=loaded.reviewStarts.slice(-80);
     if (loaded.orcaAlerts === false) settings.orcaAlerts = false;
@@ -118,8 +114,7 @@ async function launch() {
   if (app.isPackaged && ["darwin-arm64","win32-x64"].includes(process.platform+"-"+process.arch)) {
     updater=require("./updater.cjs").createUpdater({app,dialog,t,refresh:applyMenu,
       enabled:()=>settings.autoUpdates!==false,
-      blocked:()=>stopping || quitRequested || setupBusy || registeringAI || ownedChildren.size>0 ||
-        tasksBusy()});
+      blocked:()=>stopping || quitRequested || setupBusy || registeringAI || ownedChildren.size>0});
     updater.schedule(true);
   }
   applyMenu();
@@ -212,7 +207,7 @@ async function showSharedTeam() {
   const shared = activeSharedOrigin;
   let opened = false, responseCode = 0, timer;
   const onNavigate = (_event, _url, code) => { responseCode = code; };
-  const window = new BrowserWindow({ width: 1180, height: 840, minWidth: 760, minHeight: 560, show: false,
+  const window = new BrowserWindow({ width: 1180, height: 840, minWidth: 760, minHeight: 560, show: false, backgroundColor: "#101114",
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false,
       devTools: false, partition: sharedPartition(shared) } });
   mainWindow = window;
@@ -267,7 +262,7 @@ async function showTeam() {
   if (!mainWindow) {
     const cookie = server.personalCookie();
     const preload = cookie ? { preload: path.join(__dirname, "folders.cjs") } : {};
-    mainWindow = new BrowserWindow({ width: 1180, height: 840, minWidth: 760, minHeight: 560, show: false,
+    mainWindow = new BrowserWindow({ width: 1180, height: 840, minWidth: 760, minHeight: 560, show: false, backgroundColor: "#101114",
       webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false, partition: "linker-team", ...preload } });
     mainWindow.on("closed", () => { mainWindow = null; if (quitRequested) queueMicrotask(requestQuit); });
     lockWindow(mainWindow, origin);
@@ -286,6 +281,8 @@ async function showTeam() {
 function installFolderHandlers(window, cookie) {
   let selection, picking = false, statusRead;
   const reads = new Map();
+  const discovered = new Map();
+  let detectedNodeCache;
   const contents = window.webContents;
   const trusted = event => !stopping && !activeSharedOrigin && mainWindow === window && !window.isDestroyed()
     && event.sender === contents && event.senderFrame === contents.mainFrame
@@ -295,66 +292,9 @@ function installFolderHandlers(window, cookie) {
   const local = () => !stopping && !activeSharedOrigin && mainWindow===window && !window.isDestroyed()
     && contents.getURL().startsWith(origin+"/") && store.personalOwner();
   const orca = () => import(pathToFileURL(path.join(root,"src/orca-status.js")));
-  let transitions, reply, queue, remote, tray, hub, hubPromise;
-  tasksBusy=()=>Boolean(queue?.busy || hub?.jobs.busy);
+  let transitions, reply, tray;
   const mac=process.platform==="darwin";
-  let jumps=new Map();
   const loadModule=name=>import(pathToFileURL(path.join(root,"src",name+".js")));
-  function approve(jobs) {
-    if (!local()) return false;
-    const ko=currentLang()==="ko";
-    const names=[...new Set(jobs.map(j=>j.agent+" · "+linked().find(f=>f.id===j.project)?.path))];
-    return dialog.showMessageBoxSync(window,{
-      type:"warning",buttons:ko?["취소","직접 실행"]:["Cancel","Run CLI"],defaultId:0,cancelId:0,
-      message:ko?"신뢰하는 프로젝트에서만 실행하세요.":"Only run in trusted projects.",
-      detail:names.join("\n")+"\n\n"+(ko?
-        "선택한 도구의 기존 로그인·설정·권한을 사용합니다. 파일 수정, 명령 실행, 외부 전송 및 요금이 발생할 수 있습니다. Claude Code는 구성된 게이트웨이를 사용할 수 있습니다.":
-        "Uses existing CLI accounts, settings and permissions. Tools may edit files, run commands, send data and incur charges. Claude Code may use a configured gateway.")
-    })===1;
-  }
-  function tools() {
-    return hubPromise ??=loadModule("tool-hub").then(({toolHub})=>{
-      if (!local()) throw new Error();
-      hub=toolHub({initial:settings,linked,local,remember,approve,
-        getProjects:()=>local()?store.listChannels(store.personalOwner().id):[],
-        save:(key,data)=>saveSettings(previous=>({...previous,[key]:data})),
-        change:job=>{
-          if (!local()) return;
-          contents.send("linker:orca-tick");
-          if (job && settings.orcaAlerts!==false && !window.isFocused() && Notification.isSupported()) {
-            const note=new Notification({title:currentLang()==="ko"?"AI 작업 종료":"AI task ended",body:job.agent});
-            note.once("click",()=>select({view:"inbox"}));
-            note.show();
-          }
-        },
-        onAlert:({percent,cost})=>{
-          if (!local() || !Notification.isSupported()) return;
-          const note=new Notification({title:currentLang()==="ko"?"AI 월 예산 알림":"Monthly AI budget",
-            body:percent+"% · $"+cost.toFixed(2)});
-          note.once("click",()=>select({view:"usage"}));
-          note.show();
-        }
-      });
-      return hub;
-    }).catch(err=>{hubPromise=undefined;throw err;});
-  }
-  async function remember(folder,session) {
-    const {reviewStart}=await loadModule("orca-review");
-    const start=await reviewStart(folder,session);
-    if (start) await saveSettings(previous=>({...previous,reviewStarts:[...(previous.reviewStarts || []),start].slice(-80)}));
-  }
-  async function launchJob(job,valid) {
-    const folders=linked();
-    const alive=()=>local() && valid() && linked().some(f=>f.id===job.project && f.path===job.path);
-    if (!alive()) return {error:"changed"};
-    if (job.agent.startsWith("cli:")) return (await tools()).jobs.start(job,alive);
-    const {orcaLauncher}=await loadModule("orca-launch");
-    // Independent tickets prevent one parallel launch from consuming another's selection.
-    const send=orcaLauncher(undefined,undefined,remember,true);
-    const options=await send(folders,alive);
-    if (!options?.ticket || !alive()) return {error:"changed"};
-    return send(folders,alive,{ticket:options.ticket,project:job.project,agent:job.agent,brief:job.brief});
-  }
   function select(action) {
     if (!local()) return;
     if (window.isMinimized()) window.restore();
@@ -406,21 +346,15 @@ function installFolderHandlers(window, cookie) {
     const key = JSON.stringify(folders);
     if (statusRead?.key!==key) {
       const promise = orca().then(async mod=>{
-        const rows=[], startedAt=Date.now();
-        const result = mac ? await mod.orcaStatus(folders,undefined,undefined,undefined,rows)
+        const result = mac ? await mod.orcaStatus(folders)
           : {projects:folders.map(f=>f.id),agents:[],checkedAt:Date.now()};
-        const direct=hub?.jobs.snapshot() || {agents:[],rows:[]};
         if (!local() || JSON.stringify(linked())!==key) return {error:true};
         if (tray) {
           const read=new Set(settings.readTurns || []);
-          tray.update({...result,agents:[...result.agents,...direct.agents].map(a=>({...a,read:read.has(a.receipt)}))},folders);
+          tray.update({...result,agents:(result.agents || []).map(a=>({...a,read:read.has(a.receipt)}))},folders);
         }
-        jumps=new Map(rows.map(row=>[row.sessionKey,row.jump]));
-        for (const r of direct.rows) if (r.state!=="working") jumps.set(r.sessionKey,"local:"+r.sessionKey);
-        if (queue) queue.tick({agents:[...rows,...direct.rows],offline:result.offline,truncated:result.truncated,startedAt,checkedAt:result.checkedAt}).catch(()=>{});
         transitions ??= mod.orcaTransitions();
         const alerts = transitions(folders,result);
-        if (alerts.length) remote?.notify();
         if (!result.offline && !result.truncated) {
           const current = new Set(result.agents.filter(a=>a.state!=="working").map(a=>a.jump));
           for (const jump of pending.keys()) if (!current.has(jump)) pending.delete(jump);
@@ -450,21 +384,17 @@ function installFolderHandlers(window, cookie) {
     });
     timer = setInterval(()=>{
       if (!local()) return;
-      if (tray || queue || (settings.orcaAlerts!==false && settings.folders?.length)) readStatus().catch(()=>{});
+      if (tray || (settings.orcaAlerts!==false && settings.folders?.length)) readStatus().catch(()=>{});
       contents.send("linker:orca-tick");
     },5000);
   }
   if (!mac) timer=setInterval(()=>{
     if (!local()) return;
-    if (queue) readStatus().catch(()=>{});
     contents.send("linker:orca-tick");
   },5000);
   window.once("closed", () => {
     clearInterval(timer);
-    hub?.close();
     tray?.destroy();
-    queue?.close();
-    remote?.stop();
     for (const note of notifications.values()) note.close();
     ipcMain.removeHandler("linker:folders");
   });
@@ -473,6 +403,210 @@ function installFolderHandlers(window, cookie) {
       if (!trusted(event) || !store.personalOwner()) throw new Error();
       const current = await contents.session.cookies.get({url:origin, name:cookie.name});
       if (!trusted(event) || !current.some(c => c.value === cookie.value)) throw new Error();
+      if (action === "aiTools") {
+        const { discoverAiTools } = await loadModule("ai-tools");
+        const toolsList = await discoverAiTools();
+        return trusted(event) ? toolsList : { error: true };
+      }
+      if (action === "discoverProjects") {
+        const { discoverGitProjects } = await loadModule("project-discovery");
+        const folders = linked();
+        const rows = await discoverGitProjects({ linkedPaths: folders.map(f => f.path) });
+        if (!trusted(event)) throw new Error();
+        return rows.map(({ path: dir, ...safe }) => {
+          const itemTicket = randomBytes(16).toString("hex");
+          discovered.set(itemTicket, { path: dir, name: safe.name, repo: safe.repo, repoId: safe.repoId });
+          if (discovered.size > 100) discovered.delete(discovered.keys().next().value);
+          return { ...safe, ticket: itemTicket };
+        });
+      }
+      if (action === "mcpStatus") {
+        const owner = store.personalOwner();
+        if (!owner) throw new Error();
+        let nodePath = null;
+        if (settings.nodePath) {
+          try { nodePath = await validateNode(settings.nodePath); } catch {}
+        }
+        if (!nodePath) {
+          nodePath = detectedNodeCache || await findSupportedNode({ persist: false, required: false });
+          if (nodePath) detectedNodeCache = nodePath;
+        }
+        const [{ diagnoseProjectMcp }, { deriveRepoId }, { originRepo }, { readGit }] = await Promise.all([
+          loadModule("mcp-health"),
+          loadModule("project-discovery"),
+          loadModule("bridge/git"),
+          loadModule("git-scope"),
+        ]);
+        const inspectTarget = async (projectId) => {
+          const folder = linked().find(f => f.id === projectId);
+          let gitRoot, repoId, claudeScope = "user", autoDetect = false;
+          if (folder) {
+            const isGit = await readGit(folder.path, () => true).then(() => true, () => false);
+            if (isGit) {
+              const repo = await originRepo(folder.path);
+              gitRoot = folder.path;
+              repoId = deriveRepoId(repo, path.basename(folder.path));
+              claudeScope = "local";
+              autoDetect = true;
+            }
+          }
+          const report = await diagnoseProjectMcp({
+            projectId,
+            runtimeFile,
+            cwd: folder?.path || root,
+            gitRoot,
+            repoId,
+            autoDetect,
+            claudeScope,
+            nodePath,
+          });
+          let scopeOutdated = false;
+          if (report.token.status === "valid" && Number.isSafeInteger(report.token.connectionId)) {
+            const { connections } = store.projectRequest({ accountId: owner.id, personal: true }, projectId, "list_connections");
+            const context = store.projectRequest({ accountId: owner.id, personal: true }, projectId, "get_project_context");
+            const conn = connections.find(c => c.id === report.token.connectionId);
+            if (conn) {
+              const docs = new Set(conn.document_ids || []);
+              const decs = new Set(conn.decision_ids || []);
+              const missingMemory = (context.project_memory?.notes || []).some(n => n.pin?.active && !docs.has(n.pin.document_id));
+              const missingDecs = (context.decisions || []).some(d => d.status === "approved" && !decs.has(d.id));
+              scopeOutdated = missingMemory || missingDecs;
+            }
+          }
+          return { ...report, folderLinked: Boolean(folder), gitReady: Boolean(gitRoot), scopeOutdated };
+        };
+        if (id === "all") {
+          const projects = await Promise.all(store.listChannels(owner.id).map(c => inspectTarget(c.id)));
+          return trusted(event) ? { nodeReady: Boolean(nodePath), projects } : { error: true };
+        }
+        if (!allowed(id)) throw new Error();
+        const report = await inspectTarget(id);
+        return trusted(event) ? report : { error: true };
+      }
+      if (action === "mcpConnect" && allowed(id)) {
+        if (registeringAI) return { ok: false, error: t("aiWorking") };
+        const owner = store.personalOwner();
+        if (!owner) throw new Error();
+        let nodePath = null;
+        if (settings.nodePath) {
+          try { nodePath = await validateNode(settings.nodePath); } catch {}
+        }
+        if (!nodePath) nodePath = await findSupportedNode({ persist: true, required: false });
+        if (!nodePath) return { ok: false, error: t("detectNodeNotFound") };
+        detectedNodeCache = nodePath;
+        const [{ diagnoseProjectMcp }, { discoverAiTools }, { parseClientSelection }, { deriveRepoId }, { originRepo }, { readGit }, { readConnectionSecret }, policyMod] = await Promise.all([
+          loadModule("mcp-health"),
+          loadModule("ai-tools"),
+          loadModule("team-connect"),
+          loadModule("project-discovery"),
+          loadModule("bridge/git"),
+          loadModule("git-scope"),
+          loadModule("team-mcp"),
+          import(pathToFileURL(path.join(root, "src/connection-policy.cjs"))),
+        ]);
+        const policy = policyMod.default || policyMod;
+        const folder = linked().find(f => f.id === id);
+        let gitRoot, repoId, claudeScope = "user";
+        if (folder) {
+          const isGit = await readGit(folder.path, () => true).then(() => true, () => false);
+          if (isGit) {
+            const repo = await originRepo(folder.path);
+            gitRoot = folder.path;
+            repoId = deriveRepoId(repo, path.basename(folder.path));
+            claudeScope = "local";
+          }
+        }
+        const opts = ticket && typeof ticket === "object" ? ticket : {};
+        const autoDetect = Boolean(gitRoot && (opts.autoDetect ?? true));
+        let selectedClients = typeof opts.client === "string" ? parseClientSelection(opts.client) : null;
+        if (!selectedClients || opts.client === "all") {
+          const detectedTools = await discoverAiTools();
+          selectedClients = detectedTools.filter(item => item.installed && item.mcpSupported).map(item => item.id);
+        }
+        if (!selectedClients.length) return { ok: false, error: t("aiMissing") };
+        const client = selectedClients.join(",");
+        const before = await diagnoseProjectMcp({
+          projectId: id, runtimeFile, cwd: folder?.path || root, gitRoot, repoId, autoDetect, claudeScope, nodePath,
+        });
+        if (before.overall === "conflict") return { ok: false, error: t("aiConflict") };
+        if (before.overall === "connected" && !opts.syncScope) {
+          return { ok: true, action: "already_connected", status: { ...before, folderLinked: Boolean(folder), gitReady: Boolean(gitRoot), scopeOutdated: false } };
+        }
+        let tokenToUse = null;
+        let issuedConnection = null;
+        if (before.token.status === "valid" && !opts.syncScope) {
+          try {
+            const tokenFile = policy.defaultTokenFile(id, { key: policy.serverKey(runtimeFile) });
+            tokenToUse = await readConnectionSecret(tokenFile, { lang: currentLang() });
+          } catch {}
+        }
+        if (!tokenToUse) {
+          const context = store.projectRequest({ accountId: owner.id, personal: true }, id, "get_project_context");
+          const priorityDocs = new Set([
+            ...(context.project_memory?.notes || []).map(n => n.pin?.document_id),
+            ...(context.rules || []).map(r => r.document_id),
+          ]);
+          const orderedDocs = [
+            ...context.documents.filter(d => priorityDocs.has(d.id)),
+            ...context.documents.filter(d => !priorityDocs.has(d.id)),
+          ];
+          issuedConnection = store.projectRequest({ accountId: owner.id, personal: true }, id, "issue_connection", {
+            request_key: randomBytes(16).toString("hex"),
+            label: `Desktop (${client})`,
+            document_ids: orderedDocs.slice(0, 100).map(d => d.id),
+            decision_ids: context.decisions.filter(d => d.status === "approved").slice(-100).map(d => d.id),
+            expires_at: new Date(Date.now() + 30 * 86400000).toISOString(),
+          });
+          tokenToUse = issuedConnection.token;
+        }
+        registeringAI = true;
+        try {
+          const args = [
+            path.join(__dirname, "registration.cjs"),
+            "--runtime-file", runtimeFile,
+            "--project", String(id),
+            "--client", client,
+            "--claude-scope", claudeScope,
+            "--cwd", folder?.path || root,
+            "--force",
+            "--repair",
+          ];
+          if (gitRoot && repoId) {
+            args.push("--git-root", gitRoot, "--repo-id", repoId);
+            if (autoDetect) args.push("--auto-detect");
+          }
+          await registerAI(nodePath, args, tokenToUse);
+        } catch (err) {
+          if (issuedConnection) {
+            try {
+              store.projectRequest({ accountId: owner.id, personal: true }, id, "revoke_connection", {
+                id: issuedConnection.id,
+                expected_revision: issuedConnection.revision,
+                request_key: randomBytes(16).toString("hex"),
+              });
+            } catch {}
+          }
+          return { ok: false, error: err.userMessage || t("aiFailed") };
+        } finally {
+          registeringAI = false;
+        }
+        const after = await diagnoseProjectMcp({
+          projectId: id, runtimeFile, cwd: folder?.path || root, gitRoot, repoId, autoDetect, claudeScope, nodePath,
+        });
+        return {
+          ok: true,
+          action: before.overall === "needs_repair" ? "repaired" : "connected",
+          status: { ...after, folderLinked: Boolean(folder), gitReady: Boolean(gitRoot), scopeOutdated: false },
+        };
+      }
+      if (action === "scanMemory" && allowed(id)) {
+        const folder = linked().find(f => f.id === id);
+        if (!folder) return { candidates: [] };
+        const { extractFolderCandidates } = await loadModule("memory-candidates");
+        const candidates = await extractFolderCandidates(folder.path, { lang: currentLang() });
+        if (!trusted(event) || !linked().some(f => f.id === id && f.path === folder.path)) throw new Error();
+        return { candidates: candidates.map(({ category, source, title, body }) => ({ category, source, title, body })) };
+      }
       if (action==="health" && allowed(id)) {
         const folder=linked().find(f=>f.id===id);
         if (!folder) throw new Error();
@@ -480,28 +614,6 @@ function installFolderHandlers(window, cookie) {
         const result=await githubHealth(folder.path);
         if (!trusted(event) || !linked().some(f=>f.id===id && f.path===folder.path)) throw new Error();
         return result;
-      }
-      if (action==="remote" && process.platform==="darwin") {
-        const {createRemote}=await loadModule("remote");
-        if (!trusted(event)) throw new Error();
-        remote ??=createRemote({linked,local,readStatus,remember,starts:()=>settings.reviewStarts || []});
-        return remote.control(id);
-      }
-      if (["usage","templates","tools","cancelTool"].includes(action)) {
-        const manager=await tools();
-        if (!trusted(event)) throw new Error();
-        if (action==="tools") return manager.detect();
-        if (action==="cancelTool") return manager.jobs.cancel(id);
-        return manager[action].command(id);
-      }
-      if (action==="queue") {
-        const manager=await tools();
-        const {createQueue}=await loadModule("queue");
-        if (!trusted(event)) throw new Error();
-        queue ??=createQueue({initial:settings.queue,getFolders:linked,launch:launchJob,getJump:key=>jumps.get(key),
-          save:state=>saveSettings(previous=>({...previous,queue:state}))});
-        if (id?.action==="options") return manager.options();
-        return await queue.command(id,direct=>trusted(event) && (!direct.length || approve(direct)));
       }
       if (action === "reviewGit") {
         const folder=linked().find(f=>f.id===id);
@@ -512,19 +624,11 @@ function installFolderHandlers(window, cookie) {
         return {changes};
       }
       if (action === "reviewResult") {
-        const manager=await tools();
-        const data=await manager.jobs.review(id);
-        if (!trusted(event)) throw new Error();
-        if (data || !mac) return data;
+        if (!mac) return null;
         const folders=linked();
         const valid=()=>trusted(event) && JSON.stringify(linked())===JSON.stringify(folders);
         const {reviewResult}=await import(pathToFileURL(path.join(root,"src/orca-review.js")));
         return await reviewResult(folders,id,settings.reviewStarts || [],valid);
-      }
-      if (action === "launchOrca") {
-        const manager=await tools();
-        if (!trusted(event)) throw new Error();
-        return id?manager.submit(id,()=>trusted(event)):manager.options(true);
       }
       if (action === "replyOrca" && process.platform === "darwin") {
         const folders = linked();
@@ -532,10 +636,6 @@ function installFolderHandlers(window, cookie) {
         const {orcaReplies} = await import(pathToFileURL(path.join(root,"src/orca-reply.js")));
         reply ??= orcaReplies();
         return await reply(folders,id,valid,ticket,receipt);
-      }
-      if (action==="openOrca" && typeof id==="string" && id.startsWith("local:")) {
-        select({view:"inbox",direct:id.slice(6)});
-        return {ok:true};
       }
       if (action === "openOrca" && process.platform === "darwin") {
         const folders = linked();
@@ -553,12 +653,10 @@ function installFolderHandlers(window, cookie) {
         return {ok:true};
       }
       if (action === "agents") {
-        const manager=await tools();
         const result = await readStatus();
         if (!trusted(event)) return {error:true};
         const read = new Set(settings.readTurns || []);
-        const direct=manager.jobs.snapshot();
-        return {...result,agents:[...direct.agents,...(result.agents || [])].map(a=>a.receipt ? {...a,read:read.has(a.receipt)} : a)};
+        return {...result,agents:(result.agents || []).map(a=>a.receipt ? {...a,read:read.has(a.receipt)} : a)};
       }
       if (action === "pick") {
         if (picking) throw new Error();
@@ -584,9 +682,23 @@ function installFolderHandlers(window, cookie) {
         const result = await reads.get(folder);
         return trusted(event) && linked().some(f=>f.id===id && f.path===folder) ? result : null;
       }
-      if (action !== "unlink" && (action !== "bind" || !selection || ticket !== selection.ticket)) throw new Error();
-      const folder = action === "bind" ? selection.path : null;
-      if (folder) selection = undefined;
+      let folder = null;
+      if (action === "bind") {
+        if (selection && ticket === selection.ticket) {
+          folder = selection.path;
+          selection = undefined;
+        } else if (typeof ticket === "string" && discovered.has(ticket)) {
+          const entry = discovered.get(ticket);
+          discovered.delete(ticket);
+          const resolved = await fs.realpath(entry.path);
+          if (!trusted(event) || !(await fs.stat(resolved)).isDirectory() || !path.basename(resolved)) throw new Error();
+          folder = resolved;
+        } else {
+          throw new Error();
+        }
+      } else if (action !== "unlink") {
+        throw new Error();
+      }
       await saveSettings(previous => {
         if (!trusted(event) || !allowed(id)) throw new Error();
         const folders = (previous.folders || []).filter(item => item.id !== id);
@@ -594,7 +706,6 @@ function installFolderHandlers(window, cookie) {
         if (folder) folders.push({id,path:folder});
         return {...previous,folders};
       });
-      hub?.jobs.reconcile();
       return {ok:true};
     } catch { return {error:true}; }
   });
@@ -603,7 +714,7 @@ function installFolderHandlers(window, cookie) {
 async function showSetup() {
   if (stopping) return;
   if (setupWindow) { setupWindow.show(); setupWindow.focus(); return; }
-  setupWindow = new BrowserWindow({ width: 680, height: 760, show: false, webPreferences: {
+  setupWindow = new BrowserWindow({ width: 680, height: 760, show: false, backgroundColor: "#101114", webPreferences: {
     preload: path.join(__dirname, "preload.cjs"), nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false, partition: "linker-setup" } });
   setupWindow.on("close", (event) => {
     // The CLI may be rolling back a partial registration.
@@ -620,8 +731,13 @@ function setupError(userMessage) {
 }
 
 function installSetupHandlers() {
+  const isTrustedSetupEvent = (event) => Boolean(
+    setupWindow && event.sender === setupWindow.webContents
+    && event.senderFrame === setupWindow.webContents.mainFrame
+    && event.senderFrame.url === setupURL && !stopping,
+  );
   const handler = (channel, callback) => ipcMain.handle(channel, async (event, input) => {
-    if (!setupWindow || event.sender !== setupWindow.webContents || event.senderFrame !== setupWindow.webContents.mainFrame || event.senderFrame.url !== setupURL || stopping || setupBusy) return { error: t("requestDenied") };
+    if (!isTrustedSetupEvent(event) || setupBusy) return { error: t("requestDenied") };
     setupBusy = true;
     try { return await callback(input); }
     catch (error) { return { error: error.userMessage || t("setupError") }; }
@@ -689,32 +805,21 @@ function installSetupHandlers() {
   });
   async function detectNode() {
     if (!store && !activeSharedOrigin) throw new Error();
-    const binName = process.platform === "win32" ? "node.exe" : "node";
-    const envPaths = (process.env.PATH || "").split(path.delimiter).filter(dir => path.isAbsolute(dir)).map((dir) => path.join(dir, binName));
-    const defaults = process.platform === "win32"
-      ? [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LocalAppData, "C:\\Program Files"]
-          .filter(Boolean)
-          .map((dir) => path.join(dir, "nodejs", "node.exe"))
-      : process.platform === "darwin"
-        ? ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]
-        : ["/usr/local/bin/node", "/usr/bin/node"];
-    const candidates = [...new Set([...envPaths, ...defaults])];
-    let detected = null;
-    for (const candidate of candidates) {
-      try {
-        detected = await validateNode(candidate);
-        break;
-      } catch {}
-    }
-    if (!detected) throw setupError(t("detectNodeNotFound"));
-    if (stopping) throw new Error();
-    await saveSettings((previous) => ({ ...previous, nodePath: detected }));
-    process.env.LINKER_MCP_NODE = detected;
-    return detected;
+    return findSupportedNode({ persist: true, required: true });
   }
   handler("linker:detect-node", async () => {
     await detectNode();
     return { ...status(), nodeDetected: true };
+  });
+  // Read-only AI discovery runs concurrently on setup open without blocking user actions via setupBusy.
+  ipcMain.handle("linker:detect-ai-tools", async (event) => {
+    if (!isTrustedSetupEvent(event)) return { tools: [], error: t("requestDenied") };
+    try {
+      const { discoverAiTools } = await import(pathToFileURL(path.join(root, "src/ai-tools.js")));
+      return { tools: await discoverAiTools() };
+    } catch {
+      return { tools: [] };
+    }
   });
   handler("linker:choose-project", async () => {
     if (!canRegisterAI()) throw new Error();
@@ -728,25 +833,36 @@ function installSetupHandlers() {
     return status();
   });
   handler("linker:register-ai", async (input) => {
-    if (!canRegisterAI() || !input || !["codex", "claude", "both"].includes(input.client)
+    const selected = typeof input?.client === "string" ? parseClientSelection(input.client) : null;
+    if (!canRegisterAI() || !input || !selected || input.client === "print"
       || !Number.isSafeInteger(input.project) || input.project < 1
       || typeof input.token !== "string" || !/^[a-f0-9]{64}$/.test(input.token)
       || typeof input.sync !== "boolean" || typeof input.rotate !== "boolean"
       || (input.sync && (typeof input.repo !== "string" || !/^[A-Za-z0-9_.-]{1,80}$/.test(input.repo)))) {
       throw setupError(t("invalidAI"));
     }
-    if (!projectFolder && (input.client !== "codex" || input.sync)) throw setupError(t("folderRequired"));
+    let resolvedClients = selected;
+    let clientArg = input.client;
+    if (input.client === "all") {
+      const { discoverAiTools } = await import(pathToFileURL(path.join(root, "src/ai-tools.js")));
+      const installedMcp = (await discoverAiTools()).filter(item => item.installed && item.mcpSupported).map(item => item.id);
+      if (!installedMcp.length) throw setupError(t("aiMissing"));
+      resolvedClients = installedMcp;
+      clientArg = installedMcp.join(",");
+    }
+    if (!projectFolder && (resolvedClients.includes("claude") || input.sync)) throw setupError(t("folderRequired"));
     registeringAI = true;
     try {
       const node = settings.nodePath ? await validateNode(settings.nodePath) : await detectNode();
       if (stopping || !canRegisterAI()) throw new Error();
       const args = [path.join(__dirname, "registration.cjs"),
         ...(activeSharedOrigin ? ["--url", activeSharedOrigin] : ["--runtime-file", runtimeFile]),
-        "--project", String(input.project), "--client", input.client];
+        "--project", String(input.project), "--client", clientArg];
       if (projectFolder) args.push("--cwd", projectFolder);
       if (input.sync && input.detect === true) args.push("--auto-detect");
       if (input.sync) args.push("--git-root", projectFolder, "--repo-id", input.repo);
       if (input.rotate) args.push("--force");
+      if (input.repair === true) args.push("--repair");
       await registerAI(node, args, input.token);
       return { ...status(), aiRegistered: true };
     } finally { registeringAI = false; }
@@ -763,8 +879,21 @@ function registerAI(node, args, token) {
   for (const key of ["NODE_OPTIONS", "NODE_PATH", "ELECTRON_RUN_AS_NODE", "LINKER_RUNTIME_FILE"]) delete env[key];
   const dirs = (env.PATH || "").split(path.delimiter).filter(dir => path.isAbsolute(dir));
   dirs.push(path.dirname(node));
-  if (process.platform !== "win32") {
-    if (env.HOME && path.isAbsolute(env.HOME)) dirs.push(path.join(env.HOME, ".local", "bin"));
+  if (process.platform === "win32") {
+    if (env.USERPROFILE && path.isAbsolute(env.USERPROFILE)) dirs.push(path.join(env.USERPROFILE, ".local", "bin"));
+    if (env.APPDATA && path.isAbsolute(env.APPDATA)) dirs.push(path.join(env.APPDATA, "npm"));
+    if (env.LOCALAPPDATA && path.isAbsolute(env.LOCALAPPDATA)) dirs.push(path.join(env.LOCALAPPDATA, "Programs"));
+  } else {
+    if (env.HOME && path.isAbsolute(env.HOME)) {
+      dirs.push(
+        path.join(env.HOME, ".local", "bin"),
+        path.join(env.HOME, ".opencode", "bin"),
+        path.join(env.HOME, ".npm-global", "bin"),
+        path.join(env.HOME, ".bun", "bin"),
+        path.join(env.HOME, ".volta", "bin"),
+        path.join(env.HOME, ".asdf", "shims"),
+      );
+    }
     dirs.push("/opt/homebrew/bin", "/usr/local/bin");
   }
   env.PATH = [...new Set(dirs)].join(path.delimiter);
@@ -814,6 +943,36 @@ async function probeSharedServer(sharedOrigin) {
       done({ ok: false, error: t("invalidOrigin", { example: "https://team.example.com:4177" }) });
     }
   });
+}
+
+async function findSupportedNode({ persist = true, required = true } = {}) {
+  const binName = process.platform === "win32" ? "node.exe" : "node";
+  const envPaths = (process.env.PATH || "").split(path.delimiter).filter(dir => path.isAbsolute(dir)).map((dir) => path.join(dir, binName));
+  const defaults = process.platform === "win32"
+    ? [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LocalAppData, "C:\\Program Files"]
+        .filter(Boolean)
+        .map((dir) => path.join(dir, "nodejs", "node.exe"))
+    : process.platform === "darwin"
+      ? ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]
+      : ["/usr/local/bin/node", "/usr/bin/node"];
+  const candidates = [...new Set([...envPaths, ...defaults])];
+  let detected = null;
+  for (const candidate of candidates) {
+    try {
+      detected = await validateNode(candidate);
+      break;
+    } catch {}
+  }
+  if (!detected) {
+    if (required) throw setupError(t("detectNodeNotFound"));
+    return null;
+  }
+  if (stopping) throw new Error();
+  if (persist) {
+    await saveSettings((previous) => ({ ...previous, nodePath: detected }));
+    process.env.LINKER_MCP_NODE = detected;
+  }
+  return detected;
 }
 
 async function validateNode(candidate) {

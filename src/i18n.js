@@ -95,6 +95,7 @@ const englishMessages = new Map([
   ["지정된 다음 담당자가 자기 후속 작업만 만들 수 있습니다.", "Only the designated next assignee can create their own follow-up task."],
   ["다음 담당자가 현재 프로젝트 소속이 아닙니다.", "The next assignee is not a member of this project."],
   ["없는 문서 버전입니다.", "Document revision not found."],
+  ["대기 중인 기억 후보가 아닙니다.", "This memory candidate is no longer pending."],
   ["작업에 저장된 GitHub PR 또는 이슈 주소를 선택하세요.", "Select a GitHub PR or issue URL already saved on this task."],
   ["공개 GitHub 항목을 확인하지 못했습니다. 주소와 요청 한도를 확인하세요.", "Could not check the public GitHub item. Check the URL and rate limit."],
   ["이 요청에 응답할 권한이 없습니다.", "You cannot respond to this request."],

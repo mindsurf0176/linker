@@ -1,7 +1,14 @@
 import { changedPaths } from "./git-scope.js";
 import { msg } from "./connect-messages.js";
 import policy from "./connection-policy.cjs";
-import { inspectRegistration } from "./client-registration.js";
+import {
+  assertNoSymlinksForConfig,
+  clientConfigFile,
+  inspectProjectRegistration,
+  inspectRegistration,
+  removeClientConfig,
+  writeClientConfig,
+} from "./client-registration.js";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
@@ -15,13 +22,12 @@ import { fileURLToPath } from "node:url";
 import { normalizeLang } from "./i18n.js";
 import { readConnectionSecret, resolveRuntime, restrictNewWindowsToken } from "./team-mcp.js";
 
-const { serverKey, defaultTokenFile, isSupportedNodeVersion } = policy;
-export { defaultTokenFile, isSupportedNodeVersion };
+const { serverKey, defaultTokenFile, isSupportedNodeVersion, parseClientSelection } = policy;
+export { defaultTokenFile, isSupportedNodeVersion, parseClientSelection };
 
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const PROJECT_RE = /^[1-9]\d{0,15}$/;
-const VALID_CLIENTS = new Set(["codex", "claude", "both", "print"]);
 const VALID_CLAUDE_SCOPES = new Set(["local", "user", "project"]);
 const PROBE_TIMEOUT_MS = 8000;
 const EXEC_TIMEOUT_MS = 15000;
@@ -76,6 +82,7 @@ export function parseConnectArgs(argv = [], { env = process.env, platform = proc
     claudeScope: "local",
     cwd,
     force: false,
+    repair: false,
     printOnly: false,
   };
 
@@ -96,6 +103,10 @@ export function parseConnectArgs(argv = [], { env = process.env, platform = proc
     if (raw === "--auto-detect") { opts.autoDetect = true; continue; }
     if (raw === "--force") {
       opts.force = true;
+      continue;
+    }
+    if (raw === "--repair") {
+      opts.repair = true;
       continue;
     }
     if (raw === "--print-only") {
@@ -122,7 +133,7 @@ export function parseConnectArgs(argv = [], { env = process.env, platform = proc
         break;
       }
       case "--client": {
-        if (!VALID_CLIENTS.has(value)) throw new ConnectError(msg(activeLang, "invalidClient"), "INVALID_ARGS");
+        if (!parseClientSelection(value)) throw new ConnectError(msg(activeLang, "invalidClient"), "INVALID_ARGS");
         opts.client = value;
         break;
       }
@@ -404,7 +415,7 @@ export async function writeRuntimeFile(runtimeFile, value, lang) {
   finally { await unlink(tempFile); }
 }
 
-async function stageToken(tokenFile, token, { force = false, lang = "ko" }) {
+async function stageToken(tokenFile, token, { force = false, repair = false, lang = "ko" }) {
   if (!isAbsolute(tokenFile)) throw new ConnectError(msg(lang, "tokenFileNotAbsolute"), "INVALID_ARGS");
   if (!TOKEN_RE.test(token)) throw new ConnectError(msg(lang, "invalidTokenInput"), "INVALID_TOKEN");
   const dir = dirname(tokenFile);
@@ -414,7 +425,11 @@ async function stageToken(tokenFile, token, { force = false, lang = "ko" }) {
   if (existing) {
     if (!existing.isFile()) throw new ConnectError(msg(lang, "tokenFileNotRegular", { path: tokenFile }), "TOKEN_FILE_ERROR");
     if (!force) throw new ConnectError(msg(lang, "tokenFileExists", { path: tokenFile }), "TOKEN_FILE_EXISTS");
-    await readConnectionSecret(tokenFile, { lang });
+    if (repair && (process.platform === "win32" || existing.uid === process.getuid())) {
+      try { await readConnectionSecret(tokenFile, { lang }); } catch { /* Repair permission or content drift on user-owned file. */ }
+    } else {
+      await readConnectionSecret(tokenFile, { lang });
+    }
   }
 
   const tempFile = join(dir, `.${basename(tokenFile)}.${randomBytes(12).toString("hex")}.tmp`);
@@ -484,17 +499,21 @@ export function buildClientCommands({
   if (gitRoot && repoId) envEntries.push(["LINKER_GIT_ROOT", gitRoot], ["LINKER_REPO_ID", repoId]);
   if (langExplicit) envEntries.push(["LINKER_LANG", lang]);
   if (caPath) envEntries.push(["NODE_EXTRA_CA_CERTS", caPath]);
+  const selected = new Set(parseClientSelection(client) ?? ["codex", "claude"]);
   const envArgs = envEntries.flatMap(([k, v]) => ["--env", `${k}=${v}`]);
 
   const codexAdd = ["mcp", "add", name, ...envArgs, "--", nodePath, mcpPath];
   const codexRemove = ["mcp", "remove", name];
   const claudeAdd = ["mcp", "add", "--transport", "stdio", "--scope", claudeScope, name, ...envArgs, "--", nodePath, mcpPath];
   const claudeRemove = ["mcp", "remove", "--scope", claudeScope, name];
+  const geminiManual = ["gemini", "mcp", "add", "--scope", "user", "--transport", "stdio", ...envEntries.flatMap(([k, v]) => ["-e", `${k}=${v}`]), name, nodePath, mcpPath];
+  const opencodeManual = ["opencode", "mcp", "add", name, ...envArgs, "--", nodePath, mcpPath];
 
   const expected = { name, command: nodePath, args: [mcpPath], env: Object.fromEntries(envEntries) };
   const commands = {};
-  if (client === "codex" || client === "both" || client === "print") {
+  if (selected.has("codex")) {
     commands.codex = {
+      client: "codex", mode: "cli",
       expected, bin: "codex",
       label: "Codex",
       addArgs: codexAdd,
@@ -502,8 +521,9 @@ export function buildClientCommands({
       manual: ["codex", ...codexAdd].map((a) => shellQuote(a, platform)).join(" "),
     };
   }
-  if (client === "claude" || client === "both" || client === "print") {
+  if (selected.has("claude")) {
     commands.claude = {
+      client: "claude", mode: "cli",
       expected, claudeScope, bin: "claude",
       label: "Claude Code",
       addArgs: claudeAdd,
@@ -511,7 +531,45 @@ export function buildClientCommands({
       manual: ["claude", ...claudeAdd].map((a) => shellQuote(a, platform)).join(" "),
     };
   }
+  if (selected.has("cursor")) {
+    const cursorPathHint = platform === "win32" ? "%USERPROFILE%\\.cursor\\mcp.json" : "~/.cursor/mcp.json";
+    commands.cursor = {
+      client: "cursor", mode: "file",
+      expected, bin: "cursor",
+      label: "Cursor",
+      manual: `${cursorPathHint}: ${JSON.stringify({ mcpServers: { [name]: { command: nodePath, args: [mcpPath], env: expected.env } } })}`,
+    };
+  }
+  if (selected.has("gemini")) {
+    commands.gemini = {
+      client: "gemini", mode: "file",
+      expected, bin: "gemini",
+      label: "Gemini CLI",
+      manual: geminiManual.map((a) => shellQuote(a, platform)).join(" "),
+    };
+  }
+  if (selected.has("opencode")) {
+    commands.opencode = {
+      client: "opencode", mode: "file",
+      expected, bin: "opencode",
+      label: "OpenCode",
+      manual: opencodeManual.map((a) => shellQuote(a, platform)).join(" "),
+    };
+  }
   return commands;
+}
+
+const rollbackData = new WeakMap();
+
+function mapFileConfigError(error, spec, lang) {
+  if (error instanceof ConnectError) return error;
+  if (error?.code === "SYMLINK_FORBIDDEN") {
+    return new ConnectError(msg(lang, "symlinkForbidden", { path: error.path || spec.label }), "SYMLINK_FORBIDDEN");
+  }
+  if (error?.code === "CONFIG_CONFLICT") {
+    return new ConnectError(msg(lang, "conflict", { client: spec.label }), "CONFIG_CONFLICT");
+  }
+  return new ConnectError(msg(lang, "registerFailed", { client: spec.label, detail: error?.code || error?.message || "config error" }), "REGISTER_FAILED");
 }
 
 function runExec(execFileFn, bin, args, options) {
@@ -534,9 +592,63 @@ function runExec(execFileFn, bin, args, options) {
 }
 
 export async function registerClient(spec, options = {}) {
-  const { cwd, force = false, lang = "ko", execFile = nodeExecFile } = options;
-  const run = args => runExec(execFile, spec.bin, args, { cwd });
+  const { cwd, force = false, repair = false, lang = "ko", execFile = nodeExecFile } = options;
   const result = status => ({ client: spec.label, bin: spec.bin, status, manual: spec.manual });
+  if (spec.mode === "file") {
+    const client = spec.client || spec.bin;
+    try {
+      const file = await clientConfigFile(client, options);
+      if (file) await assertNoSymlinksForConfig(file);
+    } catch (error) {
+      throw mapFileConfigError(error, spec, lang);
+    }
+    if (repair) {
+      const state = await inspectProjectRegistration(spec, null, options);
+      if (state === "same") return result("reused");
+      if (state === "drifted" || state === "disabled" || state === "absent") {
+        let written;
+        try { written = await writeClientConfig(spec, options); }
+        catch (error) { throw mapFileConfigError(error, spec, lang); }
+        const out = result(state === "absent" ? "registered" : "repaired");
+        rollbackData.set(out, written.previous);
+        return out;
+      }
+      throw new ConnectError(msg(lang, "conflict", { client: spec.label }), "CONFIG_CONFLICT");
+    }
+    const state = await inspectRegistration(spec, null, options);
+    if (state === "same" && force) return result("reused");
+    if (state === "same") throw new ConnectError(msg(lang, "alreadyConfiguredHint", { client: spec.label, name: spec.expected.name }), "ALREADY_CONFIGURED");
+    if (state !== "absent") throw new ConnectError(msg(lang, "conflict", { client: spec.label }), "CONFIG_CONFLICT");
+    let written;
+    try { written = await writeClientConfig(spec, options); }
+    catch (error) { throw mapFileConfigError(error, spec, lang); }
+    const out = result("registered");
+    rollbackData.set(out, written.previous);
+    return out;
+  }
+
+  const run = args => runExec(execFile, spec.bin, args, { cwd });
+  if (repair) {
+    const state = await inspectProjectRegistration(spec, run, options);
+    if (state === "missing_cli") return result(state);
+    if (state === "same") return result("reused");
+    if (state === "drifted" || state === "disabled") {
+      const removed = await run(spec.removeArgs);
+      if (removed.errnoCode === "ENOENT") return result("missing_cli");
+      if (removed.code !== 0) {
+        throw new ConnectError(msg(lang, "registerFailed", { client: spec.label, detail: removed.errnoCode || `exit ${removed.code}` }), "REGISTER_FAILED");
+      }
+      const add = await run(spec.addArgs);
+      if (add.code === 0) return result("repaired");
+      if (add.errnoCode === "ENOENT") return result("missing_cli");
+      throw new ConnectError(msg(lang, "registerFailed", { client: spec.label, detail: add.errnoCode || `exit ${add.code}` }), "REGISTER_FAILED");
+    }
+    if (state !== "absent") throw new ConnectError(msg(lang, "conflict", { client: spec.label }), "CONFIG_CONFLICT");
+    const add = await run(spec.addArgs);
+    if (add.code === 0) return result("registered");
+    if (add.errnoCode === "ENOENT") return result("missing_cli");
+    throw new ConnectError(msg(lang, "registerFailed", { client: spec.label, detail: add.errnoCode || `exit ${add.code}` }), "REGISTER_FAILED");
+  }
   // Codex add can overwrite a name without a conflict error. Never add over a
   // known or unreadable entry. Token rotation needs no client config changes.
   const state = await inspectRegistration(spec, run, options);
@@ -564,17 +676,25 @@ async function registerAndPublish(commands, token, opts, io) {
         throw new ConnectError(msg(opts.lang, "registerFailed", { client: spec.label, detail: "ENOENT" }), "MISSING_CLIENT");
       }
       registrations.push(reg);
-      if (reg.status === "registered") created.push(spec);
+      if (reg.status === "registered" || reg.status === "repaired") {
+        created.push({ spec, previous: rollbackData.get(reg) });
+      }
     }
     await staged.publish();
     return registrations;
   } catch (error) {
-    for (const spec of created.reverse()) {
-      const run = args => runExec(io.execFile, spec.bin, args, { cwd: opts.cwd });
+    for (const { spec, previous } of created.reverse()) {
       let removed = false;
       try {
-        if (await inspectRegistration(spec, run, { ...opts, ...io }) === "same") {
-          removed = (await run(spec.removeArgs)).code === 0;
+        if (spec.mode === "file") {
+          if (await inspectRegistration(spec, null, { ...opts, ...io }) === "same") {
+            removed = await removeClientConfig(spec, { ...opts, ...io, previous });
+          }
+        } else {
+          const run = args => runExec(io.execFile, spec.bin, args, { cwd: opts.cwd });
+          if (await inspectRegistration(spec, run, { ...opts, ...io }) === "same") {
+            removed = (await run(spec.removeArgs)).code === 0;
+          }
         }
       } catch { /* Preserve the original failure and report incomplete cleanup. */ }
       io.stderr.write(msg(opts.lang, "rollback", { client: spec.label, status: removed ? "OK" : (opts.lang === "ko" ? "직접 확인 필요" : "check manually") }) + "\n");
@@ -689,6 +809,8 @@ export async function runConnectCli(argv = process.argv.slice(2), io = {}) {
   for (const reg of registrations) {
     if (reg.status === "registered") {
       lines.push(msg(opts.lang, "connectClientRegistered", { client: reg.client, name: opts.name }));
+    } else if (reg.status === "repaired") {
+      lines.push(msg(opts.lang, "connectClientRepaired", { client: reg.client, name: opts.name }));
     } else if (reg.status === "reused") {
       lines.push(msg(opts.lang, "reused", { client: reg.client, name: opts.name }));
     } else if (reg.status === "missing_cli") {

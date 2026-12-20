@@ -29,6 +29,7 @@ const messages = {
     aiTarget: "{team} · Node를 선택하지 않으면 자동으로 찾습니다.",
     aiUnavailable: "팀을 먼저 연 뒤 앱 메뉴에서 연결 설정을 다시 열어 주세요.",
     aiClient: "AI 도구",
+    aiClientAll: "설치된 MCP 도구 모두",
     aiProject: "프로젝트 번호",
     chooseProject: "프로젝트 폴더 선택",
     folderHint: "Claude Code 또는 Git 공유에 필요합니다.",
@@ -38,6 +39,9 @@ const messages = {
     aiRepo: "팀에서 정한 저장소 ID",
     aiToken: "내 AI 연결에서 발급한 토큰",
     aiRotate: "같은 프로젝트의 기존 토큰 교체",
+    aiRepair: "기존 링커 설정이 달라졌으면 자동 복구",
+    aiDetectedLabel: "감지된 AI 도구:",
+    aiDetectedEmpty: "설치된 MCP 도구(Codex / Claude Code / Cursor / Gemini CLI / OpenCode)가 감지되지 않았습니다.",
     secretsHelp: "이 컴퓨터에 토큰을 별도 파일로 저장하고 선택한 AI 도구에 MCP를 등록합니다.",
     registerAI: "AI 도구 연결",
     aiWorking: "팀 서버에서 권한을 확인하고 MCP를 등록하고 있습니다.",
@@ -83,6 +87,7 @@ const messages = {
     aiTarget: "{team} · Linker will look for Node if you have not selected it.",
     aiUnavailable: "Open your team first, then return to setup from the app menu.",
     aiClient: "AI tool",
+    aiClientAll: "All installed MCP tools",
     aiProject: "Project ID",
     chooseProject: "Choose project folder",
     folderHint: "Required for Claude Code or Git sharing.",
@@ -92,6 +97,9 @@ const messages = {
     aiRepo: "Repository ID agreed with your team",
     aiToken: "Token from My AI connections",
     aiRotate: "Replace the existing token for this project",
+    aiRepair: "Automatically repair drifted Linker MCP config",
+    aiDetectedLabel: "Detected AI tools:",
+    aiDetectedEmpty: "No supported MCP tool (Codex / Claude Code / Cursor / Gemini CLI / OpenCode) was detected on this device.",
     secretsHelp: "This saves the token in a separate file on this computer and registers MCP with the selected tools.",
     registerAI: "Connect AI tools",
     aiWorking: "Checking access and registering MCP…",
@@ -115,7 +123,51 @@ let currentLang = "ko";
 let latestState;
 let statusKey;
 let statusTone = "";
+let detectedTools = null;
 const t = (key, vars = {}) => messages[currentLang][key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+
+function renderDetectedTools() {
+  const box = $("ai-detected");
+  if (!box) return;
+  if (!Array.isArray(detectedTools)) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  const installed = detectedTools.filter((item) => item.installed);
+  if (!installed.length) {
+    box.hidden = false;
+    const empty = document.createElement("span");
+    empty.textContent = t("aiDetectedEmpty");
+    box.replaceChildren(empty);
+    return;
+  }
+  box.hidden = false;
+  const heading = document.createElement("span");
+  heading.textContent = t("aiDetectedLabel");
+  const nodes = [heading];
+  const activeClient = $("ai-client")?.value;
+  for (const tool of installed) {
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = "ai-detected-pill";
+    pill.textContent = tool.name;
+    if (tool.mcpSupported) {
+      const pressed = activeClient === tool.id || activeClient === "all" || (activeClient === "both" && ["codex", "claude"].includes(tool.id));
+      pill.setAttribute("aria-pressed", String(pressed));
+      pill.addEventListener("click", () => {
+        if ($("ai-client")) {
+          $("ai-client").value = tool.id;
+          renderDetectedTools();
+        }
+      });
+    } else {
+      pill.disabled = true;
+    }
+    nodes.push(pill);
+  }
+  box.replaceChildren(...nodes);
+}
 
 function setStatus(key, text, tone = "") {
   statusKey = key;
@@ -149,6 +201,7 @@ function renderLanguage(lang) {
   $("project-path").textContent = latestState.projectFolder || t("folderHint");
   $("data-path").textContent = t("dataPath", { path: userData });
   $("node-path").textContent = nodePath || t("noNode");
+  renderDetectedTools();
 }
 
 function render(state, languageOnly) {
@@ -252,7 +305,8 @@ $("ai-form").addEventListener("submit", event => {
   if (busy) return;
   const input = {
     project: Number($("ai-project").value), client: $("ai-client").value, token: $("ai-token").value,
-    detect: $("ai-sync").checked && $("ai-detect").checked, sync: $("ai-sync").checked, repo: $("ai-repo").value, rotate: $("ai-rotate").checked,
+    detect: $("ai-sync").checked && $("ai-detect").checked, sync: $("ai-sync").checked, repo: $("ai-repo").value,
+    rotate: $("ai-rotate").checked, repair: Boolean($("ai-repair")?.checked),
   };
   $("ai-token").value = "";
   act(() => {
@@ -261,6 +315,15 @@ $("ai-form").addEventListener("submit", event => {
     return window.linkerSetup.registerAI(input);
   });
 });
+$("ai-client")?.addEventListener("change", () => renderDetectedTools());
 $("finish").addEventListener("click", () => act(() => window.linkerSetup.finish()));
 window.linkerSetup.onLangChanged(renderLanguage);
 act(() => window.linkerSetup.status());
+if (typeof window.linkerSetup.detectAiTools === "function") {
+  window.linkerSetup.detectAiTools().then((res) => {
+    if (Array.isArray(res?.tools)) {
+      detectedTools = res.tools;
+      renderDetectedTools();
+    }
+  }).catch(() => {});
+}

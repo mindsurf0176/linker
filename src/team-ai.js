@@ -9,6 +9,7 @@ import { projectTasks } from "./project-tasks.js";
 import { projectDocuments } from "./project-documents.js";
 import { projectDecisions } from "./project-decisions.js";
 import { projectConnections, unexpired } from "./project-connections.js";
+import { MEMORY_CATEGORIES } from "./memory-candidates.js";
 import { taskActivity } from "./project-storage.js";
 export { configureProjectStorage } from "./project-storage.js";
 
@@ -42,9 +43,28 @@ const task = { title, resources: z.array(resourceSchema).min(1).max(20), owner_a
 const description = z.string().max(4000);
 const status = z.enum(states);
 const githubLookup = { id, expected_revision: revision, snapshot_revision: revision, url: httpLink };
+const localMemoryCandidate = z.object({
+  category: z.enum(MEMORY_CATEGORIES),
+  source: z.string().trim().min(1).max(200),
+  title,
+  body: text,
+}).strict();
 export const projectSchemas = {
   set_memory: z.object({ ...edit, id, document_revision: revision, enabled: z.boolean() }).strict(),
   set_rule: z.object({ ...edit, id, document_revision: revision, enabled: z.boolean() }).strict(),
+  list_memory_candidates: z.object({}).strict(),
+  scan_memory_candidates: z.object({
+    request_key: key.optional(),
+    lang: z.enum(["ko", "en"]).optional(),
+    local_candidates: z.array(localMemoryCandidate).max(20).optional(),
+  }).strict(),
+  resolve_memory_candidate: z.object({
+    ...edit,
+    id,
+    decision: z.enum(["approve", "dismiss"]),
+    title: title.optional(),
+    body: text.optional(),
+  }).strict(),
   prepare_github: z.object(githubLookup).strict(),
   save_github: z.object({ ...githubLookup, title: z.string().trim().min(1).max(512), state: z.enum(["open", "closed", "merged"]) }).strict(),
   get_project_context: z.object({}).strict(),
@@ -205,7 +225,7 @@ export function projectStoreMethods(db, clock, atomic) {
   const documentActions = projectDocuments(services);
   const decisionsDomain = projectDecisions(services, documentActions);
   const { actions: decisionActions, target, decisionIndex, decisionWithChain } = decisionsDomain;
-  const knowledge = projectKnowledge(services, decisionsDomain);
+  const knowledge = projectKnowledge(services, decisionsDomain, documentActions);
   const { actions: taskActions, ownTask, handoffSource, checkResponder, conflictsFor } = projectTasks(services, knowledge);
   const actions = {
     report_detection: detections.report,
@@ -227,6 +247,7 @@ export function projectStoreMethods(db, clock, atomic) {
         goal: contextItem("goal", db.prepare("SELECT * FROM project_goals WHERE project_id = ?").get(p.projectId)),
         documents: documents.map((r) => contextItem("document", r)), decisions: decisions.map((r) => decisionWithChain(p, r, indexedDecisions)), tasks: all("project_tasks", p.projectId).map((r) => contextItem("task", r)),
         ...(!p.connection ? { role: member(p.accountId, p.projectId).role, proposals: all("project_proposals", p.projectId).map((r) => contextItem("proposal", r)),
+          memory_candidates: knowledge.memoryCandidates(p),
           members: db.prepare(`SELECT a.id, a.username, a.role FROM team_accounts a JOIN channel_members m ON a.id=m.account_id
             WHERE a.is_member=1 AND m.channel_id=?`).all(p.projectId) } : {}) };
     },
@@ -297,8 +318,9 @@ export function projectStoreMethods(db, clock, atomic) {
               if (a.kind !== "decision" || (a.assignee_account_id !== null && !member(a.assignee_account_id, p.projectId))) fail(400, "현재 프로젝트에 속한 담당자를 선택하세요.");
             }
           }
-          if (["save_goal", "save_document", "restore_document", "list_document_versions", "resolve_proposal", "issue_connection", "revoke_connection", "list_connections", "list_audit"].includes(action)) human(p);
-          if (action === "resolve_proposal" || action === "set_rule" || action === "set_memory") approver(p);
+          if (action === "resolve_memory_candidate") visible(p, "project_memory_candidates", a.id);
+          if (["save_goal", "save_document", "restore_document", "list_document_versions", "resolve_proposal", "issue_connection", "revoke_connection", "list_connections", "list_audit", "list_memory_candidates", "scan_memory_candidates", "resolve_memory_candidate"].includes(action)) human(p);
+          if (action === "resolve_proposal" || action === "set_rule" || action === "set_memory" || (action === "resolve_memory_candidate" && a.decision === "approve")) approver(p);
           if (action === "set_rule" || action === "set_memory") visible(p, "project_documents", a.id);
           const actor = p.connectionId ? `ai:${p.connectionId}` : `human:${p.accountId}`;
           // Older task updates stored creation defaults, so omitted fields were

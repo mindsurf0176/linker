@@ -4,6 +4,108 @@ import { connectionInstructions, secretCard } from "./connection-guide.js";
 
 let connectionTimer;
 
+const MCP_CLIENT_KEYS = {
+  same: "mcp.clientSame",
+  absent: "mcp.clientAbsent",
+  drifted: "mcp.clientDrifted",
+  disabled: "mcp.clientDisabled",
+  conflict: "mcp.clientConflict",
+  missing_cli: "mcp.clientMissing",
+  unknown: "mcp.clientUnknown",
+};
+const MCP_TOKEN_KEYS = {
+  missing: "mcp.tokenMissing",
+  invalid: "mcp.tokenInvalid",
+  rejected: "mcp.tokenRejected",
+  unreachable: "mcp.tokenUnreachable",
+};
+
+function desktopMcpCard({ project, isCurrent, loadProject, projectError }) {
+  const desktopApi = globalThis.window?.linkerFolders;
+  if (!desktopApi?.mcpStatus) return null;
+  const card = el("section", { className: "mcp-card" });
+  const heading = localizedNode("h3", () => t("mcp.title"));
+  const badge = el("span", { className: "status-tag status-planned", text: t("project.loading") });
+  const subtitle = localizedNode("p", () => t("mcp.subtitle"), { className: "meta" });
+  const body = el("div", {}, [el("p", { className: "meta", text: t("project.loading") })]);
+  const feedback = el("p", { className: "meta" });
+  feedback.setAttribute("role", "status");
+  card.append(el("div", { className: "mcp-head" }, [heading, badge]), subtitle, body, feedback);
+
+  async function inspect(notice = "") {
+    if (notice) feedback.textContent = notice;
+    const status = await desktopApi.mcpStatus(project).catch(() => null);
+    if (!isCurrent() || !card.isConnected) return;
+    if (!status || status.error) {
+      badge.className = "status-tag status-blocked";
+      badge.textContent = t("personal.failed");
+      body.replaceChildren();
+      return;
+    }
+    const tone = status.overall === "connected" && !status.scopeOutdated ? "status-done"
+      : ["conflict", "missing_node"].includes(status.overall) ? "status-blocked"
+        : status.overall === "needs_repair" || status.scopeOutdated ? "status-pending" : "status-planned";
+    badge.className = "status-tag " + tone;
+    badge.textContent = status.overall === "connected" && status.scopeOutdated ? t("mcp.sync") : t("mcp." + status.overall);
+
+    const pills = [...status.clients]
+      .sort((a, b) => Number(!a.installed) - Number(!b.installed))
+      .map((c) => {
+        const pill = el("span", { className: "mcp-client-pill", text: `${c.name} · ${t(MCP_CLIENT_KEYS[c.status] || "mcp.clientUnknown")}` });
+        if (c.status === "same") pill.dataset.ok = "true";
+        else if (["drifted", "disabled", "conflict"].includes(c.status)) pill.dataset.bad = "true";
+        else if (c.status === "missing_cli") pill.dataset.muted = "true";
+        return pill;
+      });
+    const infoNodes = [
+      el("p", { className: "meta", text: status.nodeReady ? t("mcp.nodeOk") : t("mcp.nodeMissing") }),
+      el("p", {
+        className: "meta",
+        text: status.token.status === "valid"
+          ? t("mcp.tokenValid", { id: status.token.connectionId, docs: status.token.documentCount, decs: status.token.decisionCount })
+          : t(MCP_TOKEN_KEYS[status.token.status] || "mcp.tokenUnreachable"),
+      }),
+      el("div", { className: "mcp-client-list" }, pills),
+    ];
+    if (status.scopeOutdated) infoNodes.push(el("p", { className: "meta", text: t("mcp.scopeOutdated") }));
+    if (status.overall === "conflict") infoNodes.push(el("p", { className: "meta", text: t("mcp.conflictHelp") }));
+
+    const actions = [];
+    if ((status.repairable || status.scopeOutdated) && desktopApi.mcpConnect) {
+      const labelText = status.scopeOutdated ? t("mcp.sync")
+        : status.overall === "needs_repair" ? t("mcp.repair") : t("mcp.connect");
+      const connectBtn = el("button", { className: "send", text: labelText });
+      connectBtn.type = "button";
+      connectBtn.addEventListener("click", async () => {
+        connectBtn.disabled = true;
+        connectBtn.textContent = t("mcp.connecting");
+        feedback.textContent = "";
+        const res = await desktopApi.mcpConnect(project, { syncScope: Boolean(status.scopeOutdated) }).catch(() => null);
+        if (!isCurrent() || !card.isConnected) return;
+        if (!res?.ok) {
+          feedback.textContent = res?.error || t("mcp.failed");
+          connectBtn.disabled = false;
+          connectBtn.textContent = labelText;
+          return;
+        }
+        const msgKey = res.action === "repaired" ? "mcp.doneRepaired" : res.action === "already_connected" ? "mcp.doneAlready" : "mcp.doneConnected";
+        feedback.textContent = t(msgKey);
+        if ($("project-connections").dataset.protect !== "true") loadProject().catch(projectError);
+        else inspect(t(msgKey));
+      });
+      actions.push(connectBtn);
+    }
+    const recheckBtn = el("button", { text: t("mcp.recheck") });
+    recheckBtn.type = "button";
+    recheckBtn.addEventListener("click", () => inspect());
+    actions.push(recheckBtn);
+    infoNodes.push(el("div", { className: "actions" }, actions));
+    body.replaceChildren(...infoNodes);
+  }
+  inspect();
+  return card;
+}
+
 function localDateTimeValue(offsetMs) {
   const target = new Date(Date.now() + offsetMs);
   return new Date(target.getTime() - target.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -195,7 +297,16 @@ export function renderConnections({ context, tasks, connections, project, accoun
     }
     connectionNodes.push(box);
   }
-  $("project-connections").replaceChildren(...connectionNodes);
+  const mcpCard = desktopMcpCard({ project, isCurrent, loadProject, projectError });
+  if (mcpCard) {
+    const manual = el("details", { className: "manual-connections-details" }, [
+      localizedNode("summary", () => t("connection.manualSetup")),
+      ...connectionNodes,
+    ]);
+    $("project-connections").replaceChildren(mcpCard, manual);
+  } else {
+    $("project-connections").replaceChildren(...connectionNodes);
+  }
   $("project-connections").dataset.project = String(project);
   clearTimeout(connectionTimer);
   const updateConnectionStates = () => {

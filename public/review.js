@@ -62,11 +62,6 @@ export function reviewDialog(orca) {
     if (mark) body.append(heading(t("review.summary")),el("div",{className:"review-text",
       text:(message || t("review.none"))+(result.truncated?"\n"+t("review.cut"):"")}),
       heading(t("review.checks")),el("div",{className:"review-text",text:checks.join("\n") || t("review.unknown")}));
-    if (result.usageMissing) body.prepend(note(t("tools.usageMissing")));
-    if (a.error) {
-      const reason=["auth","approval","timeout","cancelled","interrupted","limit","missing","storage"].includes(a.error)?a.error:"failed";
-      body.prepend(el("p",{className:"tool-warning",text:t("tools."+reason)}));
-    }
     body.append(heading(t("review.files")+(changes?" · "+changes.total:"")));
     if (!changes) body.append(note(t("review.unavailable")));
     else {
@@ -79,18 +74,20 @@ export function reviewDialog(orca) {
     const feedback=note("");
     feedback.setAttribute("role","status");
     if (a.jump) footer.append(button("review.open",()=>orca().jumpTo(title,a.jump,feedback)));
-    if (a.direct) footer.append(button("tools.next",()=>{
-      close();
-      orca().independent({project:item.project.id,tool:a.agent,brief:t("tools.nextBrief",{title:item.title})});
-    }));
     if (a.canReply) footer.append(button("review.revise",()=>{close();orca().revise(a.jump,item.title,a.receipt);}));
-    if (orca()) footer.append(button("review.independent",()=>{
+    footer.append(button("review.independent",async()=>{
       const paths=changes?.files.map(f=>f.path).join("\n").slice(0,2500);
       const brief=t("review.brief",{title:item.title})+(paths?"\n\n"+paths:"");
-      close();
-      orca().independent({project:item.project.id,brief});
+      try {
+        const writer=globalThis.navigator?.clipboard?.writeText;
+        if (typeof writer!=="function") throw new Error();
+        await writer.call(globalThis.navigator.clipboard,brief);
+        feedback.textContent=t("review.copied");
+      } catch {
+        feedback.textContent=t("resume.copyFailed");
+      }
     }));
-    if (!mark) { footer.hidden=!orca();return; }
+    if (!mark) { footer.hidden=false;return; }
     const done=button(a.read?"inbox.restore":"review.complete",async()=>{
       done.disabled=true;
       if (await mark() && id===token) close();
